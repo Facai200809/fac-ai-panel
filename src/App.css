@@ -1,0 +1,34 @@
+/* 全局样式 覆盖 semi */
+
+* {
+  box-sizing: border-box;
+  font-family: maple, maoken, "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Helvetica Neue", Helvetica, Arial, sans-serif !important;
+}
+
+p,
+h1,
+h2,
+h3,
+h4,
+h5,
+h6 {
+  margin: 0;
+  padding: 0;
+}
+
+body,
+html,
+#root {
+  margin: 0;
+  padding: 0;
+  height: 100vh;
+  width: 100vw;
+}
+
+body {
+  background: var(--semi-color-bg-0);
+}
+
+#root {
+  background: var(--semi-color-fill-0);
+}

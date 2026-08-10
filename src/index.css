@@ -1,0 +1,16 @@
+/* 全局重置 —— 临时 */
+html, body, #root {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+}
+
+@font-face {
+  font-family: "maple";
+  src: url("./assets/fonts/MapleMono-NF-Regular.ttf") format("truetype");
+}
+
+@font-face {
+  font-family: "maoken";
+  src: url("./assets/fonts/mk.TTF") format("truetype");
+}

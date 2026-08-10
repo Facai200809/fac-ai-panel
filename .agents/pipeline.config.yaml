@@ -1,0 +1,122 @@
+# pipeline.config.yaml
+# 本文件由 /facai-init 生成，是流水线的唯一配置入口。
+# selfcheck.py 和各 skill 运行时读取此文件。
+
+# ════════════════════════════════════════════
+# 项目画像
+# ════════════════════════════════════════════
+project:
+  name: fac-ai-panel
+  language: typescript          # rust | typescript | python | go | java | ...
+  source_root: src              # 源码根目录
+
+# ════════════════════════════════════════════
+# 构建与测试命令
+# ════════════════════════════════════════════
+commands:
+  build: npx tsc -b             # TypeScript 类型检查（tsconfig 已设 noEmit）
+  test: npx vitest run          # Vitest 单次运行
+  lint: npm run lint            # eslint
+
+# ════════════════════════════════════════════
+# 架构（init 第 2 步生成）
+# ════════════════════════════════════════════
+architecture:
+  modules:                        # 顶层模块清单
+    - schemas
+    - apis
+    - services
+    - stores
+    - components
+    - pages
+    - router
+    - assets
+  dependencies:                  # 合法依赖方向（A 依赖 B）
+    - { from: apis, to: schemas }
+    - { from: services, to: apis }
+    - { from: services, to: schemas }
+    - { from: stores, to: services }
+    - { from: stores, to: schemas }
+    - { from: components, to: schemas }
+    - { from: pages, to: components }
+    - { from: pages, to: services }
+    - { from: pages, to: stores }
+    - { from: pages, to: schemas }
+    - { from: router, to: pages }
+  leaf_modules:                   # 叶子模块（互斥依赖）
+    - schemas
+    - assets
+
+# ════════════════════════════════════════════
+# 规约（init 第 3 步生成，TS + React + Semi-UI 推导）
+# 注意：forbidden_relative / forbidden_print / forbidden_panics / test_markers
+#       均为「字面量」，selfcheck 会自动 re.escape；domain_checks.pattern 才是原生正则
+# ════════════════════════════════════════════
+rules:
+  import_syntax: "@/"                          # 跨模块导入别名前缀（启用精确 import 模式匹配）
+  forbidden_relative: "../../.."               # 禁止三层及以上相对回溯（字面量）
+  error_propagation: "throw new Error"         # 错误传播方式
+  forbidden_panics:                            # 禁止的不安全类型 API（字面量，逐条 escape）
+    - "as unknown as"
+    - "as any"
+    - "@ts-ignore"
+  logging_lib: "console"                       # 日志方式（前端暂用 console，提交前清理）
+  forbidden_print: "console.log"               # 禁止的调试打印（字面量）
+  test_dir: "src/test"                         # 测试归口目录
+  test_markers:                                # 测试函数标识（Vitest，字面量）
+    - "describe("
+    - "it("
+    - "test("
+    - "expect("
+  module_registration: "export"                # 模块登记语法
+  contract_identifier_pattern: "export\\s+(?:interface|type)\\s+([A-Z]\\w+)"  # 类型导出作为契约标识（自动修补用，原生正则）
+  extra_redlines:                              # 用户补充的额外红线（init 第 3c 步，来自 init.md 核心建议）
+    - "单函数不建议超过 100 行（非红线，需充足理由破例）"
+    - "单组件不建议超过 300 行（非红线，需充足理由破例）"
+    - "单文件不建议超过 500 行（非红线，需充足理由破例）"
+
+# ════════════════════════════════════════════
+# 领域规则检测项（init 第 3b 步生成）
+# domain-extra-rule.md 中可静态检测的条目转为此处检测项
+# pattern 为原生正则（不做 escape）
+# ════════════════════════════════════════════
+domain_checks:
+  - desc: "禁止硬编码六位 hex 颜色，优先使用 Semi-UI 设计 token var(--semi-color-*)"
+    pattern: "#[0-9a-fA-F]{6}\\b"
+    target: "src/"
+    level: WARN
+
+# ════════════════════════════════════════════
+# 自检检测项开关（init 第 5 步生成，可调整）
+# ════════════════════════════════════════════
+checks:
+  dependency_direction:
+    enabled: true
+    level: FAIL
+  import_style:
+    enabled: true
+    level: WARN
+  error_handling:
+    enabled: true
+    level: WARN
+  test_colocation:
+    enabled: true
+    level: FAIL
+  test_coverage:
+    enabled: true
+    level: WARN
+  domain_rules:
+    enabled: true
+    level: WARN
+  contract_sync:
+    enabled: true
+    auto_patch: true
+  compile:
+    enabled: true
+    level: FAIL
+
+# ════════════════════════════════════════════
+# 契约映射（init 第 4 步生成）
+# 源码路径 → 契约文件。首次未配，后续按需补充。
+# ════════════════════════════════════════════
+spec_mapping: []
