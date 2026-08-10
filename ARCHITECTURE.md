@@ -76,9 +76,14 @@ src/
 │   ├── f-card/
 │   └── f-icon/
 ├── pages/         页面组件（含 layout 布局壳）
-│   ├── home/
-│   └── layout/
-├── router/        路由配置（routes.tsx + base.ts + menu.ts）
+│   ├── chat/
+│   ├── agent/
+│   ├── skill/
+│   ├── mcp/
+│   ├── user/
+│   ├── settings/
+│   └── layout/    布局壳（含 menu.tsx 侧边栏视图层数据）
+├── router/        路由配置（routes.tsx + base.ts）
 ├── schemas/       类型定义 / DTO（base / common / chat）
 ├── services/      业务逻辑层（base / chat）
 ├── stores/        Zustand 状态管理（base / chat）
