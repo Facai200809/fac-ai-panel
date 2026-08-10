@@ -10,10 +10,10 @@ export interface MenuItem {
 }
 
 export const PAGE_ITEMS: MenuItem[] = [
-  { itemKey: '/chat', text: 'Chat-对话', icon: <IconChat /> },
-  { itemKey: '/agent', text: 'Agent-智能体', icon: <IconToast /> },
-  { itemKey: '/skill', text: 'Skill-技能', icon: <IconMarkdown /> },
-  { itemKey: '/mcp', text: 'MCP-拓展工具', icon: <IconTransfer /> },
+  { itemKey: '/chat', text: 'Chat-对话', icon: <IconChat size={'large'} /> },
+  { itemKey: '/agent', text: 'Agent-智能体', icon: <IconToast size={'large'} /> },
+  { itemKey: '/skill', text: 'Skill-技能', icon: <IconMarkdown size={'large'} /> },
+  { itemKey: '/mcp', text: 'MCP-拓展工具', icon: <IconTransfer size={'large'} /> },
 ];
 
 export const OPERATION_ITEMS: MenuItem[] = [

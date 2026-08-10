@@ -1,8 +1,8 @@
 /* 全局重置 —— 临时 */
-html, body, #root {
-  margin: 0;
-  padding: 0;
-  height: 100%;
+:root {
+  --spacing-base: 8px;
+  --spacing-medium: 16px;
+  --spacing-large: 24px;
 }
 
 @font-face {
