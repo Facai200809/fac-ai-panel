@@ -1,16 +1,44 @@
-.layout {
+@import '@/assets/style/mixin.less';
+
+.container {
   height: 100vh;
+  width: 100vw;
+  .flex-row-space(8px);
+  padding: 8px;
 }
 
-.header {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  padding: 0 24px;
+.sider {
+  .flex-column-space(8px);
+  .f-card();
+  height: 100%;
+}
+
+
+.right {
+  width: calc(100% - 56px);
+  height: 100%;
+  .flex-column-space(8px);
+}
+
+
+
+.footer {
+  width: 100%;
+  .f-card();
+  padding: 4px 24px;
+  .flex-row-space(8px);
+
+  img{
+    height: 16px;
+  }
+  span{
+    font-size: 12px;
+    font-style: italic;
+    color: var(--semi-color-text-2);
+  }
+
 }
 
 .content {
-  padding: 24px;
   overflow: auto;
-  background: var(--semi-color-bg-1);
 }

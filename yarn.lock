@@ -1041,10 +1041,10 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@semi-bot/semi-theme-facai-mas@npm:^1.0.2":
-  version: 1.0.2
-  resolution: "@semi-bot/semi-theme-facai-mas@npm:1.0.2"
-  checksum: 10c0/4fec611a1be05e279d1537bffc1126224d2d089b6c019452ff056c39b86dcb512dead573499df38bd3980b253a1cef197abbb422daa74c5ad6d4559746d5c2bc
+"@semi-bot/semi-theme-facai-mas@npm:^1.0.3":
+  version: 1.0.3
+  resolution: "@semi-bot/semi-theme-facai-mas@npm:1.0.3"
+  checksum: 10c0/428331156b2b2ea835c964af6b0e683c4fd12b45ef157b97eb63ed2d6a79fe41aeefb5496ac313fbdedcf11b09c71c223b633f620c99c6a27161bd2d2adbb724
   languageName: node
   linkType: hard
 
@@ -2668,7 +2668,7 @@ __metadata:
     "@douyinfe/semi-ui": "npm:^2.102.0"
     "@douyinfe/semi-vite-plugin": "npm:^2.102.0"
     "@eslint/js": "npm:^10.0.1"
-    "@semi-bot/semi-theme-facai-mas": "npm:^1.0.2"
+    "@semi-bot/semi-theme-facai-mas": "npm:^1.0.3"
     "@testing-library/jest-dom": "npm:^7.0.1"
     "@testing-library/react": "npm:^16.3.2"
     "@types/node": "npm:^24.13.3"

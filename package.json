@@ -16,7 +16,7 @@
     "@douyinfe/semi-icons": "^2.102.0",
     "@douyinfe/semi-icons-lab": "^2.102.0",
     "@douyinfe/semi-ui": "^2.102.0",
-    "@semi-bot/semi-theme-facai-mas": "^1.0.2",
+    "@semi-bot/semi-theme-facai-mas": "^1.0.3",
     "axios": "^1.19.0",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",

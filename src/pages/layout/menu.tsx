@@ -1,6 +1,7 @@
 // 侧边栏导航菜单配置（layout 视图层数据，非路由结构定义）
 import type { ReactNode } from 'react';
-import { IconHome, IconSetting } from '@douyinfe/semi-icons';
+import { IconSetting, IconUser } from '@douyinfe/semi-icons';
+import { IconChat, IconMarkdown, IconToast, IconTransfer } from '@douyinfe/semi-icons-lab';
 
 export interface MenuItem {
   itemKey: string;
@@ -8,7 +9,14 @@ export interface MenuItem {
   icon?: ReactNode;
 }
 
-export const MENU_ITEMS: MenuItem[] = [
-  { itemKey: '/', text: '首页', icon: <IconHome /> },
+export const PAGE_ITEMS: MenuItem[] = [
+  { itemKey: '/chat', text: 'Chat-对话', icon: <IconChat /> },
+  { itemKey: '/agent', text: 'Agent-智能体', icon: <IconToast /> },
+  { itemKey: '/skill', text: 'Skill-技能', icon: <IconMarkdown /> },
+  { itemKey: '/mcp', text: 'MCP-拓展工具', icon: <IconTransfer /> },
+];
+
+export const OPERATION_ITEMS: MenuItem[] = [
+  { itemKey: '/user', text: '用户', icon: <IconUser /> },
   { itemKey: '/settings', text: '设置', icon: <IconSetting /> },
 ];

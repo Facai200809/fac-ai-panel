@@ -1,42 +1,59 @@
 import React from 'react';
-import { Layout, Nav } from '@douyinfe/semi-ui';
-import { IconSetting, IconUser } from '@douyinfe/semi-icons';
-import { Outlet, useLocation, useNavigate } from 'react-router-dom';
-import { MENU_ITEMS } from './menu';
+import { Button, Divider, Space, Tooltip, Typography } from '@douyinfe/semi-ui';
+import { Outlet, useNavigate } from 'react-router-dom';
+import { PAGE_ITEMS, OPERATION_ITEMS } from './menu';
 import styles from './index.module.less';
-import FCard from '@/components/f-card';
-
-
-const { Sider, Header, Content } = Layout;
+import RectLogoSVG from '@/assets/svgs/black-rect-logo.svg';
+import FullLogoSVG from '@/assets/svgs/white-full-logo.svg';
 
 const LayoutPage: React.FC = () => {
-    const location = useLocation();
     const navigate = useNavigate();
 
     return (
-        <Layout className={styles.layout}>
-            <Sider>
-                <Nav
-                    bodyStyle={{ height: '100%' }}
-                    items={MENU_ITEMS}
-                    selectedKeys={[location.pathname]}
-                    onSelect={({ itemKey }) => navigate(String(itemKey))}
-                    header={{ text: 'fac-ai-panel' }}
-                    footer={{ children: <IconSetting size="large" /> }}
-                />
-            </Sider>
-            <Layout>
-                <Header className={styles.header}>
-                    <IconUser size="large" />
-                    
-                </Header>
-                <Content className={styles.content}>
-                    <FCard title="Card Title">
-                    </FCard>
+        <div className={styles.container}>
+            <div className={styles.sider}>
+                <Space vertical={true}>
+                    <img src={RectLogoSVG} alt="logo" />
+                    <Divider />
+                </Space>
+                <Space vertical={true} spacing={16}>
+                    {PAGE_ITEMS.map((item) => (
+                        <Tooltip key={item.itemKey} content={item.text} position='right'>
+                            <Button
+                                theme='borderless'
+                                icon={item.icon}
+                                onClick={() => navigate(item.itemKey)}
+                            />
+                        </Tooltip>
+                    ))}
+                </Space>
+                <Space vertical={true}>
+                    <Divider />
+                    {OPERATION_ITEMS.map((item) => (
+                        <Tooltip key={item.itemKey} content={item.text} position='right'>
+                            <Button
+                                theme='borderless'
+                                icon={item.icon}
+                                onClick={() => navigate(item.itemKey)}
+                            />
+                        </Tooltip>
+                    ))}
+                </Space>
+            </div>
+            {/* 右侧 */}
+            <div className={styles.right}>
+                <div className={styles.content}>
                     <Outlet />
-                </Content>
-            </Layout>
-        </Layout>
+                </div>
+                <div className={styles.footer}>
+
+                    <img src={FullLogoSVG} alt="logo" />
+                    <Typography.Text >  ICP 黔备 xxxxxxxx </Typography.Text>
+                    <Typography.Text > copyright @ 2026. Facai. </Typography.Text>
+                    
+                </div>
+            </div>
+        </div>
     );
 };
 
