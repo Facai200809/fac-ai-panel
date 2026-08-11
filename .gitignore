@@ -16,6 +16,9 @@ dist
 dist-ssr
 *.local
 
+# Yarn Berry 项目，忽略 npm 生成的 lock 文件
+package-lock.json
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json

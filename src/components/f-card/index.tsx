@@ -12,10 +12,10 @@ const FCard: React.FC<FCardProps> = (props) => {
     const isFull = !hasHeader && !hasFooter;
     const isMini = hasHeader && hasFooter;
     const bodyStyle = (): React.CSSProperties => {
-        const common: React.CSSProperties = { padding: 16, overflowX: 'hidden', overflowY: 'auto' };
+        const common: React.CSSProperties = { padding: 'var(--spacing-base)', overflowX: 'hidden', overflowY: 'auto' };
         if (isFull) return { height: '100%', ...common };
         if (isMini) return { height: 'calc(100% - 60px)', ...common };
-        if (hasHeader) return { height: 'calc(100% - 40px)', ...common };
+        if (hasHeader) return { height: 'calc(100% - 2 * var(--spacing-base) - 23px)', ...common };
         if (hasFooter) return { height: 'calc(100% - 20px)', ...common };
         return common;
     }
@@ -26,6 +26,7 @@ const FCard: React.FC<FCardProps> = (props) => {
         bordered={false}
         shadows="always"
         bodyStyle={bodyStyle()}
+        headerStyle={{ padding: 'var(--spacing-base)' }}
     />
 };
 

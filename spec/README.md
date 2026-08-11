@@ -7,12 +7,22 @@
 - `facai-selfcheck` 的「行为契约同步」检查会读取本目录下的 `.md` 文件。
 - 当契约相关源码发生变更时，需同步更新对应的 spec 文档。
 
-## 现状
+## 契约索引
 
-项目处于初始骨架阶段，尚未建立正式行为契约。后续随业务模块落地逐步补充。
+| 契约文件 | 覆盖源码 | 一句话描述 |
+|----------|----------|-----------|
+| [chat.md](./chat.md) | `schemas/chat.ts`、`apis/chat.ts`、`services/chat.ts`、`stores/chat.ts`、`pages/chat/` | chat 领域类型/接口/业务/状态/页面的确定性行为（假设接口，发送走 SSE/ag-ui 流式，详细另立 plan） |
+| [f-ai-chat.md](./f-ai-chat.md) | `components/f-ai-chat/` | Semi-UI × ag-ui 深度封装组件 FAiChat 的职责/事件映射/分层/边界 |
+
+## 契约优先级
+
+- 契约与代码冲突时：**契约正确 → 修代码**；**契约过时 → 先更新契约再调代码**。
+- 契约变更需经确认，变更原因记录在 commit message 中。
+- 契约若源于新决策，先经 `/facai-decision` 建档（见 `decisions/`）。
 
 ## 约定
 
 - 每个核心模块/组件一份契约文件，命名为 `<module>.md`。
 - 契约内容应包含：模块职责、对外导出（类型/函数）、关键行为约定、边界条件。
+- 用 `MUST` / `SHOULD` / `MUST NOT` 术语，中文书写。
 - 契约由 `pipeline.config.yaml` 的 `spec_mapping` 段映射到源码路径。

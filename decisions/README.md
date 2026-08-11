@@ -1,0 +1,23 @@
+# 决策存档（ADR）
+
+本目录存放项目的架构决策记录（Architecture Decision Record），只记录「为什么这么做」，不写「怎么实现」（实现归 `docs/plans/`）。
+
+## 索引
+
+| 编号 | 标题 | 状态 | 日期 | 一句话描述 |
+|------|------|------|------|-----------|
+| 001 | [Chat 页面 Semi AI 组件方案](./001-chat-page-ai-components.md) | Accepted | 2026-08-11 | 采用 AIChatDialogue + AIChatInput 拆分组件与数据分层 |
+| 002 | [Semi-UI × ag-ui 深度封装组件](./002-semi-agui-chat-wrapper.md) | Accepted | 2026-08-11 | 封装 FAiChat 开箱即用组件，ag-ui 事件→Semi 渲染适配 |
+
+## 状态约定
+
+- **Proposed**：已提出，待评审
+- **Accepted**：已采纳，作为当前依据
+- **Deprecated**：已废弃，不再生效
+- **Superseded by NNN**：被新决策取代（新 ADR 头部需标注 `Supersedes: NNN-xxx`，形成双向链）
+
+## 命名与编号
+
+- 文件名：`NNN-kebab-case-主题.md`，三位零填充（001、002…）
+- 编号取现有最大值 +1
+- 新建/修订均需同步上方索引表

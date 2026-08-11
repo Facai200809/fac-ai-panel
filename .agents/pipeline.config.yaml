@@ -116,7 +116,31 @@ checks:
     level: FAIL
 
 # ════════════════════════════════════════════
-# 契约映射（init 第 4 步生成）
-# 源码路径 → 契约文件。首次未配，后续按需补充。
+# 契约映射
+# 源码路径（前缀匹配） → 契约文件。selfcheck 依此判定同步状态。
 # ════════════════════════════════════════════
-spec_mapping: []
+spec_mapping:
+  - source: "src/schemas/chat.ts"
+    contract: "spec/chat.md"
+    desc: "chat 领域类型契约"
+  - source: "src/schemas/common.ts"
+    contract: "spec/chat.md"
+    desc: "通用响应包装契约"
+  - source: "src/apis/chat.ts"
+    contract: "spec/chat.md"
+    desc: "chat 接口路径声明契约"
+  - source: "src/apis/base.ts"
+    contract: "spec/chat.md"
+    desc: "axios 实例封装契约"
+  - source: "src/services/chat.ts"
+    contract: "spec/chat.md"
+    desc: "chat 业务编排契约"
+  - source: "src/stores/chat.ts"
+    contract: "spec/chat.md"
+    desc: "chat 状态管理契约"
+  - source: "src/pages/chat/"
+    contract: "spec/chat.md"
+    desc: "chat 页面与组件适配契约"
+  - source: "src/components/f-ai-chat/"
+    contract: "spec/f-ai-chat.md"
+    desc: "Semi×ag-ui 封装组件契约"
