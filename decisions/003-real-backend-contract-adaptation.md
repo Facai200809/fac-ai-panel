@@ -22,9 +22,11 @@ ADR-001 / ADR-002 假设了一套后端接口（base URL `/api`、统一 `ApiRes
 
 ## 决策
 
-### 1. base URL：固定 `http://localhost:8080`，经 `VITE_API_BASE_URL` 覆盖
+### 1. base URL：同源 `/api` + Vite proxy 转发（修订：2026-08-11）
 
-`apis/base.ts` 的 `API_BASE_URL` 默认值由 `/api` 改为 `http://localhost:8080`（仍允许 `VITE_API_BASE_URL` 环境变量覆盖，便于不同环境 / mock）。HttpAgent 的流式端点 URL 同源共用此 base URL。
+`apis/base.ts` 的 `API_BASE_URL` 默认值为同源 `/api`，dev 时由 Vite `server.proxy` 把 `/api` 转发到后端 `http://localhost:8080`（rewrite 去掉 `/api` 前缀），生产由 nginx 等反代同样转发。仍允许 `VITE_API_BASE_URL` 环境变量覆盖（如直连后端绝对地址）。HttpAgent 的流式端点 URL 同源共用此 base URL。
+
+> 修订说明：原决策为"固定 `http://localhost:8080`"。改为同源 `/api` + proxy 是为了消除 CORS（后端未配跨域头），并使 dev / prod 环境行为一致（都走同源 + 反代），不依赖后端开启 CORS。
 
 ### 2. 响应包装：移除 `ApiResponse<T>` 解包，schemas 直连后端裸返回结构
 
@@ -47,6 +49,7 @@ schemas（`ChatMessage` / `Conversation` / `User` / `LoginRequest` / `LoginRespo
 |----------|------|------|
 | `apis/auth.ts` | `POST /auth/login` | 登录 |
 | `apis/conversation.ts` | `GET /conversation/list`、`POST /conversation/create`、`GET /conversation/{id}` | 会话列表（分页）/ 创建 / 查单条 |
+| `apis/message.ts` | `GET /message/list`、`GET /message/{id}` | 历史消息列表（分页，按 conversation_id 过滤）/ 查单条（修订新增） |
 | `apis/chat.ts` | `POST /chat`（流式端点 URL 构造） | 流式发送：HttpAgent 用此 URL + fetch+SSE |
 
 `CHAT_PATHS` 常量按真实路径重写（`/conversation/...`、`/chat`）。
@@ -55,13 +58,21 @@ schemas（`ChatMessage` / `Conversation` / `User` / `LoginRequest` / `LoginRespo
 
 `/conversation/list` 是分页接口。`chatService.listConversations()` 取**首页**（`page=1`，`per_page` 取合理默认如 50），返回 `PaginatedResult<Conversation>`，store 持有 `items`。本批不做「加载更多 / 无限滚动」，留待后续。
 
-### 6. 历史消息加载：移除（后端本批不含）
+### 6. 历史消息加载：经 `GET /message/list?conversation_id=` 加载（修订：2026-08-11）
 
-`/conversation/{id}` 返回的 `Conversation` 不含 `messages` 字段，后端本批不提供历史消息加载接口。
+后端提供 `GET /message/list`（分页，可按 `conversation_id` 过滤），返回 `PaginatedResult<MessageRecord>`。`MessageRecord.content` 为 `ContentBlock[]`（ag-ui content block 结构：text / tool_use / tool_result），区别于流式 `ChatMessage.content: string`。
 
-- `chatService.getMessages()`、`stores/chat.ts` 的 `messages` / `loadingMessages`、`pages/chat` 的 `initialMessages` / `message-adapter.ts` **全部移除**。
-- `FAiChat` 挂载时 `initialMessages` 传空数组（或不传）；每次会话切换即从空白对话开始，历史延续靠后端在 `/chat` agent run 时按 threadId 重建上下文（后端 source of truth）。
-- `message-adapter.ts` 删除（无历史可适配）；后续后端补历史接口时再恢复。
+- `apis/message.ts`：`messageApi.fetchList({ conversation_id, page, per_page })` → `PaginatedResult<MessageRecord>`（含 items 非数组降级守卫）。
+- `chatService.listMessages(conversationId)`：取首页（page=1，per_page=100 覆盖常规对话长度）。
+- `stores/chat.ts`：持有 `messages` / `loadingMessages`；`selectConversation` 改异步（加载历史，含防竞态——仅在 activeConversationId 未变时写入）。
+- `pages/chat/adapt-messages.ts`：`MessageRecord[]` 适配为 Semi `Message[]`。适配规则：
+  - **role 映射**：`human/user → user`；`ai/assistant/tool → assistant`（tool 按 assistant 处理，避免 Semi roleConfig 缺失报 avatar 错误）；`system` 跳过。
+  - **batch 聚合**：同一 `batch` 内的 assistant/tool 记录合并为一条 Semi `Message`（`content: ContentItem[]`），使每个 batch（= 一次 user_input 轮次）的 AI 头像 / 名字只出现一次。
+  - **ContentBlock → ContentItem**：`text → { type:'message' }`；`tool_use → { type:'custom_tool_call' }`；`tool_result → 匹配同 batch 内 call_id 对应的 tool_use 附加 result`。
+  - user 消息保持独立 Semi `Message`（content 为 string）。
+- `FAiChat` 挂载时 `loadingMessages=true` 不渲染（显示 Spin），数据就绪后挂载并注入 `initialMessages`（`key={activeConversationId}` 重挂载，initialMessages 在首次挂载同步生效）。
+
+> 修订说明：原决策为"移除历史消息加载（后端本批不含）"。修订原因是后端 openapi 实际提供了 `GET /message/list?conversation_id=` 接口，原决策对此判断有误。本批只取首页（per_page=100），「加载更多 / 游标分页」留待后续。
 
 ### 7. 创建会话：前端提供默认 title + model
 
@@ -80,7 +91,7 @@ schemas（`ChatMessage` / `Conversation` / `User` / `LoginRequest` / `LoginRespo
 | **A. schemas snake_case 直连 + 移除 ApiResponse 解包** | 零映射样板；后端契约直接反映到类型；改动集中 | 前端领域对象字段 snake_case（与 TS 惯例略违） | ✅ |
 | B. schemas 保持 camelCase + apis 层做 snake↔camel 映射 | 前端代码风格统一 | 映射层易漏字段、增维护成本、调试要双向对照 | ❌ |
 | C. 保留 ApiResponse 解包（后端补一层包装） | 前端拦截器不动 | 违反后端实际契约；要求后端改接口；包装冗余 | ❌ |
-| D. 历史消息：前端缓存 + 重建 | 离线可看历史 | 后端已有 source of truth；重复存储；本批无接口 | ❌（本批移除，留待后端补接口） |
+| D. 历史消息：前端缓存 + 重建 | 离线可看历史 | 后端已有 source of truth；重复存储 | ❌（采用后端 `/message/list` 直查，不前端缓存） |
 | E. 分页列表：全量加载（per_page=很大） | 前端无需分页 UI | 数据量大时性能差；不符合后端分页契约 | ❌（取首页，后续按需扩展） |
 
 ## 理由
@@ -88,7 +99,7 @@ schemas（`ChatMessage` / `Conversation` / `User` / `LoginRequest` / `LoginRespo
 1. **后端是契约 source of truth**：真实 openapi 已固化，前端数据层应贴合后端，而非让后端迁就前端假设。映射层只在「前后端命名约定冲突且无法对齐」时才有价值——本项后端 snake_case 是稳定约定，直连成本最低。
 2. **移除 ApiResponse 解包消除冗余**：后端已用 HTTP 状态码表达错误（401/404/400/500），响应体即业务数据；保留 `{ code; message; data }` 解包会与 HTTP 状态码语义重叠，且要求后端额外包装。
 3. **分页是后端契约**：`/conversation/list` 强制分页，首屏取首页满足「会话切换」主流程，无限滚动 / 加载更多留待真实使用反馈后再做，避免过度设计。
-4. **历史消息移除是被迫但合理**：后端本批 `/conversation/{id}` 不含 messages，前端无数据源；agent run 时后端按 threadId 重建上下文，单次会话内连续对话不受影响。强行 mock 历史会误导，不如显式留空。
+4. **历史消息经后端 `/message/list` 直查**（修订）：后端提供 `GET /message/list?conversation_id=`，前端切换会话时直查首页（per_page=100）即可覆盖常规对话长度。`MessageRecord.content` 为 `ContentBlock[]`（ag-ui 结构化数组），适配到 Semi `Message` 时按 batch 聚合（每轮 AI 头像只出现一次），tool 消息按 assistant 处理（避免 roleConfig 缺失报错）。「加载更多 / 游标分页」留待后续。
 5. **创建会话必填 title + model 不阻塞**：前端给合理默认值即可，后续接入「模型选择」UI 后改为显式传入；后端强制这两个字段是为了成本 / 轮次配额归属，不可省。
 6. **threadId 保留后端发号**：见 ADR-001 修订——后端 conversationID 是唯一线索字段，前端生号会要求后端新增字段并改造跟踪链路，成本远大于收益。
 
@@ -102,7 +113,7 @@ schemas（`ChatMessage` / `Conversation` / `User` / `LoginRequest` / `LoginRespo
 ## 负面后果与缓解
 
 - **领域字段 snake_case 与 TS 惯例相左**：→ 缓解：仅领域 DTO 字段 snake_case，函数 / 变量 / 组件 props 仍 camelCase；TS 与 Semi 均无障碍；团队约定在 coding-rule 中固化「领域 DTO 字段对齐后端命名」。
-- **历史消息加载缺失，切换会话看不到过往对话**：→ 缓解：显式留空，UI 上每次切换是「新对话」体验；后端在 agent run 时按 threadId 重建上下文，连续对话不受影响；后续后端补 `GET /conversation/{id}/messages` 时，恢复 store.messages + message-adapter + initialMessages 路径。
+- **历史消息只取首页（per_page=100），超长对话看不到更早的历史**：→ 缓解：本批覆盖常规对话长度（100 条 / 首页），「加载更多 / 游标分页」留待后续按真实使用反馈接入。
 - **createConversation 必填 model，前端需选默认值**：→ 缓解：service 层给项目默认模型常量（如 `gpt-4o-mini`），后续接入模型选择 UI 后由调用方显式传入。
 - **ADR-001 假设接口失效**：→ 缓解：本 ADR 显式取代 ADR-001 决策#4 的接口假设部分；ADR-001 的组件选型（决策#1）、schema 解耦原则（决策#3）、FAiChat 分层落点（决策#2/#4 由 ADR-002 落地）仍有效。spec/chat.md 同步更新（facai-contract）。
 
@@ -111,3 +122,5 @@ schemas（`ChatMessage` / `Conversation` / `User` / `LoginRequest` / `LoginRespo
 | 日期 | 变更摘要 |
 |------|----------|
 | 2026-08-11 | 初次建档：真实后端 openapi 落地，数据层契约全面对齐（base URL / 无包装 / snake_case / 路径重命名 / 分页 / 移除历史消息 / threadId 保留后端发号） |
+| 2026-08-11 | 修订 §1：base URL 从"固定 `http://localhost:8080`"改为"同源 `/api` + Vite proxy 转发"，消除 CORS 依赖，dev/prod 行为一致 |
+| 2026-08-11 | 修订 §6：后端实际提供 `GET /message/list?conversation_id=`，历史消息加载从"移除"改为"已实现"（apis/message.ts + chatService.listMessages + store 异步加载 + adapt-messages.ts batch 聚合适配）；同步更新接口路径表、备选方案 D、理由 #4、负面后果 |
