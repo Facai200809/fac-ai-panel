@@ -1,45 +1,46 @@
-// chat 状态管理：会话列表 / 当前会话 / 持久化历史消息 / loading 标志 + 动作。
-// 不持有运行中流式状态（generating / 逐字副本归 FAiChat 组件，ADR-002 落地）。
+// chat 状态管理：会话列表 / 当前会话 / 历史消息 / loading 标志 + 动作。
+// 不持有运行中流式状态（归 FAiChat 组件）。
+// 决策依据：ADR-003 §6、spec/chat.md。
 import { create } from 'zustand';
-import type { Conversation, ChatMessage } from '@/schemas/chat';
+import type { Conversation, MessageRecord } from '@/schemas/chat';
+import type { PaginatedResult } from '@/schemas/common';
 import { chatService } from '@/services/chat';
 
 interface ChatState {
-  // ── 业务数据（持久化语义，非流式运行态）──
-  /** 会话列表 */
+  /** 会话列表（首屏首页） */
   conversations: Conversation[];
   /** 当前激活会话 ID */
   activeConversationId: string | null;
-  /** 当前会话的持久化历史消息（加载自后端，非运行中逐字副本） */
-  messages: ChatMessage[];
-  // ── loading 标志 ──
+  /** 列表加载标志 */
   loadingConversations: boolean;
+  /** 当前会话的历史消息（切换会话时加载；新会话为空数组） */
+  messages: MessageRecord[];
+  /** 历史消息加载标志（pages 据此控制 FAiChat 渲染时机） */
   loadingMessages: boolean;
 
-  // ── 动作 ──
-  /** 挂载时调用：加载会话列表，默认选中首个 */
+  /** 挂载时调用：加载会话列表，默认选中首个（若有）并加载其历史消息 */
   loadConversations: () => Promise<void>;
-  /** 切换会话：清旧消息、置 loading、加载新会话消息 */
+  /** 切换激活会话：切 id + 加载该会话历史消息 */
   selectConversation: (id: string) => Promise<void>;
-  /** 新建会话：创建后选中 */
+  /** 新建会话：创建后前置并选中（无历史消息） */
   createConversation: () => Promise<void>;
-  /** 删除会话：删除后重选激活项 */
-  removeConversation: (id: string) => Promise<void>;
 }
 
 const useChatStore = create<ChatState>()((set, get) => ({
   conversations: [],
   activeConversationId: null,
-  messages: [],
   loadingConversations: false,
+  messages: [],
   loadingMessages: false,
 
   async loadConversations() {
     set({ loadingConversations: true });
     try {
-      const conversations = await chatService.listConversations();
+      const result: PaginatedResult<Conversation> = await chatService.listConversations();
+      const conversations = result.items;
       const firstId = conversations[0]?.id ?? null;
-      set({ conversations, activeConversationId: firstId });
+      set({ conversations, activeConversationId: firstId, messages: [] });
+      // 默认选中首个会话时加载其历史消息
       if (firstId) {
         await get().selectConversation(firstId);
       }
@@ -49,16 +50,18 @@ const useChatStore = create<ChatState>()((set, get) => ({
   },
 
   async selectConversation(id) {
+    // 先切激活态并清空旧消息，再异步加载新会话历史
     set({ activeConversationId: id, messages: [], loadingMessages: true });
     try {
-      const messages = await chatService.getMessages(id);
-      // 切换竞态保护：仅当仍是当前激活会话时写入
+      const result = await chatService.listMessages(id);
+      // 防竞态：仅在 activeConversationId 未变时写入
       if (get().activeConversationId === id) {
-        set({ messages });
+        set({ messages: result.items, loadingMessages: false });
       }
-    } finally {
+    } catch {
+      // 加载失败保持空消息，不阻塞会话切换
       if (get().activeConversationId === id) {
-        set({ loadingMessages: false });
+        set({ messages: [], loadingMessages: false });
       }
     }
   },
@@ -69,23 +72,8 @@ const useChatStore = create<ChatState>()((set, get) => ({
       conversations: [conv, ...s.conversations],
       activeConversationId: conv.id,
       messages: [],
+      loadingMessages: false,
     }));
-    // 新会话无历史，直接置空 messages，不触发加载
-  },
-
-  async removeConversation(id) {
-    await chatService.removeConversation(id);
-    const remaining = get().conversations.filter((c) => c.id !== id);
-    const wasActive = get().activeConversationId === id;
-    set({ conversations: remaining });
-    if (wasActive) {
-      // 删除当前激活项：重选首个或进入空态
-      const next = remaining[0]?.id ?? null;
-      set({ activeConversationId: next, messages: [] });
-      if (next) {
-        await get().selectConversation(next);
-      }
-    }
   },
 }));
 

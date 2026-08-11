@@ -53,7 +53,7 @@
 ### 登录态与守卫
 
 - **MUST** `useAuthStore` 为登录态单一真相源；组件经 `useAuthStore` 读 `isAuthenticated` / `user`。
-- **MUST** `bootstrap()` 在应用挂载时（`App.tsx`）调用一次，同步从 `localStorage` 恢复登录态，避免刷新闪烁跳登录。
+- **MUST** `bootstrap()` 在 `App.tsx` **模块顶层**（非 `useEffect`）同步调用一次，从 `localStorage` 恢复登录态，首次渲染即已恢复，避免刷新闪烁跳登录。
 - **MUST** `RequireAuth` 包裹受保护路由（`/`、`/chat` 等）；未登录重定向 `/login` 并带 `state.from`。
 - **MUST** 登录页成功后 `navigate(state.from ?? '/')`，回到来源页。
 - **SHOULD** 已登录访问 `/login` 时重定向回 `/`（反向守卫）。

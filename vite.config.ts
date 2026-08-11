@@ -22,6 +22,17 @@ export default defineConfig({
       '@': fileURLToPath(new URL('./src', import.meta.url)),
     },
   },
+  server: {
+    // 前端走同源 /api，dev 时由 proxy 转发到后端 http://localhost:8080（消除 CORS）。
+    // 生产环境由 nginx 等反向代理同样把 /api 转发到后端。
+    proxy: {
+      '/api': {
+        target: 'http://localhost:8080',
+        changeOrigin: true,
+        rewrite: (path) => path.replace(/^\/api/, ''),
+      },
+    },
+  },
   test: {
     environment: 'jsdom',
     globals: true,

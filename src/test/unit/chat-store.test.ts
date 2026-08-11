@@ -1,49 +1,67 @@
-// useChatStore 动作测试：mock chatService，验证会话/消息加载与切换逻辑。
+// useChatStore 动作测试：mock chatService，验证会话列表加载 / 切换（含历史消息加载）/ 新建。
+// 关键变化：selectConversation 改异步，内部调 chatService.listMessages 加载历史消息。
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 // mock chatService：所有方法用 vi.fn 占位，测试中按需配置返回值
 vi.mock('@/services/chat', () => ({
   chatService: {
-    listConversations: vi.fn(),
-    getMessages: vi.fn(),
-    createConversation: vi.fn(),
-    removeConversation: vi.fn(),
-    stopGeneration: vi.fn(),
+    listConversations: vi.fn(), // 返回 PaginatedResult<Conversation>
+    getConversation: vi.fn(),
+    listMessages: vi.fn(), // 返回 PaginatedResult<MessageRecord>
+    createConversation: vi.fn(), // 返回 Conversation
     createAgent: vi.fn(),
   },
+  DEFAULT_MODEL: 'gpt-4o-mini',
 }));
 
 import { useChatStore } from '@/stores/chat';
 import { chatService } from '@/services/chat';
-import type { Conversation, ChatMessage } from '@/schemas/chat';
+import type { Conversation, MessageRecord } from '@/schemas/chat';
+import type { PaginatedResult } from '@/schemas/common';
 
 // 初始状态快照，每个 it 前重置
 const INITIAL_STATE = {
   conversations: [],
   activeConversationId: null,
-  messages: [],
   loadingConversations: false,
+  messages: [],
   loadingMessages: false,
 };
 
+/** 构造符合 Conversation schema（snake_case）的测试夹具 */
 function makeConversation(id: string, title?: string): Conversation {
   return {
     id,
+    tenant_id: 't1',
+    user_id: 'u1',
     title: title ?? `会话 ${id}`,
-    createdAt: '2026-08-11T00:00:00.000Z',
-    updatedAt: '2026-08-11T00:00:00.000Z',
-    messageCount: 0,
+    model: 'gpt-4o-mini',
+    status: 'idle',
+    max_turns: 50,
+    max_cost_usd: 1.0,
+    total_turns: 0,
+    total_cost_usd: 0,
+    created_at: 1723334400000,
+    updated_at: 1723334400000,
   };
 }
 
-function makeMessage(id: string): ChatMessage {
+/** 构造符合 MessageRecord schema（content 为 ContentBlock[]）的测试夹具 */
+function makeMessage(id: string, role: string, text: string): MessageRecord {
   return {
     id,
-    role: 'user',
-    content: `消息 ${id}`,
-    status: 'completed',
-    createdAt: '2026-08-11T00:00:00.000Z',
+    tenant_id: 't1',
+    conversation_id: 'c1',
+    role,
+    content: [{ type: 'text', text }],
+    created_at: 1723334400000,
+    updated_at: 1723334400000,
   };
+}
+
+/** 把数组包装为分页结果（store 只消费 items） */
+function makePage<T>(items: T[]): PaginatedResult<T> {
+  return { items, total: items.length, page: 1, per_page: 50, total_pages: 1 };
 }
 
 describe('useChatStore', () => {
@@ -52,24 +70,26 @@ describe('useChatStore', () => {
     useChatStore.setState(INITIAL_STATE);
   });
 
-  it('loadConversations 应加载会话列表并默认选中首个 + 加载其消息', async () => {
+  it('loadConversations 应加载首页会话列表、选中首个并加载其历史消息', async () => {
     const convs = [makeConversation('c1'), makeConversation('c2')];
-    const msgs = [makeMessage('m1')];
-    vi.mocked(chatService.listConversations).mockResolvedValue(convs);
-    vi.mocked(chatService.getMessages).mockResolvedValue(msgs);
+    vi.mocked(chatService.listConversations).mockResolvedValue(makePage(convs));
+    const msgs = [makeMessage('m1', 'user', 'hello')];
+    vi.mocked(chatService.listMessages).mockResolvedValue(makePage(msgs));
 
     await useChatStore.getState().loadConversations();
 
     const state = useChatStore.getState();
     expect(state.conversations).toEqual(convs);
     expect(state.activeConversationId).toBe('c1');
-    expect(state.messages).toEqual(msgs);
     expect(state.loadingConversations).toBe(false);
+    // 默认选中首个会话时加载了其历史消息
+    expect(chatService.listMessages).toHaveBeenCalledWith('c1');
+    expect(state.messages).toEqual(msgs);
     expect(state.loadingMessages).toBe(false);
   });
 
-  it('loadConversations 无会话时应保持 activeConversationId=null', async () => {
-    vi.mocked(chatService.listConversations).mockResolvedValue([]);
+  it('loadConversations 无会话时应保持 activeConversationId=null 且不加载消息', async () => {
+    vi.mocked(chatService.listConversations).mockResolvedValue(makePage([]));
 
     await useChatStore.getState().loadConversations();
 
@@ -77,43 +97,36 @@ describe('useChatStore', () => {
     expect(state.conversations).toEqual([]);
     expect(state.activeConversationId).toBeNull();
     expect(state.loadingConversations).toBe(false);
+    expect(chatService.listMessages).not.toHaveBeenCalled();
   });
 
-  it('selectConversation 应清旧消息、置 loading、加载新消息并复位 loading', async () => {
-    // 预置一条旧消息
-    useChatStore.setState({ messages: [makeMessage('old')] });
-    const msgs = [makeMessage('new1'), makeMessage('new2')];
-    vi.mocked(chatService.getMessages).mockResolvedValue(msgs);
+  it('selectConversation 应切激活会话并加载该会话历史消息', async () => {
+    const msgs = [makeMessage('m1', 'user', 'hi'), makeMessage('m2', 'assistant', '你好')];
+    vi.mocked(chatService.listMessages).mockResolvedValue(makePage(msgs));
 
     await useChatStore.getState().selectConversation('c2');
 
     const state = useChatStore.getState();
     expect(state.activeConversationId).toBe('c2');
+    expect(chatService.listMessages).toHaveBeenCalledWith('c2');
     expect(state.messages).toEqual(msgs);
     expect(state.loadingMessages).toBe(false);
   });
 
-  it('selectConversation 应有切换竞态保护（旧请求不覆盖新会话）', async () => {
-    // 模拟：selectConversation(c1) 的请求未返回前，activeConversationId 被切到 c2
-    const msgsC1 = [makeMessage('from-c1')];
-    vi.mocked(chatService.getMessages).mockImplementation(async (id) => {
-      if (id === 'c1') {
-        // 在 c1 的 resolve 前切换到 c2
-        useChatStore.setState({ activeConversationId: 'c2' });
-        return msgsC1;
-      }
-      return [];
-    });
+  it('selectConversation 加载消息失败时应保持空消息且不阻塞切换', async () => {
+    vi.mocked(chatService.listMessages).mockRejectedValue(new Error('网络错误'));
 
-    await useChatStore.getState().selectConversation('c1');
+    await useChatStore.getState().selectConversation('c3');
 
-    // c1 的结果不应写入（已被 c2 覆盖激活态）
-    expect(useChatStore.getState().messages).toEqual([]);
+    const state = useChatStore.getState();
+    expect(state.activeConversationId).toBe('c3');
+    expect(state.messages).toEqual([]);
+    expect(state.loadingMessages).toBe(false);
   });
 
-  it('createConversation 应前置新会话并置为激活、清空 messages', async () => {
+  it('createConversation 应前置新会话、置为激活且 messages 为空', async () => {
     const existing = makeConversation('c1');
-    useChatStore.setState({ conversations: [existing], messages: [makeMessage('m1')] });
+    useChatStore.setState({ conversations: [existing] });
     const newConv = makeConversation('c2', '新会话');
     vi.mocked(chatService.createConversation).mockResolvedValue(newConv);
 
@@ -124,45 +137,8 @@ describe('useChatStore', () => {
     expect(state.conversations[0]).toEqual(newConv);
     expect(state.activeConversationId).toBe('c2');
     expect(state.messages).toEqual([]);
-  });
-
-  it('removeConversation 删除非激活项不影响激活态', async () => {
-    const c1 = makeConversation('c1');
-    const c2 = makeConversation('c2');
-    useChatStore.setState({ conversations: [c1, c2], activeConversationId: 'c1' });
-    vi.mocked(chatService.removeConversation).mockResolvedValue(undefined);
-
-    await useChatStore.getState().removeConversation('c2');
-
-    const state = useChatStore.getState();
-    expect(state.conversations).toEqual([c1]);
-    expect(state.activeConversationId).toBe('c1');
-  });
-
-  it('removeConversation 删除激活项应重选首个', async () => {
-    const c1 = makeConversation('c1');
-    const c2 = makeConversation('c2');
-    useChatStore.setState({ conversations: [c1, c2], activeConversationId: 'c1', messages: [makeMessage('m1')] });
-    vi.mocked(chatService.removeConversation).mockResolvedValue(undefined);
-    vi.mocked(chatService.getMessages).mockResolvedValue([makeMessage('m2')]);
-
-    await useChatStore.getState().removeConversation('c1');
-
-    const state = useChatStore.getState();
-    expect(state.conversations).toEqual([c2]);
-    expect(state.activeConversationId).toBe('c2');
-  });
-
-  it('removeConversation 删除最后一个会话应进入空态', async () => {
-    const c1 = makeConversation('c1');
-    useChatStore.setState({ conversations: [c1], activeConversationId: 'c1' });
-    vi.mocked(chatService.removeConversation).mockResolvedValue(undefined);
-
-    await useChatStore.getState().removeConversation('c1');
-
-    const state = useChatStore.getState();
-    expect(state.conversations).toEqual([]);
-    expect(state.activeConversationId).toBeNull();
-    expect(state.messages).toEqual([]);
+    expect(state.loadingMessages).toBe(false);
+    // 新建会话不触发历史消息加载
+    expect(chatService.listMessages).not.toHaveBeenCalled();
   });
 });

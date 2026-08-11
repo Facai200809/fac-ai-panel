@@ -1,0 +1,194 @@
+// adaptMessages 单元测试：验证 batch 聚合 / role 映射 / tool_result 匹配 / 孤儿处理 / system 跳过。
+import { describe, it, expect } from 'vitest';
+import { adaptMessages, adaptRole, extractText } from '@/pages/chat/adapt-messages';
+import type { ContentBlock, MessageRecord } from '@/schemas/chat';
+
+/** 构造 MessageRecord 夹具 */
+function makeRecord(
+  id: string,
+  role: string,
+  content: ContentBlock[],
+  opts: Partial<Pick<MessageRecord, 'batch'>> = {},
+): MessageRecord {
+  return {
+    id,
+    tenant_id: 't1',
+    conversation_id: 'c1',
+    role,
+    content,
+    created_at: 1723334400000,
+    updated_at: 1723334400000,
+    ...opts,
+  };
+}
+
+describe('adaptRole', () => {
+  it('human/user → user', () => {
+    expect(adaptRole('human')).toBe('user');
+    expect(adaptRole('user')).toBe('user');
+  });
+
+  it('ai/assistant/tool → assistant（tool 按 assistant 处理避免 avatar 报错）', () => {
+    expect(adaptRole('ai')).toBe('assistant');
+    expect(adaptRole('assistant')).toBe('assistant');
+    expect(adaptRole('tool')).toBe('assistant');
+  });
+
+  it('system 原样返回', () => {
+    expect(adaptRole('system')).toBe('system');
+  });
+});
+
+describe('extractText', () => {
+  it('从 ContentBlock[] 提取 text 块拼接', () => {
+    const blocks: ContentBlock[] = [
+      { type: 'text', text: 'hello' },
+      { type: 'tool_use', id: 't1', name: 'search', input: {} },
+      { type: 'text', text: ' world' },
+    ];
+    expect(extractText(blocks)).toBe('hello world');
+  });
+
+  it('无 text 块时返回空字符串', () => {
+    const blocks: ContentBlock[] = [
+      { type: 'tool_use', id: 't1', name: 'search', input: {} },
+    ];
+    expect(extractText(blocks)).toBe('');
+  });
+});
+
+describe('adaptMessages', () => {
+  it('user 消息 → 独立 Semi Message（content 为 string）', () => {
+    const records = [makeRecord('m1', 'user', [{ type: 'text', text: '你好' }])];
+    const result = adaptMessages(records);
+    expect(result).toHaveLength(1);
+    expect(result[0]).toEqual({
+      id: 'm1',
+      role: 'user',
+      content: '你好',
+      status: 'completed',
+      createdAt: 1723334400000,
+    });
+  });
+
+  it('assistant 消息 → ContentItem[] 格式（type=message）', () => {
+    const records = [
+      makeRecord('m1', 'assistant', [{ type: 'text', text: '回复' }], { batch: 1 }),
+    ];
+    const result = adaptMessages(records);
+    expect(result).toHaveLength(1);
+    expect(result[0].role).toBe('assistant');
+    expect(Array.isArray(result[0].content)).toBe(true);
+    const items = result[0].content as Array<{ type: string }>;
+    expect(items[0].type).toBe('message');
+  });
+
+  it('同一 batch 的 assistant + tool 合并为一条 Message', () => {
+    const records = [
+      makeRecord(
+        'm1',
+        'assistant',
+        [
+          { type: 'text', text: '我来搜索' },
+          { type: 'tool_use', id: 'call_00', name: 'web_search', input: { q: 'wiki' } },
+        ],
+        { batch: 1 },
+      ),
+      makeRecord(
+        'm2',
+        'tool',
+        [{ type: 'tool_result', tool_use_id: 'call_00', content: 'HTTP 403', is_error: false }],
+        { batch: 1 },
+      ),
+    ];
+    const result = adaptMessages(records);
+    // 合并为一条 assistant 消息
+    expect(result).toHaveLength(1);
+    expect(result[0].role).toBe('assistant');
+    const items = result[0].content as Array<{ type: string; call_id?: string; result?: string }>;
+    // 应包含：message + custom_tool_call（含 result）
+    expect(items).toHaveLength(2);
+    expect(items[0].type).toBe('message');
+    expect(items[1].type).toBe('custom_tool_call');
+    expect(items[1].call_id).toBe('call_00');
+    expect(items[1].result).toBe('HTTP 403');
+  });
+
+  it('不同 batch 的 assistant 消息不合并', () => {
+    const records = [
+      makeRecord('m1', 'assistant', [{ type: 'text', text: 'batch1' }], { batch: 1 }),
+      makeRecord('m2', 'assistant', [{ type: 'text', text: 'batch2' }], { batch: 2 }),
+    ];
+    const result = adaptMessages(records);
+    expect(result).toHaveLength(2);
+  });
+
+  it('user → assistant(batch=1) → user → assistant(batch=2) 正确交替', () => {
+    const records = [
+      makeRecord('u1', 'user', [{ type: 'text', text: 'Q1' }]),
+      makeRecord('a1', 'assistant', [{ type: 'text', text: 'A1' }], { batch: 1 }),
+      makeRecord('u2', 'user', [{ type: 'text', text: 'Q2' }]),
+      makeRecord('a2', 'assistant', [{ type: 'text', text: 'A2' }], { batch: 2 }),
+    ];
+    const result = adaptMessages(records);
+    expect(result).toHaveLength(4);
+    expect(result[0].role).toBe('user');
+    expect(result[1].role).toBe('assistant');
+    expect(result[2].role).toBe('user');
+    expect(result[3].role).toBe('assistant');
+  });
+
+  it('system 消息跳过（不展示）', () => {
+    const records = [
+      makeRecord('s1', 'system', [{ type: 'text', text: 'system prompt' }]),
+      makeRecord('u1', 'user', [{ type: 'text', text: 'hello' }]),
+    ];
+    const result = adaptMessages(records);
+    expect(result).toHaveLength(1);
+    expect(result[0].role).toBe('user');
+  });
+
+  it('孤儿 tool_result（无匹配 tool_use）作为独立 custom_tool_call 展示', () => {
+    const records = [
+      makeRecord(
+        'm1',
+        'tool',
+        [{ type: 'tool_result', tool_use_id: 'orphan_01', content: '结果', is_error: false }],
+        { batch: 1 },
+      ),
+    ];
+    const result = adaptMessages(records);
+    expect(result).toHaveLength(1);
+    const items = result[0].content as Array<{ type: string; call_id?: string; result?: string }>;
+    expect(items[0].type).toBe('custom_tool_call');
+    expect(items[0].call_id).toBe('orphan_01');
+    expect(items[0].result).toBe('结果');
+  });
+
+  it('batch=null 的消息各自独立（不合并）', () => {
+    const records = [
+      makeRecord('m1', 'assistant', [{ type: 'text', text: 'A' }], { batch: null }),
+      makeRecord('m2', 'assistant', [{ type: 'text', text: 'B' }], { batch: null }),
+    ];
+    const result = adaptMessages(records);
+    expect(result).toHaveLength(2);
+  });
+
+  it('空数组返回空数组', () => {
+    expect(adaptMessages([])).toEqual([]);
+  });
+
+  it('tool_use.input 对象序列化为 JSON 字符串', () => {
+    const records = [
+      makeRecord(
+        'm1',
+        'assistant',
+        [{ type: 'tool_use', id: 'c1', name: 'search', input: { query: 'test', limit: 5 } }],
+        { batch: 1 },
+      ),
+    ];
+    const result = adaptMessages(records);
+    const items = result[0].content as Array<{ type: string; input?: string }>;
+    expect(items[0].input).toBe(JSON.stringify({ query: 'test', limit: 5 }));
+  });
+});

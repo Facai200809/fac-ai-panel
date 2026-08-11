@@ -1,4 +1,5 @@
 // routes 列表，为了不搞懒加载，方便直接引入页面，所以用了 .tsx 文件
+// 受保护路由经 <RequireAuth> 包裹；/login 反向守卫（已登录跳 /，组件见 LoginRoute.tsx）。决策依据：ADR-004 §5。
 import type { RouteObject } from 'react-router-dom';
 import { Navigate } from 'react-router-dom';
 import LayoutPage from '@/pages/layout';
@@ -8,11 +9,21 @@ import SkillPage from '@/pages/skill';
 import McpPage from '@/pages/mcp';
 import UserPage from '@/pages/user';
 import SettingsPage from '@/pages/settings';
+import LoginRoute from './LoginRoute';
+import RequireAuth from './RequireAuth';
 
 const routes: RouteObject[] = [
   {
+    path: '/login',
+    element: <LoginRoute />,
+  },
+  {
     path: '/',
-    element: <LayoutPage />,
+    element: (
+      <RequireAuth>
+        <LayoutPage />
+      </RequireAuth>
+    ),
     children: [
       { index: true, element: <Navigate to="/chat" replace /> },
       { path: 'chat', element: <ChatPage /> },

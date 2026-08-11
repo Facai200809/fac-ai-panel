@@ -4,8 +4,9 @@
 import axios from 'axios';
 import { AUTH_TOKEN_KEY, AUTH_USER_KEY } from '@/schemas/auth';
 
-// base URL：默认指向真实后端 http://localhost:8080，可经 VITE_API_BASE_URL 覆盖
-const API_BASE_URL: string = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8080';
+// base URL：默认同源 /api，dev 时经 Vite proxy 转发到 http://localhost:8080（消除 CORS），
+// 生产由 nginx 等反代同样转发。可经 VITE_API_BASE_URL 覆盖（如直连后端绝对地址）。
+const API_BASE_URL: string = import.meta.env.VITE_API_BASE_URL ?? '/api';
 
 /** 统一 axios 实例 */
 const http = axios.create({

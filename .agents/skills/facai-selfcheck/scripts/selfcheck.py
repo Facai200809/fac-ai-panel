@@ -497,8 +497,8 @@ def check_test_colocation(changed: list[Path]) -> None:
         pass_msg("业务源码无散落测试代码（无新代码）")
         return
 
-    # 检测测试标识
-    pattern = '|'.join(re.escape(m) for m in test_markers)
+    # 检测测试标识：加词边界避免合法 API（handleSubmit/onSubmit/emit 等）被字面量 it( 误判
+    pattern = '|'.join(r'\b' + re.escape(m) for m in test_markers)
     regex = re.compile(pattern)
     hits = []
     for f in all_files:
