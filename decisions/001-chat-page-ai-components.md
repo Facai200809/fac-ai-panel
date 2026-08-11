@@ -48,7 +48,7 @@
 | apis | `apis/base.ts` + `apis/chat.ts` | axios 实例（拦截器、错误规范化、base URL 取 `VITE_API_BASE_URL`）+ 接口路径声明 |
 | services | `services/chat.ts` | 业务编排：列表 / 取消息 / 发送 / 停止 / 建删会话，错误用 `throw new Error` 上抛 |
 | stores | `stores/chat.ts` | Zustand：会话列表、当前会话、消息列表、`generating` / loading 标志与动作 |
-| pages | `pages/chat/index.tsx` | 组合组件 + store，负责 domain → Semi `Message` 适配 |
+| pages | `pages/chat/index.tsx` | 采用 `FAiChat` 封装组件（见 [ADR-002](./002-semi-agui-chat-wrapper.md)），负责构造 `AbstractAgent` + 注入 `roleConfig` / 历史消息；不再手写 domain → Semi `Message` 适配 |
 
 ### 3. 领域 schema 与 Semi-UI 类型解耦
 
@@ -71,14 +71,11 @@
 
 **发送（生成）走流式**——首版即上 SSE + `@ag-ui/client`（已含于 `package.json`）：
 
-- store 置 `generating = true` → 追加用户消息 + 助手占位消息（`status=in_progress`）→ service 订阅 ag-ui 事件流 → 增量更新占位消息 → 流结束 `status=completed`（失败 `failed`、被停 `cancelled`）→ 复位 `generating`。
-- Semi `AIChatDialogue` 受控 `chats` 随 store 增量变化逐字渲染；可借助其 `streamingResponseToMessage` 适配函数。
+- **流式状态机由 `FAiChat` 封装组件拥有**（见 [ADR-002](./002-semi-agui-chat-wrapper.md)）：组件内部置 `generating = true` → 追加用户消息 + 助手占位消息（`status=in_progress`）→ 经 `agent.runAgent(parameters, subscriber)` 订阅 ag-ui 事件流 → 增量更新占位消息 → 流结束 `status=completed`（失败 `failed`、被停 `cancelled`）→ 复位 `generating`。
+- Semi `AIChatDialogue` 受控 `chats` 随组件内部状态增量逐字渲染。
+- **services 只负责构造 / 提供 `AbstractAgent`**（封装 SSE 端点与 ag-ui 事件流解析），**不**做事件 → Message 映射；store 只持有会话列表 / 当前会话 / 持久化历史消息，不持有运行中逐字副本。
 
-> ⚠️ **占位说明**：本决策只确立「首版上 SSE/ag-ui 流式」的方向与分层落点（service 订阅、store 增量、组件受控渲染）。
-> **详细的 ag-ui 流式接入方案另立独立 plan**，不在本 ADR 展开。
-> 此项**强依赖 ag-ui 协议与 Semi-UI Ai 组件的深度封装**（事件 → Message 映射、中断/重连/错误恢复、tiptap 输入与流式输出的协同），需在 ag-ui 支持 plan 中专题设计。在 ag-ui 流式 plan 落地前，本 Chat 页面 plan 的实现先以「流式调用占位 + 接口契约已定」的状态存在，不写死具体流式解析逻辑。
->
-> 📌 **分层落点已被 [ADR-002](./002-semi-agui-chat-wrapper.md) 细化**：采用封装组件 `FAiChat`（`components/f-ai-chat/`）时，ag-ui 事件订阅与流式消息状态机由**组件拥有**（非 services/stores）。本条款描述的「service 订阅 + store 增量」仍作为 pages 不采用该组件时的手写路径保留。详见 ADR-002 与 `spec/f-ai-chat.md`。
+> 📌 **分层落点（ADR-002 落地）**：chat 页面 **MUST** 采用 `FAiChat` 封装组件（`components/f-ai-chat/`，见 [spec/f-ai-chat.md](../spec/f-ai-chat.md)），ag-ui 事件订阅 / 映射 / 状态机归组件拥有，**不污染** schemas / services / stores。原「service 订阅 + store 增量」的手写路径不再保留——该职责已收敛进 `FAiChat` 组件，pages 只需构造 agent 与配置注入。
 
 ### 备选方案对比
 
@@ -87,7 +84,7 @@
 | **A. AIChatDialogue + AIChatInput 拆分** | 与现有三卡网格天然对应；Ai 类更新激进、功能完整（思考块 / 工具调用 / 引用）；可独立替换对话或输入 | 需页面自行串联两者状态 | ✅ |
 | B. `Chat` 组合组件（Plus 类） | 一体化，串联少 | 对话与输入耦合，不适配独立卡片布局；类型体系较旧（status=loading/complete…） | ❌ |
 | C. schemas 直接复用 Semi Message 类型 | 零适配 | 违反 schemas 叶子红线（不得 import Semi） | ❌ |
-| D. 发送走 SSE / ag-ui 流式（首版即上） | UX 更佳（逐字输出、可中断）；`@ag-ui/client` 已在依赖；Semi Ai 组件原生支持流式 `chats` 受控更新 | 强依赖 ag-ui 协议与 Semi Ai 组件深度封装（事件映射 / 中断重连 / 输入输出协同）；需专题设计 | ✅（采纳方向，详细实现另立 plan） |
+| D. 发送走 SSE / ag-ui 流式（首版即上） | UX 更佳（逐字输出、可中断）；`@ag-ui/client` 已在依赖；Semi Ai 组件原生支持流式 `chats` 受控更新 | 强依赖 ag-ui 协议与 Semi Ai 组件深度封装（事件映射 / 中断重连 / 输入输出协同）—— **已由 `FAiChat` 封装组件（ADR-002）收敛** | ✅（流式状态机归 `FAiChat` 组件拥有，已落地） |
 
 ## 理由
 
@@ -95,7 +92,7 @@
 2. **Ai 类组件优先**：用户明确要求「AI 相关组件」，且 Ai 类（`AIChatDialogue` / `AIChatInput`）是 Semi 当前主推，OpenAI Response 格式开箱即用，扩展性（思考块、工具调用、annotation）远优于 Plus 类 `Chat`。
 3. **遵守架构红线**：schemas 解耦保证叶子纯净，依赖只往下走，数据层可单测、不绑 UI。
 4. **历史区不造轮子**：Semi 无专用 AI 会话列表组件，`List` 是最小够用的原生方案，满足「Semi-UI 优先」。
-5. **发送走流式**：生成类交互首版即上 SSE / `@ag-ui/client`，逐字输出 + 可中断的体验是 AI 对话的基线预期；消息格式遵循 OpenAI 约定，Semi `AIChatDialogue` 受控 `chats` 天然支持流式增量渲染。流式落点固定在 service（订阅事件）+ store（增量更新占位消息）+ pages（受控渲染），与组件选型一致，不引入额外分层。具体 ag-ui 接入细节另立 plan。
+5. **发送走流式 + 组件化收敛**：生成类交互首版即上 SSE / `@ag-ui/client`，逐字输出 + 可中断的体验是 AI 对话的基线预期；消息格式遵循 OpenAI 约定，Semi `AIChatDialogue` 受控 `chats` 天然支持流式增量渲染。ag-ui 事件订阅 / 映射 / 状态机的复杂度由 `FAiChat` 封装组件（ADR-002）统一收敛，pages 只需构造 agent + 注入配置——既不引入额外分层，又不让流式胶水代码散落到 services / stores，保持数据层纯净。
 
 ## 正面后果
 
@@ -103,13 +100,13 @@
 - 数据层与 UI 解耦，store / service 可独立单测。
 - 组件受控（`chats` / `generating`），状态可预测。
 - 首版即流式，UX 达 AI 对话基线（逐字输出、可中断、`in_progress` 可视）。
+- **ag-ui 流式复杂度收敛进 `FAiChat` 组件**（ADR-002 落地），pages 只注入 agent + 配置；services / stores 不沾染事件胶水代码，可独立演进与测试。
 
 ## 负面后果与缓解
 
-- **适配样板代码**：domain `ChatMessage` → Semi `Message` 在 pages 层转换。→ 缓解：转换函数集中在页面内一处，形状已贴近，成本极低；后续若有共性可下沉为独立工具（仍属 pages/层，不污染 schemas）。
-- **流式实现强依赖外部封装**：ag-ui 事件 → Semi Message 的映射、中断/重连/错误恢复、tiptap 输入与流式输出协同，均需 ag-ui + Semi-UI 深度封装支撑。→ 缓解：另立独立 plan 专题设计 ag-ui 流式接入；本 Chat plan 只定契约与分层落点，流式解析逻辑不写死，待 ag-ui plan 落地后对接。
+- **历史消息适配**：domain `ChatMessage`（持久化历史）→ Semi `Message` 的形状适配仍发生在 pages 层（把 store 加载的历史消息转成 `FAiChat` 的 `initialMessages` / `controlledChats`）。→ 缓解：`ChatMessage` 形状已贴近 Semi `Message`，转换成本极低；**运行中的流式适配由 `FAiChat` 内部 `ag-ui-adapter` 处理，pages 不感知**。
 - **接口为假设**：真实后端路径 / 包装结构可能不同。→ 缓解：路径与包装集中在 `apis/`，调整面收敛；契约（`spec/chat.md`）显式标注「假设接口」。
-- **plan 间存在前后依赖**：Chat 页面 plan 的流式部分需等 ag-ui 支持 plan 落地。→ 缓解：Chat 页面非流式部分（会话列表 / 消息加载 / 输入区 / 组件骨架）可先行实现，流式调用处以占位存在，互不阻塞。
+- **agent 构造耦合**：pages 需构造 `AbstractAgent`（封装 SSE 端点），`AbstractAgent` 的具体实现（如 `HttpAgent`）需与后端 ag-ui 事件协议对齐。→ 缓解：agent 构造集中在 services，pages 仅注入；后端协议变化只改 services。
 
 ## 修订记录
 
@@ -118,3 +115,4 @@
 | 2026-08-11 | 初次建档：组件选型、数据分层、schema 解耦、假设接口四项决策 |
 | 2026-08-11 | 决策#4 修订：发送由「首版非流式、预留流式」改为「首版即 SSE/ag-ui 流式」；详细 ag-ui 接入另立独立 plan，本 ADR 仅定方向与分层落点；同步更新备选 D、理由#5、正负面后果 |
 | 2026-08-11 | 决策#4 补充：分层落点被 ADR-002 细化——采用 `FAiChat` 组件时流式状态机由组件拥有（非 services/stores），本条款的手写路径保留为可选 |
+| 2026-08-11 | 决策#2/#4 定稿：chat 页面 **MUST** 采用 `FAiChat` 封装组件（ADR-002 已落地），撤销「service 订阅 + store 增量」手写路径；pages 职责改为构造 `AbstractAgent` + 注入配置；同步更新备选 D、理由#5、正负面后果 |

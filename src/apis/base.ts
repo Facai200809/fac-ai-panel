@@ -1,1 +1,45 @@
-// axios 封装
+// axios 实例封装：base URL + JWT token 注入 + HTTP 错误规范化 + 401 登出。
+// 业务层（services/stores）不重复 try-catch 网络错误，统一在此处理。
+// 决策依据：ADR-003（真实后端契约）、ADR-004（JWT 认证）。
+import axios from 'axios';
+import { AUTH_TOKEN_KEY, AUTH_USER_KEY } from '@/schemas/auth';
+
+// base URL：默认指向真实后端 http://localhost:8080，可经 VITE_API_BASE_URL 覆盖
+const API_BASE_URL: string = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8080';
+
+/** 统一 axios 实例 */
+const http = axios.create({
+  baseURL: API_BASE_URL,
+  timeout: 30000,
+});
+
+// 请求拦截器：注入 JWT Bearer token（从 localStorage 读，登录前为空则不加）
+http.interceptors.request.use((config) => {
+  const token = localStorage.getItem(AUTH_TOKEN_KEY);
+  if (token) {
+    config.headers.Authorization = `Bearer ${token}`;
+  }
+  return config;
+});
+
+// 响应拦截器：后端裸返回业务数据（无 ApiResponse 包装），仅规范化 HTTP 错误；401 触发登出。
+http.interceptors.response.use(
+  (response) => response,
+  (error) => {
+    const status = error?.response?.status;
+    // 401：token 缺失 / 失效 → 清登录态并跳登录页（不依赖 stores，避免循环依赖）
+    if (status === 401) {
+      localStorage.removeItem(AUTH_TOKEN_KEY);
+      localStorage.removeItem(AUTH_USER_KEY);
+      // 避免登录页本身的 401 触发循环跳转
+      if (!window.location.pathname.startsWith('/login')) {
+        window.location.href = '/login';
+      }
+      return Promise.reject(new Error('登录已失效，请重新登录'));
+    }
+    const msg = error?.response?.data?.message ?? error?.message ?? '网络错误';
+    return Promise.reject(new Error(msg));
+  },
+);
+
+export { http, API_BASE_URL };

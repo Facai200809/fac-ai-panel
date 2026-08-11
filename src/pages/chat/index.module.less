@@ -1,16 +1,26 @@
 @import '@/assets/style/mixin.less';
 
-.container{
+.container {
     .full();
-    .grid-box(4fr minmax(200px, 1fr), 4fr minmax(400px, 1fr), var(--spacing-medium), 0);
+    /* 两栏：左 FAiChat（跨全高）右 历史（跨全高） */
+    .grid-box(1fr, minmax(0, 4fr) minmax(200px, 1fr), var(--spacing-medium), 0);
 }
 
-.body {
+.chat-area {
+    .grid-child-row(1, 2);
+    .grid-child-column(1, 2);
+}
+
+.history {
+    .grid-child-row(1, 2);
+    .grid-child-column(2, 3);
+}
+
+.center {
     .full();
     .flex-center();
 }
 
-.history {
-    .grid-child-row(1, 3);
-    .grid-child-column(2, 3);
+.active-item {
+    background-color: var(--semi-color-primary-light-default);
 }

@@ -1,0 +1,2059 @@
+openapi: 3.1.0
+info:
+  title: MAS API
+  description: MAS 多租户智能体服务平台 HTTP API
+  version: 1.0.0
+paths:
+  /access-log/list:
+    get:
+      tags:
+      - access-log
+      description: 分页查询访问日志
+      parameters:
+      - name: page
+        in: query
+        description: 页码（从 1 开始）
+        required: false
+        schema:
+          type: integer
+      - name: per_page
+        in: query
+        description: 每页数量（1-200）
+        required: false
+        schema:
+          type: integer
+      - name: user_id
+        in: query
+        description: 过滤字段（等值匹配）
+        required: false
+        schema:
+          type: string
+      - name: method
+        in: query
+        description: 过滤字段（等值匹配）
+        required: false
+        schema:
+          type: string
+      - name: path
+        in: query
+        description: 过滤字段（等值匹配）
+        required: false
+        schema:
+          type: string
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedResult'
+        '422':
+          description: 参数反序列化失败
+        '500':
+          description: 内部错误
+  /access-log/{id}:
+    get:
+      tags:
+      - access-log
+      description: 查询单条访问日志
+      parameters:
+      - name: id
+        in: path
+        description: 路径参数
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccessLog'
+        '422':
+          description: 参数反序列化失败
+        '500':
+          description: 内部错误
+  /agent-log/list:
+    get:
+      tags:
+      - agent-log
+      description: 分页查询智能体日志
+      parameters:
+      - name: page
+        in: query
+        description: 页码（从 1 开始）
+        required: false
+        schema:
+          type: integer
+      - name: per_page
+        in: query
+        description: 每页数量（1-200）
+        required: false
+        schema:
+          type: integer
+      - name: conversation_id
+        in: query
+        description: 过滤字段（等值匹配）
+        required: false
+        schema:
+          type: string
+      - name: level
+        in: query
+        description: 过滤字段（等值匹配）
+        required: false
+        schema:
+          type: string
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedResult'
+        '422':
+          description: 参数反序列化失败
+        '500':
+          description: 内部错误
+  /agent-log/{id}:
+    get:
+      tags:
+      - agent-log
+      description: 查询单条智能体日志
+      parameters:
+      - name: id
+        in: path
+        description: 路径参数
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentLog'
+        '422':
+          description: 参数反序列化失败
+        '500':
+          description: 内部错误
+  /auth/login:
+    post:
+      tags:
+      - auth
+      description: 登录：校验密码并签发 JWT
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+        required: true
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginResponse'
+        '422':
+          description: 参数反序列化失败
+        '500':
+          description: 内部错误
+  /chat:
+    post:
+      tags:
+      - chat
+      description: 启动 agent run（AG-UI 协议入口）。将任务写入 PG 队列，返回 SSE 流桥接 Redis 事件。响应体为 text/event-stream，事件类型定义见 agent-contract.md。
+      operationId: chat_run
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RunAgentInput'
+        required: true
+      responses:
+        '200':
+          description: 'SSE 流（AG-UI 协议事件，content-type: text/event-stream）'
+          content:
+            text/event-stream: {}
+        '400':
+          description: 参数错误：threadId 非数字 / conversation 正在运行中
+        '401':
+          description: 未登录或无权操作此 conversation
+        '404':
+          description: conversation 不存在
+      security:
+      - bearer_jwt: []
+  /chat/health:
+    get:
+      tags:
+      - chat
+      description: chat 端点可用性探测（前端心跳用）。
+      operationId: chat_health
+      responses:
+        '200':
+          description: chat 端点可用
+          content:
+            application/json:
+              example:
+                status: ok
+  /conversation/create:
+    post:
+      tags:
+      - conversation
+      description: 创建对话
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateConversationRequest'
+        required: true
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Conversation'
+        '422':
+          description: 参数反序列化失败
+        '500':
+          description: 内部错误
+  /conversation/list:
+    get:
+      tags:
+      - conversation
+      description: 分页查询对话列表
+      parameters:
+      - name: page
+        in: query
+        description: 页码（从 1 开始）
+        required: false
+        schema:
+          type: integer
+      - name: per_page
+        in: query
+        description: 每页数量（1-200）
+        required: false
+        schema:
+          type: integer
+      - name: user_id
+        in: query
+        description: 过滤字段（等值匹配）
+        required: false
+        schema:
+          type: string
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedResult'
+        '422':
+          description: 参数反序列化失败
+        '500':
+          description: 内部错误
+  /conversation/{id}:
+    get:
+      tags:
+      - conversation
+      description: 查询单条对话
+      parameters:
+      - name: id
+        in: path
+        description: 路径参数
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Conversation'
+        '422':
+          description: 参数反序列化失败
+        '500':
+          description: 内部错误
+    put:
+      tags:
+      - conversation
+      description: 更新对话
+      parameters:
+      - name: id
+        in: path
+        description: 路径参数
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateConversationRequest'
+        required: true
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Conversation'
+        '422':
+          description: 参数反序列化失败
+        '500':
+          description: 内部错误
+    delete:
+      tags:
+      - conversation
+      description: 删除对话
+      parameters:
+      - name: id
+        in: path
+        description: 路径参数
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Conversation'
+        '422':
+          description: 参数反序列化失败
+        '500':
+          description: 内部错误
+  /group/create:
+    post:
+      tags:
+      - group
+      description: 创建用户组
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateGroupRequest'
+        required: true
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Group'
+        '422':
+          description: 参数反序列化失败
+        '500':
+          description: 内部错误
+  /group/list:
+    get:
+      tags:
+      - group
+      description: 分页查询用户组列表
+      parameters:
+      - name: page
+        in: query
+        description: 页码（从 1 开始）
+        required: false
+        schema:
+          type: integer
+      - name: per_page
+        in: query
+        description: 每页数量（1-200）
+        required: false
+        schema:
+          type: integer
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedResult'
+        '422':
+          description: 参数反序列化失败
+        '500':
+          description: 内部错误
+  /group/{id}:
+    get:
+      tags:
+      - group
+      description: 查询单条用户组
+      parameters:
+      - name: id
+        in: path
+        description: 路径参数
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Group'
+        '422':
+          description: 参数反序列化失败
+        '500':
+          description: 内部错误
+    put:
+      tags:
+      - group
+      description: 更新用户组
+      parameters:
+      - name: id
+        in: path
+        description: 路径参数
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateGroupRequest'
+        required: true
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Group'
+        '422':
+          description: 参数反序列化失败
+        '500':
+          description: 内部错误
+    delete:
+      tags:
+      - group
+      description: 删除用户组
+      parameters:
+      - name: id
+        in: path
+        description: 路径参数
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Group'
+        '422':
+          description: 参数反序列化失败
+        '500':
+          description: 内部错误
+  /memory/cold/create:
+    post:
+      tags:
+      - memory
+      description: 创建冷区记忆
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateMemoryRequest'
+        required: true
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MemoryRecord'
+        '422':
+          description: 参数反序列化失败
+        '500':
+          description: 内部错误
+  /memory/cold/list:
+    get:
+      tags:
+      - memory
+      description: 分页查询冷区记忆
+      parameters:
+      - name: page
+        in: query
+        description: 页码（从 1 开始）
+        required: false
+        schema:
+          type: integer
+      - name: per_page
+        in: query
+        description: 每页数量（1-200）
+        required: false
+        schema:
+          type: integer
+      - name: entity_id
+        in: query
+        description: 过滤字段（等值匹配）
+        required: false
+        schema:
+          type: string
+      - name: entity_type
+        in: query
+        description: 过滤字段（等值匹配）
+        required: false
+        schema:
+          type: string
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedResult'
+        '422':
+          description: 参数反序列化失败
+        '500':
+          description: 内部错误
+  /memory/cold/{id}:
+    get:
+      tags:
+      - memory
+      description: 查询单条冷区记忆
+      parameters:
+      - name: id
+        in: path
+        description: 路径参数
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MemoryRecord'
+        '422':
+          description: 参数反序列化失败
+        '500':
+          description: 内部错误
+    put:
+      tags:
+      - memory
+      description: 更新冷区记忆
+      parameters:
+      - name: id
+        in: path
+        description: 路径参数
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateMemoryRequest'
+        required: true
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MemoryRecord'
+        '422':
+          description: 参数反序列化失败
+        '500':
+          description: 内部错误
+    delete:
+      tags:
+      - memory
+      description: 删除冷区记忆
+      parameters:
+      - name: id
+        in: path
+        description: 路径参数
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MemoryRecord'
+        '422':
+          description: 参数反序列化失败
+        '500':
+          description: 内部错误
+  /memory/hot/create:
+    post:
+      tags:
+      - memory
+      description: 创建热区记忆
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateMemoryRequest'
+        required: true
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MemoryRecord'
+        '422':
+          description: 参数反序列化失败
+        '500':
+          description: 内部错误
+  /memory/hot/list:
+    get:
+      tags:
+      - memory
+      description: 分页查询热区记忆
+      parameters:
+      - name: page
+        in: query
+        description: 页码（从 1 开始）
+        required: false
+        schema:
+          type: integer
+      - name: per_page
+        in: query
+        description: 每页数量（1-200）
+        required: false
+        schema:
+          type: integer
+      - name: entity_id
+        in: query
+        description: 过滤字段（等值匹配）
+        required: false
+        schema:
+          type: string
+      - name: entity_type
+        in: query
+        description: 过滤字段（等值匹配）
+        required: false
+        schema:
+          type: string
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedResult'
+        '422':
+          description: 参数反序列化失败
+        '500':
+          description: 内部错误
+  /memory/hot/{id}:
+    get:
+      tags:
+      - memory
+      description: 查询单条热区记忆
+      parameters:
+      - name: id
+        in: path
+        description: 路径参数
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MemoryRecord'
+        '422':
+          description: 参数反序列化失败
+        '500':
+          description: 内部错误
+    put:
+      tags:
+      - memory
+      description: 更新热区记忆
+      parameters:
+      - name: id
+        in: path
+        description: 路径参数
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateMemoryRequest'
+        required: true
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MemoryRecord'
+        '422':
+          description: 参数反序列化失败
+        '500':
+          description: 内部错误
+    delete:
+      tags:
+      - memory
+      description: 删除热区记忆
+      parameters:
+      - name: id
+        in: path
+        description: 路径参数
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MemoryRecord'
+        '422':
+          description: 参数反序列化失败
+        '500':
+          description: 内部错误
+  /memory/warm/create:
+    post:
+      tags:
+      - memory
+      description: 创建温区记忆
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateMemoryRequest'
+        required: true
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MemoryRecord'
+        '422':
+          description: 参数反序列化失败
+        '500':
+          description: 内部错误
+  /memory/warm/list:
+    get:
+      tags:
+      - memory
+      description: 分页查询温区记忆
+      parameters:
+      - name: page
+        in: query
+        description: 页码（从 1 开始）
+        required: false
+        schema:
+          type: integer
+      - name: per_page
+        in: query
+        description: 每页数量（1-200）
+        required: false
+        schema:
+          type: integer
+      - name: entity_id
+        in: query
+        description: 过滤字段（等值匹配）
+        required: false
+        schema:
+          type: string
+      - name: entity_type
+        in: query
+        description: 过滤字段（等值匹配）
+        required: false
+        schema:
+          type: string
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedResult'
+        '422':
+          description: 参数反序列化失败
+        '500':
+          description: 内部错误
+  /memory/warm/{id}:
+    get:
+      tags:
+      - memory
+      description: 查询单条温区记忆
+      parameters:
+      - name: id
+        in: path
+        description: 路径参数
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MemoryRecord'
+        '422':
+          description: 参数反序列化失败
+        '500':
+          description: 内部错误
+    put:
+      tags:
+      - memory
+      description: 更新温区记忆
+      parameters:
+      - name: id
+        in: path
+        description: 路径参数
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateMemoryRequest'
+        required: true
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MemoryRecord'
+        '422':
+          description: 参数反序列化失败
+        '500':
+          description: 内部错误
+    delete:
+      tags:
+      - memory
+      description: 删除温区记忆
+      parameters:
+      - name: id
+        in: path
+        description: 路径参数
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MemoryRecord'
+        '422':
+          description: 参数反序列化失败
+        '500':
+          description: 内部错误
+  /message/create:
+    post:
+      tags:
+      - message
+      description: 创建消息
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateMessageRequest'
+        required: true
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageRecord'
+        '422':
+          description: 参数反序列化失败
+        '500':
+          description: 内部错误
+  /message/list:
+    get:
+      tags:
+      - message
+      description: 分页查询消息列表
+      parameters:
+      - name: page
+        in: query
+        description: 页码（从 1 开始）
+        required: false
+        schema:
+          type: integer
+      - name: per_page
+        in: query
+        description: 每页数量（1-200）
+        required: false
+        schema:
+          type: integer
+      - name: conversation_id
+        in: query
+        description: 过滤字段（等值匹配）
+        required: false
+        schema:
+          type: string
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedResult'
+        '422':
+          description: 参数反序列化失败
+        '500':
+          description: 内部错误
+  /message/{id}:
+    get:
+      tags:
+      - message
+      description: 查询单条消息
+      parameters:
+      - name: id
+        in: path
+        description: 路径参数
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageRecord'
+        '422':
+          description: 参数反序列化失败
+        '500':
+          description: 内部错误
+    put:
+      tags:
+      - message
+      description: 更新消息
+      parameters:
+      - name: id
+        in: path
+        description: 路径参数
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateMessageRequest'
+        required: true
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageRecord'
+        '422':
+          description: 参数反序列化失败
+        '500':
+          description: 内部错误
+    delete:
+      tags:
+      - message
+      description: 删除消息
+      parameters:
+      - name: id
+        in: path
+        description: 路径参数
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageRecord'
+        '422':
+          description: 参数反序列化失败
+        '500':
+          description: 内部错误
+  /tenant/create:
+    post:
+      tags:
+      - tenant
+      description: 创建租户
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateTenantRequest'
+        required: true
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Tenant'
+        '422':
+          description: 参数反序列化失败
+        '500':
+          description: 内部错误
+  /tenant/list:
+    get:
+      tags:
+      - tenant
+      description: 分页查询租户列表
+      parameters:
+      - name: page
+        in: query
+        description: 页码（从 1 开始）
+        required: false
+        schema:
+          type: integer
+      - name: per_page
+        in: query
+        description: 每页数量（1-200）
+        required: false
+        schema:
+          type: integer
+      - name: status
+        in: query
+        description: 过滤字段（等值匹配）
+        required: false
+        schema:
+          type: string
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedResult'
+        '422':
+          description: 参数反序列化失败
+        '500':
+          description: 内部错误
+  /tenant/{id}:
+    get:
+      tags:
+      - tenant
+      description: 查询单条租户
+      parameters:
+      - name: id
+        in: path
+        description: 路径参数
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Tenant'
+        '422':
+          description: 参数反序列化失败
+        '500':
+          description: 内部错误
+    put:
+      tags:
+      - tenant
+      description: 更新租户
+      parameters:
+      - name: id
+        in: path
+        description: 路径参数
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateTenantRequest'
+        required: true
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Tenant'
+        '422':
+          description: 参数反序列化失败
+        '500':
+          description: 内部错误
+    delete:
+      tags:
+      - tenant
+      description: 删除租户
+      parameters:
+      - name: id
+        in: path
+        description: 路径参数
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Tenant'
+        '422':
+          description: 参数反序列化失败
+        '500':
+          description: 内部错误
+  /user/create:
+    post:
+      tags:
+      - user
+      description: 创建用户
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateUserRequest'
+        required: true
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '422':
+          description: 参数反序列化失败
+        '500':
+          description: 内部错误
+  /user/list:
+    get:
+      tags:
+      - user
+      description: 分页查询用户列表
+      parameters:
+      - name: page
+        in: query
+        description: 页码（从 1 开始）
+        required: false
+        schema:
+          type: integer
+      - name: per_page
+        in: query
+        description: 每页数量（1-200）
+        required: false
+        schema:
+          type: integer
+      - name: group_id
+        in: query
+        description: 过滤字段（等值匹配）
+        required: false
+        schema:
+          type: string
+      - name: status
+        in: query
+        description: 过滤字段（等值匹配）
+        required: false
+        schema:
+          type: string
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedResult'
+        '422':
+          description: 参数反序列化失败
+        '500':
+          description: 内部错误
+  /user/{id}:
+    get:
+      tags:
+      - user
+      description: 查询单条用户
+      parameters:
+      - name: id
+        in: path
+        description: 路径参数
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '422':
+          description: 参数反序列化失败
+        '500':
+          description: 内部错误
+    put:
+      tags:
+      - user
+      description: 更新用户
+      parameters:
+      - name: id
+        in: path
+        description: 路径参数
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateUserRequest'
+        required: true
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '422':
+          description: 参数反序列化失败
+        '500':
+          description: 内部错误
+    delete:
+      tags:
+      - user
+      description: 删除用户
+      parameters:
+      - name: id
+        in: path
+        description: 路径参数
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '422':
+          description: 参数反序列化失败
+        '500':
+          description: 内部错误
+components:
+  schemas:
+    AccessLog:
+      type: object
+      description: 访问日志
+      required:
+      - id
+      - tenant_id
+      - user_id
+      - method
+      - path
+      - status_code
+      - ip
+      - created_at
+      - updated_at
+      properties:
+        created_at:
+          type: integer
+          format: int64
+        duration_ms:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        id:
+          type: string
+        ip:
+          type: string
+        method:
+          type: string
+        path:
+          type: string
+        status_code:
+          type: integer
+          format: int32
+        tenant_id:
+          type: string
+        updated_at:
+          type: integer
+          format: int64
+        user_id:
+          type: string
+    AgentLog:
+      type: object
+      description: 智能体日志
+      required:
+      - id
+      - tenant_id
+      - conversation_id
+      - level
+      - module
+      - message
+      - created_at
+      - updated_at
+      properties:
+        conversation_id:
+          type: string
+        created_at:
+          type: integer
+          format: int64
+        id:
+          type: string
+        level:
+          type: string
+        message:
+          type: string
+        module:
+          type: string
+        tenant_id:
+          type: string
+        updated_at:
+          type: integer
+          format: int64
+    AguiMessage:
+      type: object
+      description: AG-UI 消息（简化版，只需提取文本内容）
+      required:
+      - role
+      properties:
+        content:
+          type:
+          - string
+          - 'null'
+          description: 文本内容（可空——assistant 可只带 toolCalls）
+        role:
+          type: string
+          description: 消息角色（user / assistant / system / ...）
+    ContentBlock:
+      oneOf:
+      - type: object
+        description: 纯文本
+        required:
+        - text
+        - type
+        properties:
+          text:
+            type: string
+          type:
+            type: string
+            enum:
+            - text
+      - type: object
+        description: 工具调用请求（LLM 发起）
+        required:
+        - id
+        - name
+        - input
+        - type
+        properties:
+          id:
+            type: string
+          input: {}
+          name:
+            type: string
+          type:
+            type: string
+            enum:
+            - tool_use
+      - type: object
+        description: 工具执行结果（回传给 LLM）
+        required:
+        - tool_use_id
+        - content
+        - is_error
+        - type
+        properties:
+          content:
+            type: string
+          is_error:
+            type: boolean
+          tool_use_id:
+            type: string
+          type:
+            type: string
+            enum:
+            - tool_result
+      description: |-
+        消息内容块——LLM 输出和工具结果的基本单元
+
+        与 Claude / OpenAI 的 content block 结构对齐。variant 名经
+        `rename_all = "snake_case"` 转为 `text` / `tool_use` / `tool_result`。
+    Conversation:
+      type: object
+      description: 对话
+      required:
+      - id
+      - tenant_id
+      - user_id
+      - title
+      - model
+      - status
+      - max_turns
+      - max_cost_usd
+      - total_turns
+      - total_cost_usd
+      - created_at
+      - updated_at
+      properties:
+        created_at:
+          type: integer
+          format: int64
+        id:
+          type: string
+        max_cost_usd:
+          type: number
+          format: double
+        max_turns:
+          type: integer
+          format: int32
+        model:
+          type: string
+        status:
+          type: string
+        system_prompt:
+          type:
+          - string
+          - 'null'
+        tenant_id:
+          type: string
+        title:
+          type: string
+        total_cost_usd:
+          type: number
+          format: double
+        total_turns:
+          type: integer
+          format: int32
+          description: 会话级累计轮次（跨 batch 单调递增，语义不随 turn 归零变化，ADR-006）
+        updated_at:
+          type: integer
+          format: int64
+        user_id:
+          type: string
+    CreateConversationRequest:
+      type: object
+      description: |-
+        创建对话请求
+
+        不含 `user_id`——归属用户由 JWT `AuthUser.user_id` 自动填充（ADR-016）。
+      required:
+      - title
+      - model
+      properties:
+        model:
+          type: string
+        system_prompt:
+          type:
+          - string
+          - 'null'
+        title:
+          type: string
+    CreateGroupRequest:
+      type: object
+      description: 创建用户组请求
+      required:
+      - name
+      properties:
+        description:
+          type:
+          - string
+          - 'null'
+        name:
+          type: string
+    CreateMemoryRequest:
+      type: object
+      description: 创建记忆请求
+      required:
+      - entity_id
+      - entity_type
+      - key
+      - value
+      properties:
+        entity_id:
+          type: integer
+          format: int64
+        entity_type:
+          type: string
+        key:
+          type: string
+        value:
+          type: string
+    CreateMessageRequest:
+      type: object
+      description: 创建消息请求
+      required:
+      - conversation_id
+      - role
+      - content
+      properties:
+        content:
+          type: array
+          items:
+            $ref: '#/components/schemas/ContentBlock'
+        conversation_id:
+          type: integer
+          format: int64
+        role:
+          type: string
+        token_count:
+          type:
+          - integer
+          - 'null'
+          format: int32
+    CreateTenantRequest:
+      type: object
+      description: 创建租户请求
+      required:
+      - name
+      - status
+      properties:
+        name:
+          type: string
+        status:
+          type: string
+    CreateUserRequest:
+      type: object
+      description: 创建用户请求
+      required:
+      - username
+      - password
+      - role
+      - status
+      properties:
+        display_name:
+          type:
+          - string
+          - 'null'
+        email:
+          type:
+          - string
+          - 'null'
+        group_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        password:
+          type: string
+        phone:
+          type:
+          - string
+          - 'null'
+        role:
+          $ref: '#/components/schemas/UserRole'
+        status:
+          type: string
+        username:
+          type: string
+    Group:
+      type: object
+      description: 用户组（用于群体记忆，如家庭 / 班级 / 开发小组）
+      required:
+      - id
+      - tenant_id
+      - name
+      - created_at
+      - updated_at
+      properties:
+        created_at:
+          type: integer
+          format: int64
+        description:
+          type:
+          - string
+          - 'null'
+        id:
+          type: string
+        name:
+          type: string
+        tenant_id:
+          type: string
+        updated_at:
+          type: integer
+          format: int64
+    LoginRequest:
+      type: object
+      description: 登录请求
+      required:
+      - username
+      - password
+      properties:
+        password:
+          type: string
+        username:
+          type: string
+    LoginResponse:
+      type: object
+      description: 登录响应
+      required:
+      - token
+      - expires_in
+      - user
+      properties:
+        expires_in:
+          type: integer
+          format: int64
+          description: 令牌有效期（秒）
+        token:
+          type: string
+          description: JWT 访问令牌
+        user:
+          $ref: '#/components/schemas/User'
+          description: 当前用户信息（不含敏感字段）
+    MemoryRecord:
+      type: object
+      description: |-
+        记忆记录（冷 / 温 / 热统一 DTO）
+
+        `entity_id` + `entity_type` 是多态关联：
+        - `entity_type = "user"` → 关联 `sys_users.id`
+        - `entity_type = "group"` → 关联 `sys_groups.id`
+
+        分层语义：
+        - cold：长期用户画像（`source_conversation_id` 溯源 + `confidence` 置信度）
+        - warm：近期会话摘要（`source_conversation_id` 溯源 + `expires_at` 过期时间）
+        - hot：当前会话临时态（`conversation_id` 绑定当前对话）
+      required:
+      - id
+      - tenant_id
+      - zone
+      - entity_id
+      - entity_type
+      - key
+      - value
+      - created_at
+      - updated_at
+      properties:
+        confidence:
+          type:
+          - number
+          - 'null'
+          format: double
+          description: cold 的置信度（warm / hot 为 None）
+        conversation_id:
+          type:
+          - string
+          - 'null'
+          description: hot 的当前会话绑定（cold / warm 为 None）
+        created_at:
+          type: integer
+          format: int64
+        entity_id:
+          type: string
+        entity_type:
+          type: string
+        expires_at:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: warm 的过期时间（cold / hot 为 None）
+        id:
+          type: string
+        key:
+          type: string
+        source_conversation_id:
+          type:
+          - string
+          - 'null'
+          description: cold / warm 的来源溯源
+        tenant_id:
+          type: string
+        updated_at:
+          type: integer
+          format: int64
+        value:
+          type: string
+        zone:
+          $ref: '#/components/schemas/MemoryZone'
+    MemoryZone:
+      type: string
+      description: 记忆存储区域
+      enum:
+      - cold
+      - warm
+      - hot
+    MessageRecord:
+      type: object
+      description: |-
+        消息记录（平台版本——在 agent 核心版本上叠加 DB 字段）
+
+        `content` 为 `Vec<ContentBlock>`，通过 serde 序列化为 JSONB 存储。
+      required:
+      - id
+      - tenant_id
+      - conversation_id
+      - role
+      - content
+      - created_at
+      - updated_at
+      properties:
+        batch:
+          type:
+          - integer
+          - 'null'
+          format: int32
+          description: 所属批次（从 1 起；None = 未关联批次，如 system 消息 / 旧数据）
+        content:
+          type: array
+          items:
+            $ref: '#/components/schemas/ContentBlock'
+        conversation_id:
+          type: string
+        created_at:
+          type: integer
+          format: int64
+        id:
+          type: string
+        role:
+          type: string
+        tenant_id:
+          type: string
+        token_count:
+          type:
+          - integer
+          - 'null'
+          format: int32
+        turn:
+          type:
+          - integer
+          - 'null'
+          format: int32
+          description: 所属轮次（batch 内相对轮次；None = 未关联轮次）
+        updated_at:
+          type: integer
+          format: int64
+    PaginatedResult:
+      type: object
+      description: 分页查询结果
+      required:
+      - items
+      - total
+      - page
+      - per_page
+      - total_pages
+      properties:
+        items:
+          $ref: '#/components/schemas/Vec'
+        page:
+          type: integer
+          format: int64
+          minimum: 0
+        per_page:
+          type: integer
+          format: int64
+          minimum: 0
+        total:
+          type: integer
+          format: int64
+          minimum: 0
+        total_pages:
+          type: integer
+          format: int64
+          minimum: 0
+    ResumeEntry:
+      type: object
+      description: AG-UI 中断恢复条目（对应 RUN_FINISHED.outcome.interrupts 的 resume 回复）
+      required:
+      - interruptId
+      - status
+      properties:
+        interruptId:
+          type: string
+          description: 关联的中断 ID（MAS 内部映射为 tool_use_id）
+        payload:
+          description: 恢复载荷（resolved 时的用户决策内容）
+        status:
+          type: string
+          description: 恢复状态：resolved / cancelled
+    RunAgentInput:
+      type: object
+      description: |-
+        AG-UI 协议输入契约（RunAgentInput）——POST /chat 请求体
+
+        Gateway 接收后映射：
+        - `threadId` → conversation_id（parse i64）
+        - `messages` 末条 user 消息 → input_text
+        - `resume` 存在 → job_type = "resume"
+        - `tools` / `state` / `context` / `forwardedProps` → accepted, extra JSONB 存储
+        - `runId` / `parentRunId` → run_id_hint（agent 实际 runId 由 sink 分配）
+      required:
+      - threadId
+      - messages
+      properties:
+        context:
+          type:
+          - array
+          - 'null'
+          items: {}
+          description: 附加上下文（当前不消费，存储到 job.extra）
+        forwardedProps:
+          description: 自定义透传字段（存储到 job.extra，worker 按需消费）
+        messages:
+          type: array
+          items:
+            $ref: '#/components/schemas/AguiMessage'
+          description: 对话历史（Gateway 仅取末条 user 消息作为 input；完整历史从 DB 加载）
+        parentRunId:
+          type:
+          - string
+          - 'null'
+          description: 上一轮 runId 血缘指针（可选，存储为 hint）
+        resume:
+          type:
+          - array
+          - 'null'
+          items:
+            $ref: '#/components/schemas/ResumeEntry'
+          description: 中断恢复条目（存在时走 resume 流程）
+        runId:
+          type:
+          - string
+          - 'null'
+          description: 客户端建议的 runId（agent 实际 runId 由 sink 分配，此值仅存储为 hint）
+        state:
+          description: 共享状态（当前不消费，存储到 job.extra）
+        threadId:
+          type: string
+          description: 会话线程 ID（= conversation_id 十进制字符串）
+        tools:
+          type:
+          - array
+          - 'null'
+          items: {}
+          description: 前端注册的工具（当前不消费，服务端工具注册表为准；存储到 job.extra）
+    Tenant:
+      type: object
+      description: 租户（根实体，无 tenant_id）
+      required:
+      - id
+      - name
+      - status
+      - created_at
+      - updated_at
+      properties:
+        created_at:
+          type: integer
+          format: int64
+        id:
+          type: string
+        name:
+          type: string
+        status:
+          type: string
+        updated_at:
+          type: integer
+          format: int64
+    UpdateConversationRequest:
+      type: object
+      description: 更新对话请求（所有字段可选，未提供的不更新）
+      properties:
+        model:
+          type:
+          - string
+          - 'null'
+        system_prompt:
+          type:
+          - string
+          - 'null'
+        title:
+          type:
+          - string
+          - 'null'
+    UpdateGroupRequest:
+      type: object
+      description: 更新用户组请求
+      properties:
+        description:
+          type:
+          - string
+          - 'null'
+        name:
+          type:
+          - string
+          - 'null'
+    UpdateMemoryRequest:
+      type: object
+      description: 更新记忆请求（所有字段可选，未提供的不更新）
+      properties:
+        entity_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        entity_type:
+          type:
+          - string
+          - 'null'
+        key:
+          type:
+          - string
+          - 'null'
+        value:
+          type:
+          - string
+          - 'null'
+    UpdateMessageRequest:
+      type: object
+      description: 更新消息请求（所有字段可选，未提供的不更新）
+      properties:
+        content:
+          type:
+          - array
+          - 'null'
+          items:
+            $ref: '#/components/schemas/ContentBlock'
+        role:
+          type:
+          - string
+          - 'null'
+        token_count:
+          type:
+          - integer
+          - 'null'
+          format: int32
+    UpdateTenantRequest:
+      type: object
+      description: 更新租户请求（所有字段可选，未提供的不更新）
+      properties:
+        name:
+          type:
+          - string
+          - 'null'
+        status:
+          type:
+          - string
+          - 'null'
+    UpdateUserRequest:
+      type: object
+      description: 更新用户请求（所有字段可选，未提供的不更新）
+      properties:
+        display_name:
+          type:
+          - string
+          - 'null'
+        email:
+          type:
+          - string
+          - 'null'
+        group_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        password:
+          type:
+          - string
+          - 'null'
+        phone:
+          type:
+          - string
+          - 'null'
+        role:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/UserRole'
+        status:
+          type:
+          - string
+          - 'null'
+    User:
+      type: object
+      description: 用户（不含 password_hash）
+      required:
+      - id
+      - tenant_id
+      - username
+      - role
+      - status
+      - created_at
+      - updated_at
+      properties:
+        created_at:
+          type: integer
+          format: int64
+        display_name:
+          type:
+          - string
+          - 'null'
+        email:
+          type:
+          - string
+          - 'null'
+        group_id:
+          type:
+          - string
+          - 'null'
+        id:
+          type: string
+        phone:
+          type:
+          - string
+          - 'null'
+        role:
+          $ref: '#/components/schemas/UserRole'
+        status:
+          type: string
+        tenant_id:
+          type: string
+        updated_at:
+          type: integer
+          format: int64
+        username:
+          type: string
+    UserRole:
+      type: string
+      description: |-
+        用户角色枚举。
+
+        当前系统不使用 RBAC 权限表，角色固定为三种：
+        - [`UserRole::SuperAdmin`]：超级管理员（跨租户平台管理）
+        - [`UserRole::TenantAdmin`]：租户管理员（租户内管理）
+        - [`UserRole::User`]：普通用户
+
+        数据库中以 `snake_case` 字符串存储（`super_admin` / `tenant_admin` / `user`）。
+        未来引入完整 RBAC 时，只需替换鉴权中间件，handler 层零改动。
+      enum:
+      - super_admin
+      - tenant_admin
+      - user
+tags:
+- name: auth
+  description: 认证接口
+- name: message
+  description: 消息管理接口
+- name: conversation
+  description: 对话管理接口
+- name: tenant
+  description: 租户管理接口
+- name: user
+  description: 用户管理接口
+- name: group
+  description: 用户组管理接口
+- name: access-log
+  description: 访问日志接口
+- name: agent-log
+  description: 智能体日志接口
+- name: memory
+  description: 记忆管理接口
+- name: chat
+  description: AG-UI 协议入口（SSE 流式响应）

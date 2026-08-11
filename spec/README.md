@@ -11,7 +11,8 @@
 
 | 契约文件 | 覆盖源码 | 一句话描述 |
 |----------|----------|-----------|
-| [chat.md](./chat.md) | `schemas/chat.ts`、`apis/chat.ts`、`services/chat.ts`、`stores/chat.ts`、`pages/chat/` | chat 领域类型/接口/业务/状态/页面的确定性行为（假设接口，发送走 SSE/ag-ui 流式，详细另立 plan） |
+| [chat.md](./chat.md) | `schemas/chat.ts`、`schemas/common.ts`、`apis/chat.ts`、`apis/conversation.ts`、`apis/base.ts`、`services/chat.ts`、`stores/chat.ts`、`pages/chat/` | chat 领域类型/接口/业务/状态/页面的确定性行为（对齐真实 openapi，发送走 SSE/ag-ui 流式） |
+| [auth.md](./auth.md) | `schemas/auth.ts`、`apis/auth.ts`、`services/auth.ts`、`stores/auth.ts`、`pages/login/`、`router/RequireAuth.tsx` | auth 领域登录/JWT 持久化/路由守卫的确定性行为 |
 | [f-ai-chat.md](./f-ai-chat.md) | `components/f-ai-chat/` | Semi-UI × ag-ui 深度封装组件 FAiChat 的职责/事件映射/分层/边界 |
 
 ## 契约优先级
