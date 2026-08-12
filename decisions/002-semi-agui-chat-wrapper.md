@@ -102,7 +102,7 @@ components/f-ai-chat/
 
 **覆盖**：文本流式、工具调用（name/args/result）、思考块、步骤、生命周期（start/finish/error）、停止生成、自定义渲染占位。
 
-**不覆盖（后续迭代）**：`STATE_*`/`ACTIVITY_*` 的结构化渲染、Human-in-the-Loop 中断交互、Generative UI、多模态（image/audio/video/document）、断线重连、消息反馈业务落地。
+**不覆盖（后续迭代）**：`STATE_*`/`ACTIVITY_*` 的结构化渲染、~~Human-in-the-Loop 中断交互~~（已由 [ADR-005](./005-ask-user-interrupt-resume.md) 落地）、Generative UI、多模态（image/audio/video/document）、断线重连、消息反馈业务落地。
 
 ### 备选方案对比
 
@@ -141,3 +141,4 @@ components/f-ai-chat/
 |------|----------|
 | 2026-08-11 | 初次建档：Semi-UI × ag-ui 深度封装组件 `FAiChat` 决策（造轮子理由 / 结构 / 事件映射 / 分层 / 范围）；细化 ADR-001 决策#4 流式落点为「组件拥有」 |
 | 2026-08-11 | 决策#5 重写：props 按「最小必填/最大选填」原则重构——`roleConfig` 降为选填并内置默认（最小必填仅 `agent`）；补 Semi 原生透传（`dialogueProps`/`inputProps`）、完全受控（`chats`/`onChatsChange`）、发送前转换（`transformInput`）、运行参数（`runParameters`）、空/加载态自定义（`emptyState`/`loadingState`） |
+| 2026-08-12 | §范围边界变更：「Human-in-the-Loop 中断交互」从「不覆盖」移出，由 [ADR-005](./005-ask-user-interrupt-resume.md) 落地（RUN_FINISHED.outcome.interrupts 驱动 ask_user 问答卡片 + resume 机制 + Conversation.status 输入框锁定） |

@@ -10,6 +10,7 @@
 | 002 | [Semi-UI × ag-ui 深度封装组件](./002-semi-agui-chat-wrapper.md) | Accepted | 2026-08-11 | 封装 FAiChat 开箱即用组件，ag-ui 事件→Semi 渲染适配 |
 | 003 | [真实后端契约适配](./003-real-backend-contract-adaptation.md) | Accepted | 2026-08-11 | 数据层对齐 openapi（/api proxy / snake_case / 分页 / 历史消息已实现） |
 | 004 | [用户认证体系（JWT）](./004-user-authentication-jwt.md) | Accepted | 2026-08-11 | localStorage + axios 拦截器 + auth-store + RequireAuth 守卫 |
+| 005 | [ask_user 中断交互与 resume](./005-ask-user-interrupt-resume.md) | Accepted | 2026-08-12 | RUN_FINISHED.interrupts 驱动问答卡片 + resume 恢复 + 状态锁定 |
 
 ## 状态约定
 

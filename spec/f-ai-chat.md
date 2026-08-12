@@ -2,7 +2,7 @@
 
 > 本契约描述 `components/f-ai-chat/`（Semi-UI × `@ag-ui/client` 深度封装组件）对外暴露的确定性行为。
 > 决策依据见 [decisions/002-semi-agui-chat-wrapper.md](../decisions/002-semi-agui-chat-wrapper.md)。
-> 关联：细化 [decisions/001-chat-page-ai-components.md](../decisions/001-chat-page-ai-components.md) 决策#4 的流式落点。
+> 关联：细化 [decisions/001-chat-page-ai-components.md](../decisions/001-chat-page-ai-components.md) 决策#4 的流式落点；中断交互由 [decisions/005-ask-user-interrupt-resume.md](../decisions/005-ask-user-interrupt-resume.md) 落地。
 > 版本基线：`@ag-ui/client@0.0.57` / `@douyinfe/semi-ui@^2.102.0`。
 
 ## 模块职责
@@ -19,7 +19,7 @@
 - `FAiChat`（主组件，`React.FC<FAiChatProps>`，`export default`）
 - `FAiChatProps`（interface）
 - `AgUiRendererOverrides`（interface：自定义渲染覆盖项，可选注入）
-- `AgUiChatRunState`（type：`'idle' | 'running' | 'error' | 'cancelled'`）
+- `AgUiChatRunState`（type：`'idle' | 'running' | 'waiting' | 'error' | 'cancelled'`）
 - `DEFAULT_ROLE_CONFIG`（内置默认角色配置常量，允许 pages 引用 / 扩展）
 
 ### FAiChatProps（最小必填 / 最大选填）
@@ -56,7 +56,7 @@
 
 - **MUST** 通过 `agent.runAgent(parameters, subscriber)` 传入 `AgentSubscriber`，经其 per-event 回调消费事件（ag-ui 推荐模式）。
 - **MUST** 事件→Semi 结构的映射遵循 ADR-002 映射表：`TEXT_MESSAGE_*` → `OutputMessage`/`OutputText`；`TOOL_CALL_*` → `CustomToolCall`（`TOOL_CALL_RESULT` 写入 `result`）；`REASONING_MESSAGE_*` → `Reasoning`；`STEP_*` → `AIChatDialogue.Step`；`RUN_*` → 占位消息 `status` 流转；`CUSTOM`/`RAW` → `CustomObject`。
-- **MUST** `RUN_STARTED` 触发 `generating=true` + 追加助手占位消息（`status=in_progress`）；`RUN_FINISHED` → `status=completed` 且 `generating=false`；`RUN_ERROR` → `status=failed` 且 `generating=false` 并上抛 `onError`。
+- **MUST** `RUN_STARTED` 触发 `generating=true` + 追加助手占位消息（`status=in_progress`）；`RUN_FINISHED`（`outcome.type=success`） → `status=completed`、`generating=false`、`runState=idle`；`RUN_FINISHED`（`outcome.type=interrupt`） → `status=completed`、`generating=false`、`runState=waiting`，并解析 `interrupts[]` 驱动 ask_user 卡片（见「中断交互」）；`RUN_ERROR` → `status=failed` 且 `generating=false` 并上抛 `onError`。
 - **SHOULD** 文本 / 工具参数 / 思考 以增量 delta 累积，逐次更新受控 `chats` 以实现逐字渲染（性能不足时再做节流，非 v1 必需）。
 - **MUST NOT** 组件内部向 `@/schemas/chat.ts` 的业务 `ChatMessage` 做反向耦合；业务↔组件消息同步由 pages 经 `onMessagesChange` 负责。
 
@@ -74,7 +74,7 @@
 - **MUST** 订阅经 `agent.runAgent(parameters, subscriber)` 的 per-run subscriber 模式（ag-ui 官方推荐）消费事件；subscriber 生命周期与单次 run 绑定，无需挂载时 `agent.subscribe()`。
 - **MUST** 组件卸载时若仍在 running，调用 `agent.abortRun()` 中断当前 run，避免 setState on unmounted（per-run subscriber 随 run 中断自动停止回调）。
 - **MUST** `onMessagesChange`（半受控）/ `onChatsChange`（受控）在消息列表每次变更时触发。
-- **MUST NOT** `generating=true` 期间允许再次发起 `runAgent`（前端禁用发送，`AIChatInput` 显示停止按钮）。
+- **MUST NOT** `generating=true` 或 `runState='waiting'` 期间允许再次发起普通 `runAgent`（前端禁用发送，`AIChatInput` 显示停止按钮 / 禁用态）；`waiting` 态的答案只能经 ask_user 卡片提交（走 resume）。
 
 ### Semi 原生 props 透传
 
@@ -86,8 +86,21 @@
 
 - **MUST** 用户输入文本先构造 ag-ui `Message`（role='user'）经 `agent.addMessage` 注入（或经 `transformInput` 改写后 `agent.setMessages`），**不手动构造 `RunAgentInput`**——后者由 `agent.runAgent` 内部 `prepareRunAgentInput` 自动组装（含自动生成的 `runId`/`threadId`/`state`）。
 - **MUST** `transformInput`（若提供）在 `runAgent` 调用前同步执行，接收 `[...agent.messages, newUserMessage]` 返回新的 `Message[]`，供 `agent.setMessages`；默认 identity（不传即直接 `addMessage`）。
-- **MUST** `runParameters`（若提供）原样传入 `agent.runAgent(parameters, subscriber)`，承载 `tools`/`context`/`forwardedProps`/`resume`；**不含**用户消息（消息经 addMessage 注入）。
+- **MUST** `runParameters`（若提供）原样传入 `agent.runAgent(parameters, subscriber)`，承载 `tools`/`context`/`forwardedProps`；**不含**用户消息（消息经 addMessage 注入）。`resume` 由组件内部状态机在 ask_user 恢复场景自动注入（见「中断交互」），不经 pages `runParameters` prop。
 - **MUST NOT** `transformInput` 产生副作用（如直接 mutate 入参）；**SHOULD** 返回新数组。
+
+### 中断交互（ask_user / resume，ADR-005 落地）
+
+- **MUST** ask_user 问答卡片的数据统一为 `AskUserMessage`（chats 列表中的一种特殊消息），由两个通道各自映射产生：
+  - **通道一（历史消息）**：`adaptMessages` 聚合完成后，将 `tool_use{name='ask_user'}` 映射为 `AskUserMessage`；`result` 字段：跨 batch 匹配到配对 `tool_result` 就带，没匹配到就不带。
+  - **通道二（运行时流式）**：`RUN_FINISHED` 且 `outcome.type === 'interrupt'` 时进入 `runState='waiting'`（非 `idle`），`generating=false`，占位消息置 `status=completed`；将 `interrupts[]` 直接映射为 `AskUserMessage`（不带 `result`）。随后后端发 `TOOL_CALL_RESULT` 事件时，将 result 更新进对应 `AskUserMessage`。
+- **MUST NOT** 拼接 `TOOL_CALL_ARGS` delta 来渲染卡片（通道二靠 `interrupts[].metadata`，通道一靠 `tool_use.input`，两者数据一致且完整）。
+- **MUST** `AskUserCard` 的 UI 状态由 **`result` 有无 + `conversation.status`** 决定（`conversation.status` 由 pages 经 props 传入）：
+  - **可交互**：`!hasResult && conversation.status !== 'running'` → 渲染输入控件（按 `type`：`text` → TextArea / `single_select` → RadioGroup / `multi_select` → CheckboxGroup）+ 提交按钮。
+  - **disabled**：`hasResult || conversation.status === 'running'` → 输入控件 + 提交按钮置灰；`hasResult` 时并展示 `result` 内容。
+- **MUST** 提交回调（`onSubmit`）由 `FAiChat` 注入：内部检查 `runState==='waiting'` 时构造 `ResumeEntry[]` 经 `agent.runAgent({ resume })` 发起恢复 run（`resolved` 时 `payload` = 用户输入/选择值，`string` 或 `string[]` 按 `type`；`cancelled` 时无 `payload`）；非 waiting 态不发生提交。
+- **MUST** `resume[].interruptId` 回填 `interrupt.id`（= `tool_use_id` = `call_id`，贯穿工具调用→中断事件→恢复请求全链路）。
+- **MUST** `waiting` 态输入框禁用（见「生命周期与发送」锁定条件）；恢复 run（resume）后回到 `running`，正常流式。
 
 ### 自定义渲染
 
@@ -99,14 +112,15 @@
 
 - **agent 未传入**：`agent` 为 `FAiChatProps` 必填字段，类型层即强制；运行时不应出现空值场景。
 - **订阅异常 / 网络中断**：**MUST** 上抛 `onError`，占位消息置 `status=failed`，复位 `generating`，不残留 `in_progress`。
-- **未覆盖事件**（`STATE_*` / `ACTIVITY_*` / 中断 / 多模态）：**MUST** 不报错，**SHOULD** 透传给 `onMessagesChange`/`onRunStateChange` 或忽略；v1 不渲染。
+- **中断态（waiting）刷新恢复**：刷新页面后 `RUN_FINISHED` 事件丢失，**MUST** 经 pages 读取 `Conversation.status==='waiting'` 锁定输入框并提示；完整重建中断卡片留待后端确认刷新取 `interrupts` 接口后接入。
+- **未覆盖事件**（`STATE_*` / `ACTIVITY_*` / 多模态）：**MUST** 不报错，**SHOULD** 透传给 `onMessagesChange`/`onRunStateChange` 或忽略；不渲染。
 - **组件卸载时仍在 running**：**MUST** `unsubscribe()` 并视需要 `abortRun()`，避免 setState on unmounted。
 - **类型收窄**：禁止 `as any` / `as unknown as` / `@ts-ignore`。
 
 ## 未覆盖（留待后续迭代）
 
 - `STATE_*` / `ACTIVITY_*` 的结构化渲染与共享状态同步。
-- Human-in-the-Loop 中断交互（`Interrupt` / `resume`）。
+- ~~Human-in-the-Loop 中断交互（`Interrupt` / `resume`）~~（已由 [ADR-005](../decisions/005-ask-user-interrupt-resume.md) 落地，见「中断交互」）。
 - Generative UI、多模态（image/audio/video/document）内容渲染。
 - 断线重连、消息反馈（点赞/点踩/复制/删除/重置）业务落地。
 - 性能优化（增量渲染节流、虚拟列表）。
