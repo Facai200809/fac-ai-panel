@@ -86,6 +86,77 @@ interface MessageRecord {
 }
 
 // ════════════════════════════════════════════
+// 会话状态枚举（ADR-005，对齐后端 Conversation.status）
+// ════════════════════════════════════════════
+
+/**
+ * 会话生命周期状态（后端 source of truth）。
+ * - active / completed / budget_exhausted / failed：可发起新消息
+ * - running：agent 执行中，禁止发起新请求（后端 422）
+ * - waiting：ask_user 中断待决策，必须先 resume 才能继续
+ * - stopped / error：后端预留态
+ */
+type ConversationStatus =
+  | 'active'
+  | 'running'
+  | 'completed'
+  | 'budget_exhausted'
+  | 'waiting'
+  | 'failed'
+  | 'stopped'
+  | 'error';
+
+// ════════════════════════════════════════════
+// ask_user 中断交互类型（ADR-005）
+// ════════════════════════════════════════════
+
+/** ask_user 提问类型 */
+type AskUserType = 'text' | 'single_select' | 'multi_select';
+
+/**
+ * ask_user 工具入参 / interrupt.metadata 结构。
+ * 来源：TOOL_CALL_ARGS 拼接的完整 JSON（运行时）或 tool_use.input（历史消息）。
+ */
+interface AskUserArgs {
+  /** 问题文本 */
+  question: string;
+  /** 提问类型，缺省按 text 处理 */
+  type?: AskUserType;
+  /** 选项列表（single_select / multi_select 才有） */
+  options?: string[];
+}
+
+/**
+ * ask_user 问答卡片的数据载体（chats 中的一种特殊 ContentItem / Message）。
+ * 两通道（历史 adaptMessages / 运行时 RUN_FINISHED）均映射为此类型。
+ * 卡片 UI 只看 result 有无决定可交互性（见 ADR-005 §5）。
+ */
+interface AskUserMessage {
+  /** 工具调用 ID（= interrupt.id = tool_use_id = call_id，resume 时回填） */
+  id: string;
+  /** 固定标识，用于 Semi ContentItem renderer 分流 */
+  type: 'ask_user';
+  /** 问题参数 */
+  args: AskUserArgs;
+  /** 用户答案（有 = 已回答 disabled，无 = 可交互）；由 tool_result 或 TOOL_CALL_RESULT 事件回填 */
+  result?: string;
+}
+
+/**
+ * resume 恢复条目（对应 ag-ui ResumeEntry，payload 格式按 AskUserType）。
+ * - text / single_select：payload 为 string
+ * - multi_select：payload 为 string[]
+ */
+interface ResumeEntry {
+  /** 关联的中断 ID（= AskUserMessage.id） */
+  interruptId: string;
+  /** 恢复状态 */
+  status: 'resolved' | 'cancelled';
+  /** 用户决策内容（cancelled 时省略） */
+  payload?: string | string[];
+}
+
+// ════════════════════════════════════════════
 // 会话（对应 openapi Conversation schema，字段 snake_case）
 // ════════════════════════════════════════════
 
@@ -96,7 +167,7 @@ interface Conversation {
   user_id: string;
   title: string;
   model: string;
-  status: string;
+  status: ConversationStatus;
   max_turns: number;
   max_cost_usd: number;
   total_turns: number;
@@ -124,4 +195,9 @@ export type {
   MessageRecord,
   Conversation,
   CreateConversationRequest,
+  ConversationStatus,
+  AskUserType,
+  AskUserArgs,
+  AskUserMessage,
+  ResumeEntry,
 };

@@ -43,7 +43,7 @@ function makeConversation(id: string, title?: string): Conversation {
     user_id: 'u1',
     title: title ?? `会话${id}`,
     model: 'gpt-4o-mini',
-    status: 'idle',
+    status: 'active',
     max_turns: 50,
     max_cost_usd: 1,
     total_turns: 0,

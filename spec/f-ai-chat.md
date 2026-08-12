@@ -56,7 +56,7 @@
 
 - **MUST** 通过 `agent.runAgent(parameters, subscriber)` 传入 `AgentSubscriber`，经其 per-event 回调消费事件（ag-ui 推荐模式）。
 - **MUST** 事件→Semi 结构的映射遵循 ADR-002 映射表：`TEXT_MESSAGE_*` → `OutputMessage`/`OutputText`；`TOOL_CALL_*` → `CustomToolCall`（`TOOL_CALL_RESULT` 写入 `result`）；`REASONING_MESSAGE_*` → `Reasoning`；`STEP_*` → `AIChatDialogue.Step`；`RUN_*` → 占位消息 `status` 流转；`CUSTOM`/`RAW` → `CustomObject`。
-- **MUST** `RUN_STARTED` 触发 `generating=true` + 追加助手占位消息（`status=in_progress`）；`RUN_FINISHED`（`outcome.type=success`） → `status=completed`、`generating=false`、`runState=idle`；`RUN_FINISHED`（`outcome.type=interrupt`） → `status=completed`、`generating=false`、`runState=waiting`，并解析 `interrupts[]` 驱动 ask_user 卡片（见「中断交互」）；`RUN_ERROR` → `status=failed` 且 `generating=false` 并上抛 `onError`。
+- **MUST** `RUN_STARTED` 触发 `generating=true` + 追加助手占位消息（`status=in_progress`）；`sendMessage` / `resumeRun` 时**乐观**提前插入占位消息 + 置 `generating=true` + `runState='running'`（不等 `RUN_STARTED`），`RUN_STARTED` 检测到已有占位则不重复插入；`TEXT_MESSAGE_END` / `REASONING_MESSAGE_END` 携带最终完整 buffer，**MUST** 在 END 事件中补全最后一段 delta（`@ag-ui/client` 的 CONTENT 事件回调收到的是不含当前 delta 的 buffer，delta 在回调返回后才追加）；`RUN_FINISHED`（`outcome.type=success`） → `status=completed`、`generating=false`、`runState=idle`；`RUN_FINISHED`（`outcome.type=interrupt`） → `status=completed`、`generating=false`、`runState=waiting`，并解析 `interrupts[]` 驱动 ask_user 卡片（见「中断交互」）；`RUN_ERROR` → `status=failed` 且 `generating=false` 并上抛 `onError`。
 - **SHOULD** 文本 / 工具参数 / 思考 以增量 delta 累积，逐次更新受控 `chats` 以实现逐字渲染（性能不足时再做节流，非 v1 必需）。
 - **MUST NOT** 组件内部向 `@/schemas/chat.ts` 的业务 `ChatMessage` 做反向耦合；业务↔组件消息同步由 pages 经 `onMessagesChange` 负责。
 
@@ -95,9 +95,10 @@
   - **通道一（历史消息）**：`adaptMessages` 聚合完成后，将 `tool_use{name='ask_user'}` 映射为 `AskUserMessage`；`result` 字段：跨 batch 匹配到配对 `tool_result` 就带，没匹配到就不带。
   - **通道二（运行时流式）**：`RUN_FINISHED` 且 `outcome.type === 'interrupt'` 时进入 `runState='waiting'`（非 `idle`），`generating=false`，占位消息置 `status=completed`；将 `interrupts[]` 直接映射为 `AskUserMessage`（不带 `result`）。随后后端发 `TOOL_CALL_RESULT` 事件时，将 result 更新进对应 `AskUserMessage`。
 - **MUST NOT** 拼接 `TOOL_CALL_ARGS` delta 来渲染卡片（通道二靠 `interrupts[].metadata`，通道一靠 `tool_use.input`，两者数据一致且完整）。
-- **MUST** `AskUserCard` 的 UI 状态由 **`result` 有无 + `conversation.status`** 决定（`conversation.status` 由 pages 经 props 传入）：
-  - **可交互**：`!hasResult && conversation.status !== 'running'` → 渲染输入控件（按 `type`：`text` → TextArea / `single_select` → RadioGroup / `multi_select` → CheckboxGroup）+ 提交按钮。
-  - **disabled**：`hasResult || conversation.status === 'running'` → 输入控件 + 提交按钮置灰；`hasResult` 时并展示 `result` 内容。
+- **MUST** `AskUserCard` 的 UI 状态由 **`result` 有无 + `conversation.status` + `submitting`** 决定（`conversation.status` 由 pages 经 props 传入，`submitting` 由组件内部 `generating` 注入）：
+  - **可交互**：`!hasResult && conversation.status !== 'running' && !submitting` → 渲染输入控件（按 `type`：`text` → TextArea / `single_select` → RadioGroup / `multi_select` → CheckboxGroup）+ 提交按钮。
+  - **disabled**：`hasResult || conversation.status === 'running' || submitting` → 输入控件 + 提交按钮置灰；`hasResult` 时并展示 `result` 内容。
+- **MUST** 提交后乐观回填 `result`（组件在 `resumeRun` 时立即将答案写入 chats 中对应 `AskUserMessage.result`），卡片立即变 disabled，不依赖后续 `TOOL_CALL_RESULT` 事件驱动。
 - **MUST** 提交回调（`onSubmit`）由 `FAiChat` 注入：内部检查 `runState==='waiting'` 时构造 `ResumeEntry[]` 经 `agent.runAgent({ resume })` 发起恢复 run（`resolved` 时 `payload` = 用户输入/选择值，`string` 或 `string[]` 按 `type`；`cancelled` 时无 `payload`）；非 waiting 态不发生提交。
 - **MUST** `resume[].interruptId` 回填 `interrupt.id`（= `tool_use_id` = `call_id`，贯穿工具调用→中断事件→恢复请求全链路）。
 - **MUST** `waiting` 态输入框禁用（见「生命周期与发送」锁定条件）；恢复 run（resume）后回到 `running`，正常流式。

@@ -1,7 +1,7 @@
 // MessageRecord[] → Semi Message[] 适配（按 batch 聚合）。
 // 纯函数，无副作用，便于单元测试。
 // 决策依据：spec/chat.md（历史消息适配规则）。
-import type { ContentBlock, MessageRecord } from '@/schemas/chat';
+import type { ContentBlock, MessageRecord, AskUserArgs } from '@/schemas/chat';
 
 /** 后端 MessageRecord.role 映射到 Semi 前端 role（tool 按 assistant 处理） */
 export function adaptRole(role: string): string {
@@ -29,6 +29,11 @@ export type AdaptedContentItem = {
   name?: string;
   input?: string;
   result?: string;
+  // ── ask_user 专用（ADR-005）──
+  /** = tool_use_id = call_id（AskUserMessage.id） */
+  id?: string;
+  /** ask_user 参数（question / type / options） */
+  args?: AskUserArgs;
 };
 
 /** 适配后的 Semi Message 类型 */
@@ -41,20 +46,60 @@ export type AdaptedMessage = {
 };
 
 /**
+ * 安全解析 JSON 字符串为对象（失败返回 undefined）。
+ * 用于解析 tool_use.input 可能的 JSON 字符串形式。
+ */
+function safeParseJson(input?: string): Record<string, unknown> | undefined {
+  if (!input) return undefined;
+  try {
+    return JSON.parse(input) as Record<string, unknown>;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * 从 tool_use.input（unknown 类型）解析 AskUserArgs。
+ * input 可能是对象（{question, type, options}）或 JSON 字符串。
+ * 缺省字段给安全默认值（question='' / type='text'）。
+ */
+function parseAskUserArgs(input: unknown): AskUserArgs {
+  const parsed =
+    typeof input === 'string'
+      ? safeParseJson(input)
+      : (input as Record<string, unknown> | null);
+  if (!parsed) return { question: '', type: 'text' };
+  return {
+    question: typeof parsed.question === 'string' ? parsed.question : '',
+    type:
+      parsed.type === 'single_select' || parsed.type === 'multi_select'
+        ? parsed.type
+        : 'text',
+    options: Array.isArray(parsed.options)
+      ? parsed.options.filter((o): o is string => typeof o === 'string')
+      : undefined,
+  };
+}
+
+/**
  * MessageRecord[] 适配为 FAiChat initialMessages（按 batch 聚合）。
  *
  * 聚合规则：
  * - user 消息 → 独立 Semi Message（content 为 string）
  * - assistant + tool 消息 → 同一 batch 合并为一条 Semi Message（content 为 ContentItem[]），
  *   使每个 batch（= 一次 user_input 轮次）的 AI 头像 / 名字只出现一次
- * - tool_use 块 → type:'custom_tool_call' ContentItem
- * - tool_result 块 → 匹配同 batch 内 call_id 对应的 tool_use，附加 result 字段
+ * - tool_use 块 → type:'custom_tool_call' ContentItem（ask_user 的 tool_use 映射为 type:'ask_user'）
+ * - tool_result 块 → 跨 batch 匹配全局索引中 call_id 对应的 tool_use，附加 result 字段
  * - text 块 → type:'message' ContentItem
  * - system 消息跳过（不展示在对话区）
  */
 export function adaptMessages(records: MessageRecord[]): AdaptedMessage[] {
   const messages: AdaptedMessage[] = [];
   let currentBatch: { key: string | number; items: AdaptedContentItem[]; createdAt: number } | null = null;
+
+  // ── 跨 batch 索引：tool_use_id → ContentItem（全局，不随 flush 清除）──
+  // 解决 ask_user tool_use 在 batch N、用户回答 tool_result 在 batch N+1 的漏配问题
+  const toolUseIndex = new Map<string, AdaptedContentItem>();
 
   const flushBatch = () => {
     if (currentBatch && currentBatch.items.length > 0) {
@@ -101,15 +146,30 @@ export function adaptMessages(records: MessageRecord[]): AdaptedMessage[] {
             content: [{ type: 'output_text', text: block.text }],
           });
         } else if (block.type === 'tool_use') {
-          currentBatch.items.push({
-            type: 'custom_tool_call',
-            call_id: block.id,
-            name: block.name,
-            input: typeof block.input === 'string' ? block.input : JSON.stringify(block.input),
-          });
+          if (block.name === 'ask_user') {
+            // ── ask_user：映射为 type:'ask_user' ContentItem（ADR-005 §1）──
+            const askUserItem: AdaptedContentItem = {
+              type: 'ask_user',
+              id: block.id,
+              call_id: block.id,
+              args: parseAskUserArgs(block.input),
+            };
+            currentBatch.items.push(askUserItem);
+            toolUseIndex.set(block.id, askUserItem);
+          } else {
+            // ── 普通工具调用：映射为 custom_tool_call ──
+            const toolItem: AdaptedContentItem = {
+              type: 'custom_tool_call',
+              call_id: block.id,
+              name: block.name,
+              input: typeof block.input === 'string' ? block.input : JSON.stringify(block.input),
+            };
+            currentBatch.items.push(toolItem);
+            toolUseIndex.set(block.id, toolItem);
+          }
         } else if (block.type === 'tool_result') {
-          // 匹配同 batch 内的 tool_use，附加 result
-          const matched = currentBatch.items.find((item) => item.call_id === block.tool_use_id);
+          // ── 跨 batch 匹配：查全局索引（不限于当前 batch）──
+          const matched = toolUseIndex.get(block.tool_use_id);
           if (matched) {
             matched.result = block.content;
           } else {

@@ -3,14 +3,14 @@
 //            历史区用 Semi List 渲染会话切换；切换会话时从 store 读历史消息适配后注入 initialMessages。
 // 决策依据：ADR-003、ADR-004 §7、spec/chat.md。
 import React, { useEffect, useMemo } from 'react';
-import { List, Empty, Spin, Typography } from '@douyinfe/semi-ui';
+import { List, Empty, Spin, Typography, Toast } from '@douyinfe/semi-ui';
 import styles from './index.module.less';
 import FCard from '@/components/f-card';
 import FAiChat from '@/components/f-ai-chat';
 import { chatService } from '@/services/chat';
 import { useChatStore } from '@/stores/chat';
 import { useAuthStore } from '@/stores/auth';
-import type { Conversation } from '@/schemas/chat';
+import type { Conversation, ConversationStatus } from '@/schemas/chat';
 import { adaptMessages } from './adapt-messages';
 
 const ChatPage: React.FC = () => {
@@ -46,6 +46,13 @@ const ChatPage: React.FC = () => {
     // 历史消息适配（loadingMessages 期间 FAiChat 不渲染，数据就绪后同步给到 initialMessages）
     const initialMessages = useMemo(() => adaptMessages(messages), [messages]);
 
+    // ── 当前活跃会话的状态（驱动 AskUserCard disable + 输入框锁定，ADR-005 §3）──
+    const activeConversation = useMemo(
+        () => conversations.find((c) => c.id === activeConversationId),
+        [conversations, activeConversationId],
+    );
+    const conversationStatus: ConversationStatus = activeConversation?.status ?? 'active';
+
     return (
         <div className={styles.container}>
             {/* 左：对话 + 输入（FAiChat 一体承载，跨全高） */}
@@ -57,6 +64,8 @@ const ChatPage: React.FC = () => {
                         agent={agent}
                         initialMessages={initialMessages}
                         placeholder="输入消息，Enter 发送"
+                        conversationStatus={conversationStatus}
+                        onError={(error) => Toast.error(error.message)}
                     />
                 ) : (
                     <div className={styles.center}>

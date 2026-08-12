@@ -102,8 +102,9 @@ onToolCallResultEvent({ event }) {
 import type { ResumeEntry } from '@/schemas/chat';
 
 /**
- * resume 恢复 run：构造 ResumeEntry[] 经 agent.runAgent({ resume }) 发送。
+ * resume 恢复 run：构造 ResumeEntry[] 合并进 runParameters 经 agent.runAgent 发送。
  * 由 AskUserCard 提交触发。仅 runState='waiting' 时有效。
+ * resume 由组件内部状态机注入，叠加在 pages 提供的 runParameters（tools/context/forwardedProps）之上（ADR-005 §2）。
  */
 const resumeRun = useCallback(
   async (entries: ResumeEntry[]) => {
@@ -111,7 +112,7 @@ const resumeRun = useCallback(
 
     const subscriber = buildSubscriber();
     try {
-      await agent.runAgent({ resume: entries }, subscriber);
+      await agent.runAgent({ ...runParameters, resume: entries }, subscriber);
     } catch (err) {
       const error = err instanceof Error ? err : new Error(String(err));
       onError?.(error);
@@ -119,7 +120,7 @@ const resumeRun = useCallback(
       setGenerating(false);
     }
   },
-  [runState, agent, buildSubscriber, onError, updateRunState],
+  [runState, agent, runParameters, buildSubscriber, onError, updateRunState],
 );
 ```
 
@@ -148,7 +149,7 @@ if (generating || runState === 'waiting') return;
 use-ag-ui-chat.ts
   ├── interruptToAskUserMessage ◄── ag-ui-adapter.ts (步骤02)
   ├── isAskUserInterrupt ◄── ag-ui-adapter.ts (步骤02)
-  ├── resumeRun ──► agent.runAgent({ resume }) ──► POST /chat
+  ├── resumeRun ──► agent.runAgent({ ...runParameters, resume }) ──► POST /chat
   └── (返回) resumeRun ──► index.tsx ──► AskUserCard.onSubmit
 ```
 
@@ -157,7 +158,7 @@ use-ag-ui-chat.ts
 ## 设计要点
 
 1. **AskUserMessage 追加到占位消息 content**：RUN_FINISHED{interrupt} 到达时，占位助手消息仍在（同一次 run），把 AskUserMessage 追加到其 content 数组末尾，与文本块 / 工具调用同级渲染。
-2. **resumeRun 复用 buildSubscriber**：resume 本质是一次新的 runAgent 调用，事件订阅逻辑（RUN_STARTED 增量等）完全一致，复用现有 subscriber 构建函数。
+2. **resumeRun 复用 buildSubscriber + 合并 runParameters**：resume 本质是一次新的 runAgent 调用，事件订阅逻辑（RUN_STARTED 增量等）完全一致，复用现有 subscriber 构建函数。`{ ...runParameters, resume: entries }` 确保 pages 配置的 tools/context/forwardedProps 不丢失——resume 是叠加在 runParameters 之上而非替换（ADR-005 §2）。
 3. **resumeRun 防重入用 runState**：`runState !== 'waiting'` 时直接 return，避免在非中断态误触发 resume。
 4. **TOOL_CALL_RESULT 同时回填两类 ContentItem**：`custom_tool_call`（普通工具调用）和 `ask_user`（中断卡片）都可能收到 result，用 `call_id` / `id` 字段分别匹配。判断顺序先 custom_tool_call 再 ask_user，互不干扰。
 5. **sendMessage 防重入扩 waiting**：waiting 态输入框已禁用，此为双保险——即使输入框没锁住，sendMessage 也会被拦截。

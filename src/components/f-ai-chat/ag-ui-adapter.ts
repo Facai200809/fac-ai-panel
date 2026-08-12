@@ -5,6 +5,8 @@ import type {
   ContentItem,
   Message as SemiMessage,
 } from '@douyinfe/semi-ui/lib/es/aiChatDialogue';
+import type { Interrupt } from '@ag-ui/core';
+import type { AskUserMessage } from '@/schemas/chat';
 
 // Semi ContentItem = Message.content 为数组时的元素类型
 type SemiContentItem = ContentItem;
@@ -156,6 +158,42 @@ function withStatus(message: SemiMessage, status: string): SemiMessage {
 }
 
 // ════════════════════════════════════════════
+// ask_user 中断映射（ADR-005）
+// ════════════════════════════════════════════
+
+/**
+ * 将 RUN_FINISHED.outcome.interrupts[] 的单个 interrupt 映射为 AskUserMessage。
+ * 通道二（运行时）专用——不带 result（后续 TOOL_CALL_RESULT 事件回填）。
+ * metadata 是后端透传的 tool_use 完整参数，逐字段 typeof 守卫提取，避免不安全断言。
+ */
+function interruptToAskUserMessage(interrupt: Interrupt): AskUserMessage {
+  const meta = interrupt.metadata;
+  return {
+    id: interrupt.id,
+    type: 'ask_user',
+    args: {
+      question: typeof meta?.question === 'string' ? meta.question : (interrupt.message ?? ''),
+      // type 只接受合法枚举值，其余情况不传（消费方按 text 处理）
+      ...(meta?.type === 'single_select' || meta?.type === 'multi_select'
+        ? { type: meta.type }
+        : {}),
+      // options 逐元素收窄为 string[]（meta 经 Array.isArray(meta?.options) 守卫后非空）
+      ...(Array.isArray(meta?.options)
+        ? { options: meta!.options.filter((o: unknown): o is string => typeof o === 'string') }
+        : {}),
+    },
+  };
+}
+
+/**
+ * 类型守卫：判断 interrupt 是否为 ask_user 类型（reason=input_required）。
+ * reason=tool_call 是 Hook Suspend（本批不处理）。
+ */
+function isAskUserInterrupt(interrupt: Interrupt): boolean {
+  return interrupt.reason === 'input_required';
+}
+
+// ════════════════════════════════════════════
 // 导出
 // ════════════════════════════════════════════
 
@@ -170,6 +208,8 @@ export {
   appendContentItem,
   replaceLastContentItemOfType,
   withStatus,
+  interruptToAskUserMessage,
+  isAskUserInterrupt,
 };
 
 // 类型导出（供 hook 使用）

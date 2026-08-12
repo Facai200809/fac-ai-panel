@@ -101,7 +101,13 @@ const FAiChat: React.FC<FAiChatProps> = (props) => {
     [mergedRenderers, conversationStatus, handleAskUserSubmit],
   );
 
-  // ... 组装（不变）...
+  // ── 输入框锁定：waiting 态也禁用（ADR-005 §3）──
+  const inputLocked = generating || runState === 'waiting';
+
+  // ... 其余组装（roleConfig / hasChats 等不变）...
+
+  // ── 组装 JSX（仅 AIChatInput 的 generating prop 变更为 inputLocked）──
+  // <AIChatInput generating={inputLocked} ... />  ← 原为 generating={generating}
 };
 ```
 
@@ -160,7 +166,7 @@ pages/chat/index.tsx
         │
         ├── handleAskUserSubmit(interruptId, payload)
         │     └── ResumeEntry { interruptId, status:'resolved', payload }
-        │           └── resumeRun([entry]) ──► agent.runAgent({ resume })
+        │           └── resumeRun([entry]) ──► agent.runAgent({ ...runParameters, resume })
         │
         └── buildContentItemRenderer(renderers, conversationStatus, handleAskUserSubmit)
               ├── map['custom_tool_call'] ──► ToolCallRenderer
@@ -183,3 +189,5 @@ pages/chat/index.tsx
 4. **onError → Toast.error（不再静默）**：ADR-005 §4 的核心——之前 pages 未传 onError，`AGUIError` 被静默吞掉（BUG 难以排查的直接原因）。现在任何 run 失败 / resume 失败都经 Toast 可见。
 
 5. **清理调试 console.log**：编码阶段移除 use-ag-ui-chat.ts 和 index.tsx 中早期加的 `console.log('[FAiChat]')` 调试埋点（sendMessage invoked、runAgent 调用/resolve/reject、RUN_STARTED/FINISHED 等），只保留 `console.error('[FAiChat] RUN_ERROR')` 这类错误日志。
+
+6. **输入框 UI 锁定扩 waiting（ADR-005 §3）**：`AIChatInput` 的 `generating` prop 从 `generating` 改为 `inputLocked = generating || runState === 'waiting'`。`waiting` 态 `generating=false` 但必须禁用输入框（后端会 422 拒绝普通消息），仅靠 sendMessage 防重入静默拦截不够——用户能打字却发不出，体验等同原 BUG。改后 `waiting` 态输入框直接置灰，答案只能经 AskUserCard 提交。

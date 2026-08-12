@@ -5,13 +5,14 @@ import type { AbstractAgent, Message, RunAgentParameters } from '@ag-ui/client';
 // Semi 原生组件 props 类型从 lib/es 深路径导入（包 exports 已声明，类型稳定）
 import type { AIChatDialogueProps } from '@douyinfe/semi-ui/lib/es/aiChatDialogue/interface';
 import type { AIChatInputProps } from '@douyinfe/semi-ui/lib/es/aiChatInput/interface';
+import type { AskUserArgs, ConversationStatus } from '@/schemas/chat';
 
 // ════════════════════════════════════════════
 // 运行状态
 // ════════════════════════════════════════════
 
-/** 组件运行状态，映射 ag-ui 生命周期 */
-type AgUiChatRunState = 'idle' | 'running' | 'error' | 'cancelled';
+/** 组件运行状态，映射 ag-ui 生命周期（waiting = ask_user 中断待决策） */
+type AgUiChatRunState = 'idle' | 'running' | 'waiting' | 'error' | 'cancelled';
 
 // ════════════════════════════════════════════
 // Semi 原生 props 透传类型（从组件 props 派生，排除组件自管字段）
@@ -61,6 +62,31 @@ interface AgUiRendererOverrides {
   reasoning?: (props: ReasoningRenderProps) => React.ReactNode;
   /** 步骤渲染（默认用 StepRenderer） */
   step?: (props: StepRenderProps) => React.ReactNode;
+}
+
+// ════════════════════════════════════════════
+// AskUserCard props（ADR-005 §5）
+// ════════════════════════════════════════════
+
+/**
+ * AskUserCard 问答卡片 props。
+ * 由 FAiChat 经 buildContentItemRenderer 注入 AskUserCard 时传入。
+ */
+interface AskUserCardProps {
+  /** 工具调用 ID（resume 时回填到 interruptId） */
+  id: string;
+  /** 问题参数 */
+  args: AskUserArgs;
+  /** 用户答案（有 = disabled，无 = 可交互） */
+  result?: string;
+  /** 当前会话状态（running 态也 disable） */
+  conversationStatus: ConversationStatus;
+  /** 提交中（组件 generating=true，乐观置灰防重复提交，不等后端 running 态） */
+  submitting?: boolean;
+  /** 提交回调（由 FAiChat 注入，内部走 resume） */
+  onSubmit: (payload: string | string[]) => void;
+  /** 取消回调（可选） */
+  onCancel?: () => void;
 }
 
 // ════════════════════════════════════════════
@@ -125,6 +151,10 @@ interface FAiChatProps {
   className?: string;
   /** 自定义样式 */
   style?: React.CSSProperties;
+
+  // ── 中断交互（ADR-005）──
+  /** 当前会话状态，用于驱动 AskUserCard disable 逻辑 + 输入框锁定 */
+  conversationStatus?: ConversationStatus;
 }
 
 // ════════════════════════════════════════════
@@ -150,6 +180,7 @@ export type {
   ReasoningRenderProps,
   StepRenderProps,
   AgUiRendererOverrides,
+  AskUserCardProps,
   FAiChatProps,
 };
 
