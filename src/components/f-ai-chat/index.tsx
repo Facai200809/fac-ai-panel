@@ -16,6 +16,7 @@ import ToolCallRenderer from './renderers/tool-call-renderer';
 import ReasoningRenderer from './renderers/reasoning-renderer';
 import StepRenderer from './renderers/step-renderer';
 import AskUserCard from './renderers/ask-user-card';
+import GenerationIndicator from './generation-indicator';
 
 // ════════════════════════════════════════════
 // 默认 renderers（简陋版，包装为 (props) => ReactNode）
@@ -44,16 +45,6 @@ function extractTextFromContent(content: MessageContent): string {
     .join('\n');
 }
 
-/** 安全解析 JSON 字符串为对象（失败返回 undefined） */
-function safeParseJson(input?: string): Record<string, unknown> | undefined {
-  if (!input) return undefined;
-  try {
-    return JSON.parse(input) as Record<string, unknown>;
-  } catch {
-    return undefined;
-  }
-}
-
 /** 从 Reasoning ContentItem 中拼接思考文本 */
 function extractReasoningText(item: unknown): string {
   const reasoning = item as { content?: { text?: string }[] };
@@ -75,13 +66,13 @@ function buildContentItemRenderer(
 ): DialogueContentItemRendererMap {
   const map: DialogueContentItemRendererMap = {};
   if (renderers.toolCall) {
-    map['custom_tool_call'] = (item) =>
-      renderers.toolCall!({
-        toolCallId: item?.call_id ?? '',
-        toolCallName: item?.name ?? '',
-        args: safeParseJson(item?.input),
-        result: item?.result,
+    map['tool_call_group'] = (item) => {
+      const groupItem = item as { type: string; children: unknown[] };
+      return renderers.toolCall!({
+        type: 'tool_call_group',
+        children: (groupItem.children ?? []) as never,
       });
+    };
   }
   if (renderers.reasoning) {
     map['reasoning'] = (item, message) =>
@@ -147,7 +138,7 @@ const FAiChat: React.FC<FAiChatProps> = (props) => {
   } = props;
 
   // ── hook：状态机 ──
-  const { chats, steps, generating, runState, sendMessage, stopGenerate, resumeRun } = useAgUiChat({
+  const { chats, generating, runState, sendMessage, stopGenerate, resumeRun } = useAgUiChat({
     agent,
     controlledChats,
     onChatsChange,
@@ -195,7 +186,7 @@ const FAiChat: React.FC<FAiChatProps> = (props) => {
   return (
     <div
       className={className}
-      style={{ display: 'flex', flexDirection: 'column', height: '100%', ...style }}
+      style={{ display: 'flex', flexDirection: 'column', height: '100%', gap: 32, ...style }}
     >
       {/* 对话区 */}
       <div style={{ flex: 1, overflow: 'hidden' }}>
@@ -203,6 +194,12 @@ const FAiChat: React.FC<FAiChatProps> = (props) => {
           // 展开顺序：先 {...dialogueProps} 再写组件自管字段，保证自管字段优先（spec §Semi 原生 props 透传 MUST）
           <AIChatDialogue
             {...dialogueProps}
+            style={{
+              backgroundColor: 'var(--semi-color-fill-0)',
+              borderRadius: 12,
+              padding: 8,
+              boxShadow: 'var(--inset-shadow)',
+            }}
             chats={chats}
             roleConfig={roleConfig}
             onChatsChange={onChatsChange}
@@ -214,7 +211,8 @@ const FAiChat: React.FC<FAiChatProps> = (props) => {
       </div>
 
       {/* 步骤区（STEP_* 事件驱动，简陋版横向排列） */}
-      {steps.length > 0 && (
+      {/* 暂时不做展示，因为后端暂时还没有 STEP_* 事件 */}
+      {/* {steps.length > 0 && (
         <div style={{ display: 'flex', gap: 8, padding: '4px 12px', flexShrink: 0 }}>
           {steps.map((s, i) => (
             <React.Fragment key={`${s.stepName}-${i}`}>
@@ -222,22 +220,27 @@ const FAiChat: React.FC<FAiChatProps> = (props) => {
             </React.Fragment>
           ))}
         </div>
-      )}
+      )} */}
 
-      {/* 输入区 */}
-      <div style={{ flexShrink: 0 }}>
-        <AIChatInput
-          generating={inputLocked}
-          placeholder={placeholder}
-          onMessageSend={(content) => {
-            const text = extractTextFromContent(content);
-            if (text) {
-              void sendMessage(text);
-            }
-          }}
-          onStopGenerate={stopGenerate}
-          {...inputProps}
-        />
+      {/* 输入区（generating 时显示 loading 卡片替代输入框） */}
+      <div style={inputLocked ? { flexShrink: 0 } : { flexGrow: 0.1, minHeight: 100 }}>
+        {inputLocked ? (
+          <GenerationIndicator />
+        ) : (
+          <AIChatInput
+            generating={false}
+            style={{ height: '100%' }}
+            placeholder={placeholder}
+            onMessageSend={(content) => {
+              const text = extractTextFromContent(content);
+              if (text) {
+                void sendMessage(text);
+              }
+            }}
+            onStopGenerate={stopGenerate}
+            {...inputProps}
+          />
+        )}
       </div>
     </div>
   );

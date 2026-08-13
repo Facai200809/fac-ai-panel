@@ -1,40 +1,59 @@
 // renderers/tool-call-renderer.tsx
-// 工具调用简陋渲染：展示工具名（Tag）+ 参数（JSON）+ 结果（如有，折叠展示）。
+// 工具调用组渲染：可折叠面板，每个 ToolCallMessage 渲染为状态标签。
+// 无结果 → loading（蓝色 + loading 图标）；有结果 → 成功（绿色）/ 失败（红色）。
 import React from 'react';
-import { Tag, Typography, Collapse } from '@douyinfe/semi-ui';
-import type { ToolCallRenderProps } from '../types';
+import { Tag, Collapse, Spin } from '@douyinfe/semi-ui';
+import type { ToolCallMessageGroup, ToolCallMessage } from '@/schemas/chat';
+
+/** 单个工具调用状态标签 */
+const ToolCallStatus: React.FC<{ toolCall: ToolCallMessage }> = ({ toolCall }) => {
+  const hasResult = typeof toolCall.result === 'string' && toolCall.result.length > 0;
+
+  if (!hasResult) {
+    // loading：蓝色 + loading 图标
+    return (
+      <Tag color="light-blue" size="large" shape="circle" style={{ marginTop: 4, marginBottom: 4 }}>
+        <Spin size="small" wrapperStyle={{ display: 'inline-flex', verticalAlign: 'middle', marginRight: 4 }} />
+        {toolCall.name}
+      </Tag>
+    );
+  }
+
+  if (toolCall.is_error) {
+    // 失败：红色
+    return (
+      <Tag color="red" size="large" shape="circle" style={{ marginTop: 4, marginBottom: 4 }}>
+        {toolCall.name}
+      </Tag>
+    );
+  }
+
+  // 成功：绿色
+  return (
+    <Tag color="green" size="large" shape="circle" style={{ marginTop: 4, marginBottom: 4 }}>
+      {toolCall.name}
+    </Tag>
+  );
+};
 
 /**
- * 工具调用简陋渲染。
- * 展示工具名（Tag）+ 参数（JSON）+ 结果（如有）。
+ * 工具调用组渲染。
+ * 可折叠面板，标题显示工具数量，展开后每个工具调用显示状态标签。
  */
-const ToolCallRenderer: React.FC<ToolCallRenderProps> = ({ toolCallName, args, result }) => {
-  const argsText = args ? JSON.stringify(args, null, 2) : '';
-  const hasResult = typeof result === 'string' && result.length > 0;
+const ToolCallRenderer: React.FC<ToolCallMessageGroup> = ({ children }) => {
+  if (!children || children.length === 0) return null;
 
   return (
-    <div style={{ margin: '8px 0' }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
-        <Tag color="light-blue" size="large" shape="circle">
-          🔧 {toolCallName}
-        </Tag>
-      </div>
-      {argsText && (
-        <Collapse defaultActiveKey={[]}>
-          <Collapse.Panel header="参数" itemKey="args">
-            <Typography.Text code={true} type="secondary">
-              {argsText}
-            </Typography.Text>
-          </Collapse.Panel>
-        </Collapse>
-      )}
-      {hasResult && (
-        <Collapse defaultActiveKey={[]}>
-          <Collapse.Panel header="结果" itemKey="result">
-            <Typography.Text type="secondary">{result}</Typography.Text>
-          </Collapse.Panel>
-        </Collapse>
-      )}
+    <div style={{ marginTop: 12, marginBottom: 12 }}>
+      <Collapse defaultActiveKey={[]}>
+        <Collapse.Panel header={`工具调用 (${children.length})`} itemKey="tool_calls" style={{ width: '100%' }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+            {children.map((tc) => (
+              <ToolCallStatus key={tc.id} toolCall={tc} />
+            ))}
+          </div>
+        </Collapse.Panel>
+      </Collapse>
     </div>
   );
 };

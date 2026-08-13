@@ -107,6 +107,40 @@ type ConversationStatus =
   | 'error';
 
 // ════════════════════════════════════════════
+// 工具调用消息类型
+// ════════════════════════════════════════════
+
+/**
+ * 工具调用消息的数据载体（chats 中的一种 ContentItem）。
+ * 两通道（历史 adaptMessages / 运行时 TOOL_CALL_END）均映射为此类型。
+ */
+interface ToolCallMessage {
+  /** 工具调用 ID（= tool_use_id = call_id） */
+  id: string;
+  /** 固定标识，用于 Semi ContentItem renderer 分流 */
+  type: 'tool_call';
+  /** 工具名称 */
+  name: string;
+  /** 工具入参（结构因工具而异） */
+  args?: Record<string, unknown>;
+  /** 工具执行结果（由 tool_result 事件回填） */
+  result?: string;
+  /** 结果是否为错误（由 tool_result.is_error 回填） */
+  is_error?: boolean;
+}
+
+/**
+ * 工具调用消息组——将同一 batch 内的所有 ToolCallMessage 聚合为一组。
+ * 作为 chats 中的一种 ContentItem，渲染为可折叠面板。
+ */
+interface ToolCallMessageGroup {
+  /** 固定标识，用于 Semi ContentItem renderer 分流 */
+  type: 'tool_call_group';
+  /** 同 batch 内的工具调用列表 */
+  children: ToolCallMessage[];
+}
+
+// ════════════════════════════════════════════
 // ask_user 中断交互类型（ADR-005）
 // ════════════════════════════════════════════
 
@@ -196,6 +230,8 @@ export type {
   Conversation,
   CreateConversationRequest,
   ConversationStatus,
+  ToolCallMessage,
+  ToolCallMessageGroup,
   AskUserType,
   AskUserArgs,
   AskUserMessage,

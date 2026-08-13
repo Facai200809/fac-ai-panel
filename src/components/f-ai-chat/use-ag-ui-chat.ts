@@ -13,10 +13,9 @@ import {
   createAssistantPlaceholder,
   createUserMessage,
   buildTextContentItem,
-  buildToolCallContentItem,
-  withToolCallResult,
+  appendToolCallToGroup,
+  withToolCallResultInGroup,
   buildReasoningContentItem,
-  appendContentItem,
   replaceLastContentItemOfType,
   withStatus,
   interruptToAskUserMessage,
@@ -182,18 +181,19 @@ function useAgUiChat(params: UseAgUiChatParams): UseAgUiChatReturn {
         );
       },
 
-      // 工具调用结束：追加 CustomToolCall
+      // 工具调用结束：追加到 tool_call_group
       onToolCallEndEvent({ event, toolCallName, toolCallArgs }) {
         const msgId = assistantMessageIdRef.current;
         if (!msgId) return;
         const toolCallId = event.toolCallId;
-        const item = buildToolCallContentItem(toolCallId, toolCallName, toolCallArgs);
         updateChats((prev) =>
-          prev.map((m) => (m.id === msgId ? appendContentItem(m, item) : m)),
+          prev.map((m) =>
+            m.id === msgId ? appendToolCallToGroup(m, toolCallId, toolCallName, toolCallArgs) : m,
+          ),
         );
       },
 
-      // 工具结果：更新已有 CustomToolCall 或 ask_user 的 result
+      // 工具结果：更新 tool_call_group.children 或 ask_user 的 result
       onToolCallResultEvent({ event }) {
         const msgId = assistantMessageIdRef.current;
         if (!msgId) return;
@@ -201,19 +201,17 @@ function useAgUiChat(params: UseAgUiChatParams): UseAgUiChatReturn {
         updateChats((prev) =>
           prev.map((m) => {
             if (m.id !== msgId || !Array.isArray(m.content)) return m;
-            const content = m.content as SemiContentItem[];
+            // tool_call_group：在 children 中匹配
+            const updated = withToolCallResultInGroup(m, toolCallId, result, false);
+            // ask_user（中断卡片，ADR-005 §1）
+            const content = updated.content as SemiContentItem[];
             const nextContent = content.map((item) => {
-              // custom_tool_call（普通工具调用）
-              if ('call_id' in item && item.call_id === toolCallId) {
-                return withToolCallResult(item, result);
-              }
-              // ask_user（中断卡片，ADR-005 §1）
               if (item.type === 'ask_user' && 'id' in item && item.id === toolCallId) {
                 return { ...item, result };
               }
               return item;
             });
-            return { ...m, content: nextContent };
+            return { ...updated, content: nextContent };
           }),
         );
       },

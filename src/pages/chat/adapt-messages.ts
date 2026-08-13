@@ -32,8 +32,13 @@ export type AdaptedContentItem = {
   // ── ask_user 专用（ADR-005）──
   /** = tool_use_id = call_id（AskUserMessage.id） */
   id?: string;
-  /** ask_user 参数（question / type / options） */
-  args?: AskUserArgs;
+  /** 参数（ask_user 的 AskUserArgs 或 tool_call 的 Record<string, unknown>） */
+  args?: AskUserArgs | Record<string, unknown>;
+  /** 工具调用结果是否为错误 */
+  is_error?: boolean;
+  // ── tool_call_group 专用 ──
+  /** 工具调用组子项 */
+  children?: AdaptedContentItem[];
 };
 
 /** 适配后的 Semi Message 类型 */
@@ -88,28 +93,42 @@ function parseAskUserArgs(input: unknown): AskUserArgs {
  * - user 消息 → 独立 Semi Message（content 为 string）
  * - assistant + tool 消息 → 同一 batch 合并为一条 Semi Message（content 为 ContentItem[]），
  *   使每个 batch（= 一次 user_input 轮次）的 AI 头像 / 名字只出现一次
- * - tool_use 块 → type:'custom_tool_call' ContentItem（ask_user 的 tool_use 映射为 type:'ask_user'）
+ * - tool_use 块 → 收集到 toolCalls（flush 时聚合为 type:'tool_call_group' ContentItem）
  * - tool_result 块 → 跨 batch 匹配全局索引中 call_id 对应的 tool_use，附加 result 字段
  * - text 块 → type:'message' ContentItem
  * - system 消息跳过（不展示在对话区）
  */
 export function adaptMessages(records: MessageRecord[]): AdaptedMessage[] {
   const messages: AdaptedMessage[] = [];
-  let currentBatch: { key: string | number; items: AdaptedContentItem[]; createdAt: number } | null = null;
+  let currentBatch: {
+    key: string | number;
+    items: AdaptedContentItem[];
+    toolCalls: AdaptedContentItem[];
+    createdAt: number;
+  } | null = null;
 
   // ── 跨 batch 索引：tool_use_id → ContentItem（全局，不随 flush 清除）──
   // 解决 ask_user tool_use 在 batch N、用户回答 tool_result 在 batch N+1 的漏配问题
   const toolUseIndex = new Map<string, AdaptedContentItem>();
 
   const flushBatch = () => {
-    if (currentBatch && currentBatch.items.length > 0) {
-      messages.push({
-        id: `batch-${currentBatch.key}`,
-        role: 'assistant',
-        content: currentBatch.items,
-        status: 'completed',
-        createdAt: currentBatch.createdAt,
-      });
+    if (currentBatch) {
+      const allItems = [...currentBatch.items];
+      if (currentBatch.toolCalls.length > 0) {
+        allItems.push({
+          type: 'tool_call_group',
+          children: currentBatch.toolCalls,
+        });
+      }
+      if (allItems.length > 0) {
+        messages.push({
+          id: `batch-${currentBatch.key}`,
+          role: 'assistant',
+          content: allItems,
+          status: 'completed',
+          createdAt: currentBatch.createdAt,
+        });
+      }
     }
     currentBatch = null;
   };
@@ -135,7 +154,7 @@ export function adaptMessages(records: MessageRecord[]): AdaptedMessage[] {
       const batchKey = record.batch ?? `nobatch-${record.id}`;
       if (!currentBatch || currentBatch.key !== batchKey) {
         flushBatch();
-        currentBatch = { key: batchKey, items: [], createdAt: record.created_at };
+        currentBatch = { key: batchKey, items: [], toolCalls: [], createdAt: record.created_at };
       }
 
       for (const block of record.content) {
@@ -157,30 +176,39 @@ export function adaptMessages(records: MessageRecord[]): AdaptedMessage[] {
             currentBatch.items.push(askUserItem);
             toolUseIndex.set(block.id, askUserItem);
           } else {
-            // ── 普通工具调用：映射为 custom_tool_call ──
-            const toolItem: AdaptedContentItem = {
-              type: 'custom_tool_call',
-              call_id: block.id,
+            // ── 普通工具调用：收集到 toolCalls（flush 时聚合为 tool_call_group）──
+            const parsedArgs =
+              typeof block.input === 'string'
+                ? safeParseJson(block.input)
+                : (block.input as Record<string, unknown> | null);
+            const toolCall: AdaptedContentItem = {
+              id: block.id,
+              type: 'tool_call',
               name: block.name,
-              input: typeof block.input === 'string' ? block.input : JSON.stringify(block.input),
+              args: parsedArgs ?? undefined,
             };
-            currentBatch.items.push(toolItem);
-            toolUseIndex.set(block.id, toolItem);
+            currentBatch.toolCalls.push(toolCall);
+            toolUseIndex.set(block.id, toolCall);
           }
         } else if (block.type === 'tool_result') {
           // ── 跨 batch 匹配：查全局索引（不限于当前 batch）──
           const matched = toolUseIndex.get(block.tool_use_id);
           if (matched) {
             matched.result = block.content;
+            matched.is_error = block.is_error;
           } else {
-            // 孤儿 tool_result（tool_use 在前序 batch 或缺失）：作为独立项展示
-            currentBatch.items.push({
-              type: 'custom_tool_call',
-              call_id: block.tool_use_id,
-              name: 'tool_result',
-              input: '',
-              result: block.content,
-            });
+            // 孤儿 tool_result（tool_use 在前序 batch 或缺失）：作为独立 tool_call_group 展示
+            const orphanGroup: AdaptedContentItem = {
+              type: 'tool_call_group',
+              children: [{
+                id: block.tool_use_id,
+                type: 'tool_call',
+                name: 'tool_result',
+                result: block.content,
+                is_error: block.is_error,
+              }],
+            };
+            currentBatch.items.push(orphanGroup);
           }
         }
       }

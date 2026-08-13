@@ -13,7 +13,7 @@ const ReasoningRenderer: React.FC<ReasoningRenderProps> = ({ content, isStreamin
   const header = isStreaming ? '思考过程…' : '思考过程';
   return (
     <div style={{ margin: '8px 0' }}>
-      <Collapse defaultActiveKey={isStreaming ? ['reasoning'] : []}>
+      <Collapse defaultActiveKey={isStreaming ? ['reasoning'] : []} style={{ width: '100%' }}>
         <Collapse.Panel header={header} itemKey="reasoning">
           <Typography.Paragraph style={{ color: 'var(--semi-color-text-2)', margin: 0 }}>
             {content || '（空）'}

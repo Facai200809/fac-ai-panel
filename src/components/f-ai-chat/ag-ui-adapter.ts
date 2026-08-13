@@ -6,7 +6,7 @@ import type {
   Message as SemiMessage,
 } from '@douyinfe/semi-ui/lib/es/aiChatDialogue';
 import type { Interrupt } from '@ag-ui/core';
-import type { AskUserMessage } from '@/schemas/chat';
+import type { AskUserMessage, ToolCallMessage } from '@/schemas/chat';
 
 // Semi ContentItem = Message.content 为数组时的元素类型
 type SemiContentItem = ContentItem;
@@ -67,31 +67,68 @@ function buildTextContentItem(textBuffer: string): SemiContentItem {
 }
 
 /**
- * 工具调用：将 ag-ui 的 toolCallName + toolCallArgs 包装为 Semi CustomToolCall。
+ * 工具调用：将 toolCall 追加到助手消息 content 中的最后一个 tool_call_group（无则新建）。
  * 由 TOOL_CALL_END 调用（完整参数已由 ag-ui 累积）。
  */
-function buildToolCallContentItem(
+function appendToolCallToGroup(
+  message: SemiMessage,
   toolCallId: string,
   toolCallName: string,
   args: Record<string, unknown>,
-): SemiContentItem {
-  return {
-    type: 'custom_tool_call',
-    call_id: toolCallId,
+): SemiMessage {
+  const newToolCall: ToolCallMessage = {
+    id: toolCallId,
+    type: 'tool_call',
     name: toolCallName,
-    input: JSON.stringify(args),
+    args,
   };
+  const prevContent = Array.isArray(message.content) ? message.content : [];
+  // 从尾部查找最后一个 tool_call_group
+  let groupIndex = -1;
+  for (let i = prevContent.length - 1; i >= 0; i -= 1) {
+    if (prevContent[i]?.type === 'tool_call_group') {
+      groupIndex = i;
+      break;
+    }
+  }
+  if (groupIndex === -1) {
+    // 无已有 group → 新建
+    const groupItem: SemiContentItem = {
+      type: 'tool_call_group',
+      children: [newToolCall],
+    } as unknown as SemiContentItem;
+    return { ...message, content: [...prevContent, groupItem] };
+  }
+  // 追加到已有 group 的 children
+  const nextContent = prevContent.slice();
+  const group = nextContent[groupIndex] as { type: string; children: ToolCallMessage[] };
+  nextContent[groupIndex] = { ...group, children: [...group.children, newToolCall] } as unknown as SemiContentItem;
+  return { ...message, content: nextContent };
 }
 
 /**
- * 工具调用结果：在已有 CustomToolCall 上附加 result。
+ * 工具调用结果：在 tool_call_group.children 中匹配 toolCallId 并回填 result + is_error。
  * 由 TOOL_CALL_RESULT 调用。
  */
-function withToolCallResult(
-  contentItem: SemiContentItem,
+function withToolCallResultInGroup(
+  message: SemiMessage,
+  toolCallId: string,
   result: string,
-): SemiContentItem {
-  return { ...contentItem, result };
+  isError: boolean,
+): SemiMessage {
+  if (!Array.isArray(message.content)) return message;
+  const content = message.content as SemiContentItem[];
+  const nextContent = content.map((item) => {
+    if (item.type === 'tool_call_group' && 'children' in item) {
+      const group = item as { type: string; children: ToolCallMessage[] };
+      const nextChildren = group.children.map((tc) =>
+        tc.id === toolCallId ? { ...tc, result, is_error: isError } : tc,
+      );
+      return { ...group, children: nextChildren } as unknown as SemiContentItem;
+    }
+    return item;
+  });
+  return { ...message, content: nextContent };
 }
 
 /**
@@ -202,8 +239,8 @@ export {
   createAssistantPlaceholder,
   createUserMessage,
   buildTextContentItem,
-  buildToolCallContentItem,
-  withToolCallResult,
+  appendToolCallToGroup,
+  withToolCallResultInGroup,
   buildReasoningContentItem,
   appendContentItem,
   replaceLastContentItemOfType,

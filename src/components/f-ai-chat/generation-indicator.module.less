@@ -1,0 +1,71 @@
+.thinkingCard {
+  height: 100%;
+  box-sizing: border-box;
+  margin: var(--semi-spacing-base);
+  padding: clamp(16px, 3vh, 40px) clamp(48px, 8vw, 96px);
+  border-radius: var(--semi-border-radius-large);
+  text-align: left;
+  position: relative;
+  overflow: hidden;
+  background: var(--semi-ai-general-0);
+  background-size: 400% 400%;
+  animation: gradientFlow 4s ease infinite;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+
+  // 渐变 box-shadow 模拟发光边框
+  box-shadow:
+    0 0 0 1px transparent,
+    0 0 3px 0 rgba(166, 71, 255, 0.15),
+    0 0 6px 1px rgba(46, 140, 255, 0.1);
+
+  // 内容置于上层
+  > * {
+    position: relative;
+    z-index: 1;
+  }
+}
+
+.thinkingTitle {
+  margin-bottom: var(--semi-spacing-extra-tight) !important;
+  font-size: clamp(14px, 2.0vh, 22px) !important;
+  background: var(--semi-ai-general-5);
+  background-size: 400% 400%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: gradientFlow 6s ease infinite;
+}
+
+.thinkingSubtitle {
+  font-size: clamp(12px, 1.4vh, 16px);
+  display: inline-block;
+  animation: textFadeSlideIn 0.5s ease;
+}
+
+@keyframes gradientFlow {
+  0% {
+    background-position: 0% 50%;
+  }
+
+  50% {
+    background-position: 100% 50%;
+  }
+
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+@keyframes textFadeSlideIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}

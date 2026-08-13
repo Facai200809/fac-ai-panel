@@ -6,8 +6,8 @@ import {
   createUserMessage,
   createAssistantPlaceholder,
   buildTextContentItem,
-  buildToolCallContentItem,
-  withToolCallResult,
+  appendToolCallToGroup,
+  withToolCallResultInGroup,
   buildReasoningContentItem,
   appendContentItem,
   replaceLastContentItemOfType,
@@ -21,12 +21,9 @@ type TextContentItem = {
   role: string;
   content: { type: string; text: string }[];
 };
-type ToolCallContentItem = {
+type ToolCallGroupContentItem = {
   type: string;
-  call_id: string;
-  name: string;
-  input: string;
-  result?: string;
+  children: { id: string; type: string; name: string; args?: Record<string, unknown>; result?: string; is_error?: boolean }[];
 };
 type ReasoningContentItem = {
   type: string;
@@ -64,22 +61,34 @@ describe('ag-ui-adapter', () => {
     });
   });
 
-  describe('buildToolCallContentItem', () => {
-    it('应包装为 type=custom_tool_call，含 call_id/name，input 为 JSON 字符串', () => {
-      const item = buildToolCallContentItem('id1', 'search', { q: 'a' }) as ToolCallContentItem;
-      expect(item.type).toBe('custom_tool_call');
-      expect(item.call_id).toBe('id1');
-      expect(item.name).toBe('search');
-      expect(item.input).toBe(JSON.stringify({ q: 'a' }));
-      expect(JSON.parse(item.input)).toEqual({ q: 'a' });
+  describe('appendToolCallToGroup', () => {
+    it('应将工具调用追加到 tool_call_group（无 group 时新建）', () => {
+      const msg = createAssistantPlaceholder();
+      const next = appendToolCallToGroup(msg, 'id1', 'search', { q: 'a' }) as unknown as { content: ToolCallGroupContentItem[] };
+      expect(next.content).toHaveLength(1);
+      expect(next.content[0].type).toBe('tool_call_group');
+      expect(next.content[0].children).toHaveLength(1);
+      expect(next.content[0].children[0].id).toBe('id1');
+      expect(next.content[0].children[0].name).toBe('search');
+      expect(next.content[0].children[0].args).toEqual({ q: 'a' });
+    });
+
+    it('已有 group 时追加到 children 而非新建', () => {
+      const msg = createAssistantPlaceholder();
+      const step1 = appendToolCallToGroup(msg, 'id1', 'search', {});
+      const step2 = appendToolCallToGroup(step1, 'id2', 'fetch', {}) as unknown as { content: ToolCallGroupContentItem[] };
+      expect(step2.content).toHaveLength(1);
+      expect(step2.content[0].children).toHaveLength(2);
     });
   });
 
-  describe('withToolCallResult', () => {
-    it('应在工具调用 ContentItem 上附加 result 字段', () => {
-      const base = buildToolCallContentItem('id1', 'search', { q: 'a' });
-      const withResult = withToolCallResult(base, '{"ok":true}') as ToolCallContentItem;
-      expect(withResult.result).toBe('{"ok":true}');
+  describe('withToolCallResultInGroup', () => {
+    it('应在 group children 中匹配 toolCallId 并回填 result + is_error', () => {
+      const msg = createAssistantPlaceholder();
+      const withGroup = appendToolCallToGroup(msg, 'id1', 'search', { q: 'a' });
+      const withResult = withToolCallResultInGroup(withGroup, 'id1', '{"ok":true}', false) as unknown as { content: ToolCallGroupContentItem[] };
+      expect(withResult.content[0].children[0].result).toBe('{"ok":true}');
+      expect(withResult.content[0].children[0].is_error).toBe(false);
     });
   });
 

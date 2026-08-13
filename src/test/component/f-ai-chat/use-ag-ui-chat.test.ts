@@ -407,10 +407,11 @@ describe('useAgUiChat', () => {
     );
     const chats = result.current.chats as SemiMessage[];
     const last = chats[chats.length - 1];
-    const content = last.content as { type: string; call_id?: string; result?: string }[];
-    const tc = content.find((c) => c.type === 'custom_tool_call');
+    const content = last.content as { type: string; children?: Array<{ id: string; result?: string }> }[];
+    const group = content.find((c) => c.type === 'tool_call_group');
+    expect(group).toBeDefined();
+    const tc = group!.children!.find((c) => c.id === 'tc1');
     expect(tc).toBeDefined();
-    expect(tc!.call_id).toBe('tc1');
     expect(tc!.result).toBe('{"ok":true}');
   });
 

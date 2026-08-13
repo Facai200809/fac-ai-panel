@@ -48,7 +48,9 @@ vi.mock('@douyinfe/semi-ui', () => {
   const Typography = {
     Text: (props: { children?: ReactNode }) => <span>{props.children}</span>,
     Paragraph: (props: { children?: ReactNode }) => <p>{props.children}</p>,
+    Title: (props: { children?: ReactNode }) => <h6>{props.children}</h6>,
   };
+  const Space = (props: { children?: ReactNode }) => <div>{props.children}</div>;
   interface CollapseMock {
     (props: { children?: ReactNode }): ReactNode;
     Panel: (props: { children?: ReactNode }) => ReactNode;
@@ -56,7 +58,7 @@ vi.mock('@douyinfe/semi-ui', () => {
   const Collapse: CollapseMock = (props) => <div>{props.children}</div>;
   Collapse.Panel = (props) => <div>{props.children}</div>;
   const Spin = () => <span data-testid="semi-spin" />;
-  return { AIChatDialogue, AIChatInput, Empty, Tag, Typography, Collapse, Spin };
+  return { AIChatDialogue, AIChatInput, Empty, Tag, Typography, Collapse, Spin, Space };
 });
 
 import { AIChatDialogue, AIChatInput } from '@douyinfe/semi-ui';
@@ -113,9 +115,9 @@ describe('FAiChat', () => {
   it('renderers.toolCall 覆盖应被组装进 AIChatDialogue 的渲染映射', () => {
     const agent = createMockAgent();
     const customToolCall = vi.fn(
-      (props: { toolCallId: string; toolCallName: string; args?: Record<string, unknown> }) => (
-        <span data-testid="custom-tc" data-id={props.toolCallId}>
-          {props.toolCallName}
+      (props: { type: 'tool_call_group'; children: { id: string; name: string }[] }) => (
+        <span data-testid="custom-tc">
+          {props.children.map((c) => c.name).join(',')}
         </span>
       ),
     );
@@ -132,14 +134,13 @@ describe('FAiChat', () => {
       | Record<string, (item: unknown) => ReactNode>
       | undefined;
     expect(map).toBeDefined();
-    const renderer = map?.['custom_tool_call'];
+    const renderer = map?.['tool_call_group'];
     expect(typeof renderer).toBe('function');
-    renderer!({ call_id: 'c1', name: 'search', input: '{"q":"a"}' });
+    renderer!({ type: 'tool_call_group', children: [{ id: 'c1', type: 'tool_call', name: 'search' }] });
     expect(customToolCall).toHaveBeenCalled();
     const received = customToolCall.mock.calls[0][0];
-    expect(received.toolCallId).toBe('c1');
-    expect(received.toolCallName).toBe('search');
-    expect(received.args).toEqual({ q: 'a' });
+    expect(received.children[0].id).toBe('c1');
+    expect(received.children[0].name).toBe('search');
   });
 
   it('dialogueProps 应透传到 AIChatDialogue', () => {

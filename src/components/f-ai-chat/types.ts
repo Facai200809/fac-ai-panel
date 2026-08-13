@@ -5,7 +5,7 @@ import type { AbstractAgent, Message, RunAgentParameters } from '@ag-ui/client';
 // Semi 原生组件 props 类型从 lib/es 深路径导入（包 exports 已声明，类型稳定）
 import type { AIChatDialogueProps } from '@douyinfe/semi-ui/lib/es/aiChatDialogue/interface';
 import type { AIChatInputProps } from '@douyinfe/semi-ui/lib/es/aiChatInput/interface';
-import type { AskUserArgs, ConversationStatus } from '@/schemas/chat';
+import type { AskUserArgs, ConversationStatus, ToolCallMessageGroup } from '@/schemas/chat';
 
 // ════════════════════════════════════════════
 // 运行状态
@@ -34,14 +34,6 @@ type InputPassthroughProps = Omit<
 // 渲染覆盖类型
 // ════════════════════════════════════════════
 
-/** 工具调用渲染 props */
-interface ToolCallRenderProps {
-  toolCallId: string;
-  toolCallName: string;
-  args?: Record<string, unknown>;
-  result?: string;
-}
-
 /** 思考块渲染 props */
 interface ReasoningRenderProps {
   content: string;
@@ -57,7 +49,7 @@ interface StepRenderProps {
 /** 自定义渲染覆盖项——pages 可注入精装版替换简陋默认 */
 interface AgUiRendererOverrides {
   /** 工具调用渲染（默认用 ToolCallRenderer） */
-  toolCall?: (props: ToolCallRenderProps) => React.ReactNode;
+  toolCall?: (props: ToolCallMessageGroup) => React.ReactNode;
   /** 思考块渲染（默认用 ReasoningRenderer） */
   reasoning?: (props: ReasoningRenderProps) => React.ReactNode;
   /** 步骤渲染（默认用 StepRenderer） */
@@ -176,7 +168,6 @@ export type {
   AgUiChatRunState,
   DialoguePassthroughProps,
   InputPassthroughProps,
-  ToolCallRenderProps,
   ReasoningRenderProps,
   StepRenderProps,
   AgUiRendererOverrides,

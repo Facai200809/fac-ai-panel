@@ -105,13 +105,13 @@ describe('adaptMessages', () => {
     // 合并为一条 assistant 消息
     expect(result).toHaveLength(1);
     expect(result[0].role).toBe('assistant');
-    const items = result[0].content as Array<{ type: string; call_id?: string; result?: string }>;
-    // 应包含：message + custom_tool_call（含 result）
+    const items = result[0].content as Array<{ type: string; children?: Array<{ id?: string; result?: string }> }>;
+    // 应包含：message + tool_call_group（含 result）
     expect(items).toHaveLength(2);
     expect(items[0].type).toBe('message');
-    expect(items[1].type).toBe('custom_tool_call');
-    expect(items[1].call_id).toBe('call_00');
-    expect(items[1].result).toBe('HTTP 403');
+    expect(items[1].type).toBe('tool_call_group');
+    expect(items[1].children![0].id).toBe('call_00');
+    expect(items[1].children![0].result).toBe('HTTP 403');
   });
 
   it('不同 batch 的 assistant 消息不合并', () => {
@@ -148,7 +148,7 @@ describe('adaptMessages', () => {
     expect(result[0].role).toBe('user');
   });
 
-  it('孤儿 tool_result（无匹配 tool_use）作为独立 custom_tool_call 展示', () => {
+  it('孤儿 tool_result（无匹配 tool_use）作为独立 tool_call_group 展示', () => {
     const records = [
       makeRecord(
         'm1',
@@ -159,10 +159,10 @@ describe('adaptMessages', () => {
     ];
     const result = adaptMessages(records);
     expect(result).toHaveLength(1);
-    const items = result[0].content as Array<{ type: string; call_id?: string; result?: string }>;
-    expect(items[0].type).toBe('custom_tool_call');
-    expect(items[0].call_id).toBe('orphan_01');
-    expect(items[0].result).toBe('结果');
+    const items = result[0].content as Array<{ type: string; children?: Array<{ id?: string; result?: string }> }>;
+    expect(items[0].type).toBe('tool_call_group');
+    expect(items[0].children![0].id).toBe('orphan_01');
+    expect(items[0].children![0].result).toBe('结果');
   });
 
   it('batch=null 的消息各自独立（不合并）', () => {
@@ -178,7 +178,7 @@ describe('adaptMessages', () => {
     expect(adaptMessages([])).toEqual([]);
   });
 
-  it('tool_use.input 对象序列化为 JSON 字符串', () => {
+  it('tool_use.input 对象解析为 args 字段', () => {
     const records = [
       makeRecord(
         'm1',
@@ -188,7 +188,8 @@ describe('adaptMessages', () => {
       ),
     ];
     const result = adaptMessages(records);
-    const items = result[0].content as Array<{ type: string; input?: string }>;
-    expect(items[0].input).toBe(JSON.stringify({ query: 'test', limit: 5 }));
+    const items = result[0].content as Array<{ type: string; children?: Array<{ args?: Record<string, unknown> }> }>;
+    expect(items[0].type).toBe('tool_call_group');
+    expect(items[0].children![0].args).toEqual({ query: 'test', limit: 5 });
   });
 });

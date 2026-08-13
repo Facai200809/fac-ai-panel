@@ -94,20 +94,26 @@ const AskUserCard: React.FC<AskUserCardProps> = ({
         />
       )}
       {type === 'single_select' && (
-        <RadioGroup
-          value={hasResult ? result! : singleValue}
-          onChange={(e) => setSingleValue(e.target.value)}
-          disabled={disabled}
-          options={options.map((opt) => ({ label: opt, value: opt }))}
-        />
+        <div style={{ marginTop: 12, marginBottom: 12 }}>
+          <RadioGroup
+            value={hasResult ? result! : singleValue}
+            onChange={(e) => setSingleValue(e.target.value)}
+            disabled={disabled}
+            direction="vertical"
+            options={options.map((opt) => ({ label: opt, value: opt }))}
+          />
+        </div>
       )}
       {type === 'multi_select' && (
-        <CheckboxGroup
-          value={hasResult ? multiResultArray : multiValue}
-          onChange={(val) => setMultiValue(val as string[])}
-          disabled={disabled}
-          options={options.map((opt) => ({ label: opt, value: opt }))}
-        />
+        <div style={{ marginTop: 12, marginBottom: 12 }}>
+          <CheckboxGroup
+            value={hasResult ? multiResultArray : multiValue}
+            onChange={(val) => setMultiValue(val as string[])}
+            disabled={disabled}
+            direction="vertical"
+            options={options.map((opt) => ({ label: opt, value: opt }))}
+          />
+        </div>
       )}
 
       {/* result 展示（hasResult 且非 text 类型时，在控件下方用 Typography.Text 展示） */}

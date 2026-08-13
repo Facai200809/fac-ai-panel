@@ -56,7 +56,7 @@ const ChatPage: React.FC = () => {
     return (
         <div className={styles.container}>
             {/* 左：对话 + 输入（FAiChat 一体承载，跨全高） */}
-            <FCard className={styles.chatArea}>
+            <FCard className={styles.chatArea} title={activeConversation?.title ?? '新会话'}>
                 {agent && !loadingMessages ? (
                     // key 随会话切换 → 重挂载组件 + 新 agent + 已加载的历史消息
                     <FAiChat
