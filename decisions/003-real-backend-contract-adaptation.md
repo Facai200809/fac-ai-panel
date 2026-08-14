@@ -124,3 +124,4 @@ schemas（`ChatMessage` / `Conversation` / `User` / `LoginRequest` / `LoginRespo
 | 2026-08-11 | 初次建档：真实后端 openapi 落地，数据层契约全面对齐（base URL / 无包装 / snake_case / 路径重命名 / 分页 / 移除历史消息 / threadId 保留后端发号） |
 | 2026-08-11 | 修订 §1：base URL 从"固定 `http://localhost:8080`"改为"同源 `/api` + Vite proxy 转发"，消除 CORS 依赖，dev/prod 行为一致 |
 | 2026-08-11 | 修订 §6：后端实际提供 `GET /message/list?conversation_id=`，历史消息加载从"移除"改为"已实现"（apis/message.ts + chatService.listMessages + store 异步加载 + adapt-messages.ts batch 聚合适配）；同步更新接口路径表、备选方案 D、理由 #4、负面后果 |
+| 2026-08-14 | 决策#8 被取代：流式端点由「`POST /chat` 单端点 SSE」改为「`GET /chat/stream` SSE 通道 + `POST /chat` 仅发送」，`HttpAgent` 运行时依赖移除，见 [ADR-006](./006-chat-transport-split.md)（本 ADR 其余决策不变） |

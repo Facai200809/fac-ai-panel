@@ -18,6 +18,7 @@ import {
   buildReasoningContentItem,
   replaceLastContentItemOfType,
   withStatus,
+  withSortedContent,
   interruptToAskUserMessage,
   isAskUserInterrupt,
 } from './ag-ui-adapter';
@@ -164,7 +165,9 @@ function useAgUiChat(params: UseAgUiChatParams): UseAgUiChatReturn {
         const newItem = buildTextContentItem(textMessageBuffer);
         updateChats((prev) =>
           prev.map((m) =>
-            m.id === msgId ? replaceLastContentItemOfType(m, 'message', newItem) : m,
+            m.id === msgId
+              ? withSortedContent(replaceLastContentItemOfType(m, 'message', newItem))
+              : m,
           ),
         );
       },
@@ -176,7 +179,9 @@ function useAgUiChat(params: UseAgUiChatParams): UseAgUiChatReturn {
         const newItem = buildTextContentItem(textMessageBuffer);
         updateChats((prev) =>
           prev.map((m) =>
-            m.id === msgId ? replaceLastContentItemOfType(m, 'message', newItem) : m,
+            m.id === msgId
+              ? withSortedContent(replaceLastContentItemOfType(m, 'message', newItem))
+              : m,
           ),
         );
       },
@@ -188,7 +193,9 @@ function useAgUiChat(params: UseAgUiChatParams): UseAgUiChatReturn {
         const toolCallId = event.toolCallId;
         updateChats((prev) =>
           prev.map((m) =>
-            m.id === msgId ? appendToolCallToGroup(m, toolCallId, toolCallName, toolCallArgs) : m,
+            m.id === msgId
+              ? withSortedContent(appendToolCallToGroup(m, toolCallId, toolCallName, toolCallArgs))
+              : m,
           ),
         );
       },
@@ -223,7 +230,9 @@ function useAgUiChat(params: UseAgUiChatParams): UseAgUiChatReturn {
         const newItem = buildReasoningContentItem(reasoningMessageBuffer);
         updateChats((prev) =>
           prev.map((m) =>
-            m.id === msgId ? replaceLastContentItemOfType(m, 'reasoning', newItem) : m,
+            m.id === msgId
+              ? withSortedContent(replaceLastContentItemOfType(m, 'reasoning', newItem))
+              : m,
           ),
         );
       },
@@ -235,7 +244,9 @@ function useAgUiChat(params: UseAgUiChatParams): UseAgUiChatReturn {
         const newItem = buildReasoningContentItem(reasoningMessageBuffer);
         updateChats((prev) =>
           prev.map((m) =>
-            m.id === msgId ? replaceLastContentItemOfType(m, 'reasoning', newItem) : m,
+            m.id === msgId
+              ? withSortedContent(replaceLastContentItemOfType(m, 'reasoning', newItem))
+              : m,
           ),
         );
       },
@@ -259,12 +270,12 @@ function useAgUiChat(params: UseAgUiChatParams): UseAgUiChatReturn {
             .filter(isAskUserInterrupt)
             .map(interruptToAskUserMessage);
           if (askUserMsgs.length > 0 && msgId) {
-            // 追加 AskUserMessage 到当前占位消息的 content
+            // 追加 AskUserMessage 到当前占位消息的 content（排序后展示在文本之前）
             updateChats((prev) =>
               prev.map((m) => {
                 if (m.id !== msgId) return m;
                 const content = Array.isArray(m.content) ? m.content : [];
-                return { ...m, content: [...content, ...askUserMsgs] };
+                return withSortedContent({ ...m, content: [...content, ...askUserMsgs] });
               }),
             );
           }

@@ -143,6 +143,41 @@ function buildReasoningContentItem(reasoningBuffer: string): SemiContentItem {
 }
 
 // ════════════════════════════════════════════
+// ContentItem 展示顺序（reasoning → tool_call_group → ask_user → message）
+// ════════════════════════════════════════════
+
+/** ContentItem 展示顺序权重（小者在前），未登记类型排最后 */
+const CONTENT_ITEM_ORDER: Record<string, number> = {
+  reasoning: 0,
+  tool_call_group: 1,
+  ask_user: 2,
+  message: 3,
+};
+
+/**
+ * 按展示顺序稳定排序助手消息 content：
+ * reasoning（思考）→ tool_call_group（工具调用）→ ask_user（问答卡片）→ message（文本）。
+ * 同类型项保持原有相对顺序。历史适配与运行时流式两条通道共用。
+ * 约束为 type 可选：Semi ContentItem 联合中 InputMessage 的 type 为 string | undefined。
+ */
+function sortContentItems<T extends { type?: string }>(content: T[]): T[] {
+  return content
+    .map((item, index) => ({ item, index }))
+    .sort((a, b) => {
+      const oa = CONTENT_ITEM_ORDER[a.item.type ?? ''] ?? Number.MAX_SAFE_INTEGER;
+      const ob = CONTENT_ITEM_ORDER[b.item.type ?? ''] ?? Number.MAX_SAFE_INTEGER;
+      return oa !== ob ? oa - ob : a.index - b.index;
+    })
+    .map(({ item }) => item);
+}
+
+/** 对助手消息 content 应用展示排序（content 非数组时原样返回）。 */
+function withSortedContent(message: SemiMessage): SemiMessage {
+  if (!Array.isArray(message.content)) return message;
+  return { ...message, content: sortContentItems(message.content as SemiContentItem[]) };
+}
+
+// ════════════════════════════════════════════
 // 消息更新辅助
 // ════════════════════════════════════════════
 
@@ -245,6 +280,8 @@ export {
   appendContentItem,
   replaceLastContentItemOfType,
   withStatus,
+  sortContentItems,
+  withSortedContent,
   interruptToAskUserMessage,
   isAskUserInterrupt,
 };

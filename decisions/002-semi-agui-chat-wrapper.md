@@ -142,3 +142,4 @@ components/f-ai-chat/
 | 2026-08-11 | 初次建档：Semi-UI × ag-ui 深度封装组件 `FAiChat` 决策（造轮子理由 / 结构 / 事件映射 / 分层 / 范围）；细化 ADR-001 决策#4 流式落点为「组件拥有」 |
 | 2026-08-11 | 决策#5 重写：props 按「最小必填/最大选填」原则重构——`roleConfig` 降为选填并内置默认（最小必填仅 `agent`）；补 Semi 原生透传（`dialogueProps`/`inputProps`）、完全受控（`chats`/`onChatsChange`）、发送前转换（`transformInput`）、运行参数（`runParameters`）、空/加载态自定义（`emptyState`/`loadingState`） |
 | 2026-08-12 | §范围边界变更：「Human-in-the-Loop 中断交互」从「不覆盖」移出，由 [ADR-005](./005-ask-user-interrupt-resume.md) 落地（RUN_FINISHED.outcome.interrupts 驱动 ask_user 问答卡片 + resume 机制 + Conversation.status 输入框锁定） |
+| 2026-08-14 | §3 agent 类型来源调整：`AbstractAgent` 由 `@ag-ui/client` 改为自建 agent 接口（`@ag-ui/client` 运行时依赖移除，`@ag-ui/core` 保留为类型依赖），见 [ADR-006](./006-chat-transport-split.md)；组件封装形态与事件映射决策不变 |

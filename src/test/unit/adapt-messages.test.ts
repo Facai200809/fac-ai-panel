@@ -106,12 +106,31 @@ describe('adaptMessages', () => {
     expect(result).toHaveLength(1);
     expect(result[0].role).toBe('assistant');
     const items = result[0].content as Array<{ type: string; children?: Array<{ id?: string; result?: string }> }>;
-    // 应包含：message + tool_call_group（含 result）
+    // 应包含：tool_call_group（含 result，展示在文本之前）+ message
     expect(items).toHaveLength(2);
-    expect(items[0].type).toBe('message');
-    expect(items[1].type).toBe('tool_call_group');
-    expect(items[1].children![0].id).toBe('call_00');
-    expect(items[1].children![0].result).toBe('HTTP 403');
+    expect(items[0].type).toBe('tool_call_group');
+    expect(items[0].children![0].id).toBe('call_00');
+    expect(items[0].children![0].result).toBe('HTTP 403');
+    expect(items[1].type).toBe('message');
+  });
+
+  it('content 展示顺序：tool_call_group → ask_user → message（tool 在前，text 最后）', () => {
+    const records = [
+      makeRecord(
+        'm1',
+        'assistant',
+        [
+          { type: 'text', text: '先说明' },
+          { type: 'tool_use', id: 'call_00', name: 'web_search', input: { q: 'wiki' } },
+          { type: 'tool_use', id: 'ask_00', name: 'ask_user', input: { question: '继续吗？', type: 'text' } },
+          { type: 'text', text: '再补充' },
+        ],
+        { batch: 1 },
+      ),
+    ];
+    const result = adaptMessages(records);
+    const items = result[0].content as Array<{ type: string }>;
+    expect(items.map((i) => i.type)).toEqual(['tool_call_group', 'ask_user', 'message', 'message']);
   });
 
   it('不同 batch 的 assistant 消息不合并', () => {

@@ -58,6 +58,7 @@
 - **MUST** 事件→Semi 结构的映射遵循 ADR-002 映射表：`TEXT_MESSAGE_*` → `OutputMessage`/`OutputText`；`TOOL_CALL_*` → `CustomToolCall`（`TOOL_CALL_RESULT` 写入 `result`）；`REASONING_MESSAGE_*` → `Reasoning`；`STEP_*` → `AIChatDialogue.Step`；`RUN_*` → 占位消息 `status` 流转；`CUSTOM`/`RAW` → `CustomObject`。
 - **MUST** `RUN_STARTED` 触发 `generating=true` + 追加助手占位消息（`status=in_progress`）；`sendMessage` / `resumeRun` 时**乐观**提前插入占位消息 + 置 `generating=true` + `runState='running'`（不等 `RUN_STARTED`），`RUN_STARTED` 检测到已有占位则不重复插入；`TEXT_MESSAGE_END` / `REASONING_MESSAGE_END` 携带最终完整 buffer，**MUST** 在 END 事件中补全最后一段 delta（`@ag-ui/client` 的 CONTENT 事件回调收到的是不含当前 delta 的 buffer，delta 在回调返回后才追加）；`RUN_FINISHED`（`outcome.type=success`） → `status=completed`、`generating=false`、`runState=idle`；`RUN_FINISHED`（`outcome.type=interrupt`） → `status=completed`、`generating=false`、`runState=waiting`，并解析 `interrupts[]` 驱动 ask_user 卡片（见「中断交互」）；`RUN_ERROR` → `status=failed` 且 `generating=false` 并上抛 `onError`。
 - **SHOULD** 文本 / 工具参数 / 思考 以增量 delta 累积，逐次更新受控 `chats` 以实现逐字渲染（性能不足时再做节流，非 v1 必需）。
+- **MUST** 助手消息 `content` 的展示顺序固定为：`reasoning`（思考）→ `tool_call_group`（工具调用组）→ `ask_user`（问答卡片）→ `message`（文本），与事件到达顺序无关；每次 content 增量更新后按此顺序稳定排序（同类型保持相对顺序，经 `ag-ui-adapter` 的 `sortContentItems` / `withSortedContent` 统一实现，历史适配通道复用）。
 - **MUST NOT** 组件内部向 `@/schemas/chat.ts` 的业务 `ChatMessage` 做反向耦合；业务↔组件消息同步由 pages 经 `onMessagesChange` 负责。
 
 ### 受控与生命周期

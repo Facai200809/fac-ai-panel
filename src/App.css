@@ -61,3 +61,29 @@ body {
 #root {
   background: var(--semi-color-fill-0);
 }
+
+.semi-ai-chat-dialogue-content-custom-renderer {
+  width: 100% !important;
+}
+
+.semi-collapse-item {
+  border-bottom: none !important;
+}
+
+
+.tool-collapse{
+
+  .semi-collapse-header{
+    background-color: rgba(var(--semi-cyan-0), 1);
+    color: rgba(var(--semi-cyan-6), 1);
+    border-left: 4px solid rgba(var(--semi-cyan-6), 1);
+  }
+}
+
+.reasoning-collapse{
+  .semi-collapse-header{
+    background-color: rgba(var(--semi-indigo-0), 1);
+    color: rgba(var(--semi-indigo-6), 1);
+    border-left: 4px solid rgba(var(--semi-indigo-6), 1);
+  }
+}

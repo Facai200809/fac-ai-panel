@@ -16,7 +16,6 @@ import ToolCallRenderer from './renderers/tool-call-renderer';
 import ReasoningRenderer from './renderers/reasoning-renderer';
 import StepRenderer from './renderers/step-renderer';
 import AskUserCard from './renderers/ask-user-card';
-import GenerationIndicator from './generation-indicator';
 
 // ════════════════════════════════════════════
 // 默认 renderers（简陋版，包装为 (props) => ReactNode）
@@ -223,24 +222,25 @@ const FAiChat: React.FC<FAiChatProps> = (props) => {
       )} */}
 
       {/* 输入区（generating 时显示 loading 卡片替代输入框） */}
-      <div style={inputLocked ? { flexShrink: 0 } : { flexGrow: 0.1, minHeight: 100 }}>
-        {inputLocked ? (
+      <div style={{ flexGrow: 0.1, minHeight: 100 }}>
+        {/* {inputLocked ? (
           <GenerationIndicator />
         ) : (
-          <AIChatInput
-            generating={false}
-            style={{ height: '100%' }}
-            placeholder={placeholder}
-            onMessageSend={(content) => {
-              const text = extractTextFromContent(content);
-              if (text) {
-                void sendMessage(text);
-              }
-            }}
-            onStopGenerate={stopGenerate}
-            {...inputProps}
-          />
-        )}
+          
+        )} */}
+        <AIChatInput
+          generating={inputLocked}
+          style={{ height: '100%' }}
+          placeholder={placeholder}
+          onMessageSend={(content) => {
+            const text = extractTextFromContent(content);
+            if (text) {
+              void sendMessage(text);
+            }
+          }}
+          onStopGenerate={stopGenerate}
+          {...inputProps}
+        />
       </div>
     </div>
   );

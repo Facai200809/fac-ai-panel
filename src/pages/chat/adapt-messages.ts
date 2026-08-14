@@ -2,6 +2,7 @@
 // 纯函数，无副作用，便于单元测试。
 // 决策依据：spec/chat.md（历史消息适配规则）。
 import type { ContentBlock, MessageRecord, AskUserArgs } from '@/schemas/chat';
+import { sortContentItems } from '@/components/f-ai-chat/ag-ui-adapter';
 
 /** 后端 MessageRecord.role 映射到 Semi 前端 role（tool 按 assistant 处理） */
 export function adaptRole(role: string): string {
@@ -96,6 +97,7 @@ function parseAskUserArgs(input: unknown): AskUserArgs {
  * - tool_use 块 → 收集到 toolCalls（flush 时聚合为 type:'tool_call_group' ContentItem）
  * - tool_result 块 → 跨 batch 匹配全局索引中 call_id 对应的 tool_use，附加 result 字段
  * - text 块 → type:'message' ContentItem
+ * - content 展示顺序（flush 时排序）：reasoning → tool_call_group → ask_user → message
  * - system 消息跳过（不展示在对话区）
  */
 export function adaptMessages(records: MessageRecord[]): AdaptedMessage[] {
@@ -124,7 +126,8 @@ export function adaptMessages(records: MessageRecord[]): AdaptedMessage[] {
         messages.push({
           id: `batch-${currentBatch.key}`,
           role: 'assistant',
-          content: allItems,
+          // 展示顺序统一：reasoning → tool_call_group → ask_user → message
+          content: sortContentItems(allItems),
           status: 'completed',
           createdAt: currentBatch.createdAt,
         });

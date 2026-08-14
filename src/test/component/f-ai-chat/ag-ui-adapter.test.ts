@@ -12,6 +12,7 @@ import {
   appendContentItem,
   replaceLastContentItemOfType,
   withStatus,
+  withSortedContent,
   generateMessageId,
 } from '@/components/f-ai-chat/ag-ui-adapter';
 
@@ -162,6 +163,33 @@ describe('ag-ui-adapter', () => {
       const a = generateMessageId();
       const b = generateMessageId();
       expect(a).not.toBe(b);
+    });
+  });
+
+  describe('withSortedContent', () => {
+    it('应按 reasoning → tool_call_group → ask_user → message 排序（稳定）', () => {
+      // 构造乱序 content：message → ask_user → tool_call_group → reasoning → message
+      let msg = createAssistantPlaceholder();
+      msg = appendContentItem(msg, buildTextContentItem('t1'));
+      msg = {
+        ...msg,
+        content: [
+          ...(msg.content as unknown[]),
+          { type: 'ask_user', id: 'ask_1', args: { question: 'q', type: 'text' } },
+        ],
+      } as typeof msg;
+      msg = appendToolCallToGroup(msg, 'call_1', 'search', {});
+      msg = appendContentItem(msg, buildReasoningContentItem('think'));
+      msg = appendContentItem(msg, buildTextContentItem('t2'));
+
+      const sorted = withSortedContent(msg);
+      const types = (sorted.content as { type: string }[]).map((c) => c.type);
+      expect(types).toEqual(['reasoning', 'tool_call_group', 'ask_user', 'message', 'message']);
+    });
+
+    it('content 为 string（非数组）时应原样返回', () => {
+      const msg = createUserMessage('plain');
+      expect(withSortedContent(msg)).toBe(msg);
     });
   });
 });
