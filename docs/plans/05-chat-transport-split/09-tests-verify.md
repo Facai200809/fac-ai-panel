@@ -45,6 +45,11 @@ spec/f-ai-chat.md                           [改造] agent 表面 / delta 语义
 | SSE 帧解析 | `data:` 行多行拼接；注释行（`: keepalive`）/空帧忽略；`id:`/`event:` 忽略 |
 | 订阅就绪 RAW 事件 | 忽略不分发，但作为通道 ready 信号 resolve |
 | 事件分发 | 各类型归一化到 subscriber 对应回调；字段 typeof 守卫收窄 |
+| **TOOL_CALL_ARGS 累积** | START 记 name → 多段 ARGS delta 拼接 → END 时 JSON.parse 为完整 toolCallArgs 分发；**END 仅带 toolCallId（无内嵌 name/args）时仍拿到完整 name/args** |
+| **TOOL_CALL_ARGS 解析失败兜底** | 拼接结果非 JSON / 空串 → toolCallArgs 兜底 `{}`，不抛错不打断分发 |
+| **孤儿 TOOL_CALL_END** | 未收到过 START 的 END（toolCalls 缓冲无该 id）→ 丢弃不分发 |
+| **STEP_STARTED / STEP_FINISHED** | 仅分发 stepName（协议无 stepId），不读 raw.stepId |
+| **RUN_ERROR 无 runId** | payload 省略 runId（不报错），hook 守卫短路放行 |
 | 无 subscriber | 通道事件全部丢弃（不抛错） |
 | RUN_FINISHED | isRunning 置 false；terminalReceived 置 true |
 | **终态后不重连** | 收到 RUN_FINISHED 后流 EOF → 不发起新 GET（重连仅限 run 进行中） |

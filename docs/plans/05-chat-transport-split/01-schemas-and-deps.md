@@ -51,11 +51,13 @@ interface RunAgentParameters {
   resume?: ResumeEntry[]; // 来自 schemas/chat（ADR-005）
 }
 
-/** 中断结构（对齐 ADR-005 interrupt；metadata 为后端透传的 tool_use 参数） */
+/** 中断结构（对齐 ADR-005 interrupt 与 @ag-ui/core InterruptSchema：id/reason/message/toolCallId/metadata；metadata 为后端透传的 tool_use 参数） */
 interface AgentInterrupt {
   id: string;
   reason?: string;
   message?: string;
+  /** 协议 Interrupt 自带字段（= tool_use_id = call_id，与 id 语义一致，ADR-005 全链路贯通） */
+  toolCallId?: string;
   metadata?: Record<string, unknown>;
 }
 
@@ -63,20 +65,25 @@ interface AgentInterrupt {
 type RunOutcome = { type: 'success' } | { type: 'interrupt'; interrupts?: AgentInterrupt[] };
 
 // ── 事件 payload（ChatAgent 从 raw AG-UI 事件归一化后按此分发）──
+// 字段形状对齐 @ag-ui/core@0.0.57 的 EventSchema（yarn.lock 锁定版本，见步骤 03 设计要点 12）：
+//   RUN_ERROR 不保证携带 runId（Schema 仅 message/code，runId 属 passthrough）→ runId 可选
+//   STEP_STARTED/STEP_FINISHED 只带 stepName（无 stepId）→ payload 仅 stepName
+//   TEXT_MESSAGE_END / REASONING_MESSAGE_END 的 *Buffer 字段属 passthrough，非协议必带 → 可选兜底
 interface RunStartedPayload { runId: string; }
 interface RunFinishedPayload { runId: string; outcome: RunOutcome; }
-interface RunErrorPayload { runId: string; message?: string; }
+interface RunErrorPayload { runId?: string; message?: string; }
 interface TextMessageStartedPayload { messageId: string; }
 interface TextMessageContentPayload { messageId: string; delta: string; }
-interface TextMessageEndPayload { messageId: string; textMessageBuffer?: string; } // 后端若携带则兜底
+interface TextMessageEndPayload { messageId: string; textMessageBuffer?: string; } // passthrough，若后端携带则兜底
 interface ReasoningMessageStartedPayload { messageId: string; }
 interface ReasoningMessageContentPayload { messageId: string; delta: string; }
-interface ReasoningMessageEndPayload { messageId: string; reasoningMessageBuffer?: string; }
+interface ReasoningMessageEndPayload { messageId: string; reasoningMessageBuffer?: string; } // passthrough，同上
 interface ToolCallStartedPayload { toolCallId: string; toolCallName?: string; }
+/** toolCallName/toolCallArgs 由 ChatAgent 累积 TOOL_CALL_ARGS delta 后补全（raw TOOL_CALL_END 仅带 toolCallId，见步骤 03） */
 interface ToolCallEndPayload { toolCallId: string; toolCallName: string; toolCallArgs: Record<string, unknown>; }
-interface ToolCallResultPayload { toolCallId: string; content: string; isError?: boolean; }
-interface StepStartedPayload { stepId: string; stepName?: string; }
-interface StepFinishedPayload { stepId: string; stepName?: string; }
+interface ToolCallResultPayload { toolCallId: string; content: string; isError?: boolean; } // isError 属 passthrough，可选
+interface StepStartedPayload { stepName: string; }
+interface StepFinishedPayload { stepName: string; }
 
 /** per-event subscriber（组件 hook 实现，ChatAgent 分发；语义：CONTENT 给原始 delta，不再给滞后 buffer） */
 interface AgentSubscriber {
@@ -192,3 +199,4 @@ schemas/chat.ts（既有叶子）
 3. **新增 STARTED 回调**：防御机制需要「start → 建立内容项」事件，subscriber 必须显式订阅 `*_STARTED`（现状 hook 只处理 RUN_STARTED + CONTENT/END）。
 4. **`connect/dispose` 补充进表面**：通道生命周期归 agent 层（ADR-006 决策 3），组件挂载 attach、卸载关闭，pages 不直连 SSE。
 5. **`runAgent` 解析于 POST 受理**：两段式下 POST 仅「受理/失败」信号（ADR-006 决策 1），promise 语义从「run 结束」变为「发送受理」；run 的终态改由事件驱动。
+6. **payload 字段形状以 `@ag-ui/core@0.0.57` 的 EventSchema 为准**（yarn.lock 已锁定该版本）：`STEP_*` 只带 `stepName`（协议无 stepId）、`RUN_ERROR` 不保证带 `runId`、`*_END` 的 `*Buffer` 字段为 passthrough 可选——payload 类型按协议实际字段声明，避免编码阶段为「协议不存在的字段」写守卫或误读。

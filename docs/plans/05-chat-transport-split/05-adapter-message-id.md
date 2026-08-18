@@ -110,7 +110,7 @@ ag-ui-adapter.ts
 
 ## 设计要点
 
-1. **内容项 `id` 与 ask_user 同款宽松处理**：Semi 原生 ContentItem 类型不含 `id` 字段，沿用现状对 ask_user 的做法（扩展类型 / `as unknown as SemiContentItem` 收窄），不追求侵入 Semi 类型系统。
+1. **内容项用扩展类型，不引入 `as unknown as`**：Semi 原生 `ContentItem` 类型不含 `id`/`children`/`result` 等自定义字段。本步骤在 adapter 内将局部 `SemiContentItem` 类型扩展为交叉类型（如 `type SemiContentItem = ContentItem | (ContentItem & { id?: string; children?: ToolCallMessage[]; result?: string; is_error?: boolean })`），携带 messageId 的文本/思考项与 tool_call_group/ask_user 等自定义项一律以扩展类型直接构造。**现状代码中 3 处 `as unknown as SemiContentItem`（tool_call_group 构造/回填）属 selfcheck `forbidden_panics` 命中项（error_handling 检查，WARN 级），本步骤改造 ag-ui-adapter.ts 时一并清除**——selfcheck 按「变更文件全量内容」扫描，不清理会污染本文件的 WARN 报告。
 2. **查找原语收敛在 adapter**：`findMessageWithContentItem` / `replaceContentItemById` 是「去 messages 找」的纯函数实现，可单测；hook 只组合调用，不含查找细节（符合 adapter 无状态纯函数定位）。
 3. **历史通道不传 messageId**：`buildTextContentItem(text)` 无 id——历史适配（adaptMessages）走旧结构；只有运行时通道注入 id，避免污染历史渲染。
 4. **工具调用去重**：现状 `TOOL_CALL_END` 无脑追加，重连导致重复事件时会重复渲染同一次调用；按 `toolCallId` 幂等化是防御机制在工具事件上的对称处理。

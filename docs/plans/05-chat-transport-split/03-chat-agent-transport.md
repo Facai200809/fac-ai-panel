@@ -57,6 +57,18 @@ interface StreamChannel {
   terminalReceived: boolean;
 }
 
+/**
+ * 工具调用累积状态（按 toolCallId 索引）。
+ * 协议（@ag-ui/core@0.0.57 ToolCall*EventSchema）：args 以 TOOL_CALL_ARGS 事件逐段 JSON 字符串 delta 到达，
+ * TOOL_CALL_END 仅保证 toolCallId，不内嵌 name/args——必须由本层累积后在 END 时 JSON.parse 补全。
+ */
+interface ToolCallAccumulator {
+  /** 来自 TOOL_CALL_START 的工具名 */
+  toolCallName: string;
+  /** TOOL_CALL_ARGS 的 delta 字符串数组（按到达顺序拼接后 JSON.parse） */
+  argsDeltas: string[];
+}
+
 /** SSE 解析结果：data 载荷（raw AG-UI 事件对象） */
 type RawAgUiEvent = { type: string; [k: string]: unknown };
 
@@ -68,6 +80,7 @@ class ChatAgent implements ChatAgentSurface {
   private options: ChatAgentOptions;
   private subscriber: AgentSubscriber | null = null; // 当前活跃 run 的订阅者；无订阅者时事件直接丢弃
   private channel: StreamChannel | null = null;
+  private toolCalls = new Map<string, ToolCallAccumulator>(); // toolCallId → 累积（工具参数，见 ToolCallAccumulator）
   private disposed = false;
 
   constructor(options: ChatAgentOptions) {
@@ -185,8 +198,9 @@ class ChatAgent implements ChatAgentSurface {
 
   /**
    * raw AG-UI 事件 → 归一化 payload → 分发到 subscriber。
-   * 未知事件类型（STATE_*/ACTIVITY_*/RAW/CUSTOM 等）与「订阅就绪 RAW 事件」→ 静默忽略。
+   * 未知事件类型（STATE_*/ACTIVITY_*/RAW/CUSTOM/TOOL_CALL_CHUNK 等）与「订阅就绪 RAW 事件」→ 静默忽略。
    * subscriber 为 null（无活跃 run，含 attach 阶段的孤儿事件）→ 直接丢弃。
+   * 工具调用参数经本层累积：TOOL_CALL_START 记 name、TOOL_CALL_ARGS 拼 delta、TOOL_CALL_END JSON.parse 后分发。
    */
   private dispatch(raw: RawAgUiEvent): void {
     // if (!this.subscriber) return
@@ -195,21 +209,38 @@ class ChatAgent implements ChatAgentSurface {
     //   case 'RUN_FINISHED':    isRunning=false; markTerminal();        // terminalReceived = true（终态关流信号）
     //                           subscriber.onRunFinishedEvent?.({ runId, outcome: parseOutcome(raw.outcome) }); break
     //   case 'RUN_ERROR':       isRunning=false; markTerminal();
-    //                           subscriber.onRunErrorEvent?.({ runId, message: str(raw.message) }); break
+    //                           // 协议 RUN_ERROR 仅保证 message/code，runId 属 passthrough——有则带、无则省略（hook 守卫见步骤 06）
+    //                           subscriber.onRunErrorEvent?.({ ...(typeof raw.runId === 'string' ? { runId: raw.runId } : {}),
+    //                                                           ...(typeof raw.message === 'string' ? { message: raw.message } : {}) }); break
     //   case 'TEXT_MESSAGE_START':     onTextMessageStartedEvent?.({ messageId: str(raw.messageId) }); break
     //   case 'TEXT_MESSAGE_CONTENT':   onTextMessageContentEvent?.({ messageId, delta: str(raw.delta) }); break
-    //   case 'TEXT_MESSAGE_END':       onTextMessageEndEvent?.({ messageId, ...(raw.textMessageBuffer ? { textMessageBuffer } : {}) }); break
+    //   case 'TEXT_MESSAGE_END':       onTextMessageEndEvent?.({ messageId, ...(raw.textMessageBuffer ? { textMessageBuffer: str(raw.textMessageBuffer) } : {}) }); break
     //   case 'REASONING_MESSAGE_START': onReasoningMessageStartedEvent?.({ messageId }); break
     //   case 'REASONING_MESSAGE_CONTENT': onReasoningMessageContentEvent?.({ messageId, delta }); break
-    //   case 'REASONING_MESSAGE_END': onReasoningMessageEndEvent?.({ messageId, ...(raw.reasoningMessageBuffer ? { reasoningMessageBuffer } : {}) }); break
-    //   case 'TOOL_CALL_START': onToolCallStartedEvent?.({ toolCallId, toolCallName }); break
-    //   case 'TOOL_CALL_END':   onToolCallEndEvent?.({ toolCallId, toolCallName, toolCallArgs: obj(raw.toolCallArgs ?? {}) }); break
-    //   case 'TOOL_CALL_RESULT': onToolCallResultEvent?.({ toolCallId, content: str(raw.content), isError: !!raw.isError }); break
-    //   case 'STEP_STARTED': onStepStartedEvent?.({ stepId, stepName }); break
-    //   case 'STEP_FINISHED': onStepFinishedEvent?.({ stepId, stepName }); break
-    //   default: /* STATE_*/ACTIVITY_*/RAW/CUSTOM → 忽略（不报错） */
+    //   case 'REASONING_MESSAGE_END': onReasoningMessageEndEvent?.({ messageId, ...(raw.reasoningMessageBuffer ? { reasoningMessageBuffer: str(raw.reasoningMessageBuffer) } : {}) }); break
+    //   case 'TOOL_CALL_START':  toolCalls.set(str(raw.toolCallId), { toolCallName: str(raw.toolCallName), argsDeltas: [] });
+    //                           subscriber.onToolCallStartedEvent?.({ toolCallId, toolCallName }); break
+    //   case 'TOOL_CALL_ARGS':  acc = toolCalls.get(str(raw.toolCallId)); if (acc) acc.argsDeltas.push(str(raw.delta)); break
+    //                           // 仅累积，不分发（参数是 JSON 字符串片段，UI 在 END 才需要完整对象）
+    //   case 'TOOL_CALL_END':   acc = toolCalls.get(str(raw.toolCallId)); toolCalls.delete(str(raw.toolCallId));
+    //                           if (!acc) break;                      // 孤儿 END（未收到过 START）→ 丢弃
+    //                           subscriber.onToolCallEndEvent?.({ toolCallId, toolCallName: acc.toolCallName,
+    //                             toolCallArgs: parseToolCallArgs(acc.argsDeltas) }); break
+    //   case 'TOOL_CALL_RESULT': onToolCallResultEvent?.({ toolCallId: str(raw.toolCallId), content: str(raw.content),
+    //                                                       ...(typeof raw.isError === 'boolean' ? { isError: raw.isError } : {}) }); break
+    //   case 'STEP_STARTED': onStepStartedEvent?.({ stepName: str(raw.stepName) }); break   // 协议仅 stepName，无 stepId
+    //   case 'STEP_FINISHED': onStepFinishedEvent?.({ stepName: str(raw.stepName) }); break
+    //   default: /* STATE_*/ACTIVITY_*/RAW/CUSTOM/TOOL_CALL_CHUNK → 忽略（不报错） */
     // }
     // 注意：字段收窄一律用 typeof 守卫（如 typeof raw.runId === 'string'），禁止 as any / as unknown as
+  }
+
+  /** 拼接 TOOL_CALL_ARGS delta 并 JSON.parse；解析失败（非 JSON / 空）兜底为 {}（防御，不打断分发） */
+  private parseToolCallArgs(argsDeltas: string[]): Record<string, unknown> {
+    // const joined = argsDeltas.join('')
+    // if (!joined) return {}
+    // try { const parsed: unknown = JSON.parse(joined); return isObject(parsed) ? parsed : {} }
+    // catch { return {} }
   }
 
   /** 解析 RUN_FINISHED.outcome（ag-ui 标准：{ type: 'success' } | { type: 'interrupt', interrupts }），逐字段守卫收窄 */
@@ -300,3 +331,6 @@ services/chat-agent.ts
 9. **`abortRun` 返回 `ChatStopResponse`**：openapi 定案 `POST /chat/stop` 响应 `status ∈ accepted | waiting_hint | noop`——hook 需据此区分「已停止（置 cancelled）」与「waiting_hint（ask_user 挂起中，提示走 resume，不置 cancelled）」（ADR-025 / ADR-005 衔接）。
 10. **`messages` 发送前映射 AguiMessage 最小结构**：openapi `RunAgentInput.messages` 为 `AguiMessage{role, content}`（后端仅取末条 user 消息为 input，完整历史从 DB 加载）；剥离 `AgentMessage` 的 id/name/toolCallId，避免多余字段污染契约。
 11. **`runId` 仅为客户端 hint**：openapi 定案「agent 实际 runId 由 sink 分配，此值仅存储为 hint」——前端不得假设事件 runId 与传入 runId 一致；runId 守卫（步骤 06）一律以**事件内 runId** 为准，不依赖前端传入值。
+12. **工具参数在 agent 层累积（TOOL_CALL_ARGS）**：`@ag-ui/core@0.0.57` 协议中工具参数以 `TOOL_CALL_ARGS` 事件逐段 JSON 字符串 delta 到达，`TOOL_CALL_END` **仅保证 `toolCallId`**（不内嵌 name/args，name 来自 `TOOL_CALL_START`）。现状代码的完整 args 是 `@ag-ui/client` 内部累积后提供的——自建 ChatAgent 必须自行完成「START 记 name → ARGS 拼 delta → END 时 JSON.parse」三步，否则工具调用渲染拿到空参数。这与「文本 delta 直发给 hook」不冲突：文本需要逐字增量渲染，工具参数是整块 JSON、只需在 END 时刻完整即可。
+13. **`TOOL_CALL_ARGS` 不向 hook 分发**：参数片段对 UI 无中间价值（折叠面板只在 END 后展示完整参数），累积在 agent 层收口；`TOOL_CALL_CHUNK`（协议另一流的合并增量变体）归 default 忽略——后端若实际使用该变体，事件面会缺参数，届时以「工具参数缺失」为已知边界处理（见 README 已知边界），不提前为其建双通道。
+14. **`RUN_ERROR` 的 runId 可选、`STEP_*` 只有 stepName**：协议 `RunErrorEventSchema` 仅保证 message/code（runId 属 passthrough），`Step*EventSchema` 仅保证 stepName（无 stepId）——payload 按协议实际字段声明（步骤 01 已对齐），hook 的 runId 守卫对缺失 runId 的 RUN_ERROR 直接放行（`runId && …` 短路，见步骤 06），步骤渲染只用 stepName（现状 renderer 已是该形态）。

@@ -59,7 +59,7 @@ src/
 |------|------|----------|------|
 | 01 | [01-schemas-and-deps.md](./01-schemas-and-deps.md) | schemas/agent.ts（agent 表面 + subscriber payload，ChatAgentSurface.abortRun 返回 ChatStopResponse）；schemas/chat.ts 增受理/停止 DTO（字段字面量收窄）；package.json 增 @ag-ui/core 移除 @ag-ui/client；pipeline.config.yaml spec_mapping 补充 | 无 |
 | 02 | [02-apis.md](./02-apis.md) | apis/chat.ts 端点 URL 构造（run / stream / stop / health） | 01 |
-| 03 | [03-chat-agent-transport.md](./03-chat-agent-transport.md) | services/chat-agent.ts：SSE 解析、事件分发、通道管理与重连（**终态后不重连**）、**通道就绪握手（订阅就绪 RAW 事件）**、POST run/stop、**messages 映射 AguiMessage 最小结构**、鉴权、**草稿态通道守卫** | 01、02 |
+| 03 | [03-chat-agent-transport.md](./03-chat-agent-transport.md) | services/chat-agent.ts：SSE 解析、事件分发、**TOOL_CALL_ARGS 工具参数 delta 累积（END 时 JSON.parse）**、通道管理与重连（**终态后不重连**）、**通道就绪握手（订阅就绪 RAW 事件）**、POST run/stop、**messages 映射 AguiMessage 最小结构**、鉴权、**草稿态通道守卫** | 01、02 |
 | 04 | [04-chat-agent-service.md](./04-chat-agent-service.md) | services/chat.ts createAgent 改造（threadId 可空 + onConversationCreated + 注入 createConversation）；集成测试迁移 | 03 |
 | 05 | [05-adapter-message-id.md](./05-adapter-message-id.md) | ag-ui-adapter.ts：文本/思考内容项携带 messageId；findMessageWithContentItem / replaceContentItemById；工具调用按 toolCallId 去重 | 01 |
 | 06 | [06-hook-state-machine.md](./06-hook-state-machine.md) | use-ag-ui-chat.ts：STARTED 建内容项、delta 按 messageId 累计、END 收尾，找不到**静默丢弃**；runId 守卫（**以事件 runId 为准**）；终态触发 onRunFinished；**stopGenerate 消费 ChatStopResponse（waiting_hint 保持 waiting）**；syncedMessages 整体替换；POST 失败置 failed | 01、03、05 |
@@ -113,6 +113,7 @@ src/
 - 断线期间丢失的 delta 在**流式过程中**无法补齐（后端不重放）：依赖 `TEXT_MESSAGE_END` 若携带 `textMessageBuffer` 则兜底替换；run 终态后的历史拉取（补充决策 4）是最终收敛手段
 - 通道就绪握手超时（默认 5s）后的早期事件丢失由终态拉历史兜底；不引入「事件缓冲重放」复杂度
 - `runParameters.state`（openapi RunAgentInput 可空字段）前端不消费、不发送（后端当前也不消费，存储到 job.extra）
+- **工具参数缺失（已知边界）**：若后端 SSE 使用 `TOOL_CALL_CHUNK`（合并增量变体）而非 `TOOL_CALL_ARGS` 逐段 delta，自建 agent 的累积通道收不到参数片段，`TOOL_CALL_END` 兜底分发空 `{}` 参数——该变体归 default 忽略（步骤 03 设计要点 13）；按 openapi 定案（AG-UI 协议事件透传）与 `@ag-ui/client@0.0.57` 实测以 ARGS 变体为准，联调如遇缺失再补 CHUNK 解析
 
 ## 修订记录
 
@@ -121,3 +122,4 @@ src/
 | 2026-08-14 | 初次成稿：两段式传输（GET SSE 通道 + POST 仅发送）、自建 ChatAgent、移除 @ag-ui/client（与 ADR-006 同源） |
 | 2026-08-18 | 按 docs/external/openapi.yaml 定案修订：终态后不重连（通道就绪握手 + terminalReceived）、`POST /chat/stop` 停止语义区分（accepted/waiting_hint/noop）、ChatAcceptResponse/ChatStopInput/ChatStopResponse 字段对齐 openapi、草稿态通道守卫、messages 映射 AguiMessage 最小结构、runId 仅 hint |
 | 2026-08-18 | 计划复核：与 openapi.yaml 逐项核对（chat/stream 订阅就绪 RAW 事件与终态关流、chat/stop 幂等语义、chat 受理响应字段、RunAgentInput/AguiMessage/MessageRecord DTO、错误码 401/404/422），与 ADR-006 Accepted 及 spec/ 契约一致，可直接进入编码阶段 |
+| 2026-08-18 | 事件 payload 按 `@ag-ui/core@0.0.57` EventSchema 复核修订：**TOOL_CALL_END 仅保证 toolCallId**（name 来自 START、args 来自 TOOL_CALL_ARGS delta 累积后 JSON.parse，agent 层新增 ToolCallAccumulator）；STEP_STARTED/STEP_FINISHED 仅 stepName（无 stepId）；RUN_ERROR runId 可选；*_END 的 *Buffer 字段为 passthrough 可选。同步修订步骤 01/03/06/09 与测试用例 |

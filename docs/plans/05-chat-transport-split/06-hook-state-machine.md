@@ -151,6 +151,8 @@ const buildSubscriber = useCallback((): AgentSubscriber => ({
   onReasoningMessageEndEvent({ messageId, reasoningMessageBuffer }) { /* 同文本 END */ },
 
   // ── 工具调用：按 toolCallId 查找去重（appendToolCallToGroup 已幂等），找不到丢弃 ──
+  // 注意：toolCallName / toolCallArgs 由 agent 层累积补全后随 payload 送达（步骤 03 的 TOOL_CALL_ARGS 累积），
+  //       hook 不拼接参数片段，直接消费完整对象（现状代码的完整 args 来自 @ag-ui/client 内部累积，职责随 client 移除迁移到 agent）。
   onToolCallEndEvent({ toolCallId, toolCallName, toolCallArgs }) {
     const msgId = assistantMessageIdRef.current;
     if (!msgId) return;                        // 无活跃回合 → 丢弃（含孤儿 TOOL_CALL_END）
@@ -246,7 +248,7 @@ use-ag-ui-chat.ts
 ## 设计要点
 
 1. **「去 messages 找」= `findMessageWithContentItem`**：delta/end 一律先查 chats（经 `chatsRef` 拿最新值），命中才更新；未命中即「未收到过 start」→ **静默丢弃**（用户补充决策，不报错不建脏数据）。这一条同时天然解决「重连后孤儿增量」与「重复事件幂等」。
-2. **runId 守卫以事件 runId 为准**：`RUN_FINISHED/RUN_ERROR` 只认当前活跃 run（`activeRunIdRef` 由 `RUN_STARTED` 事件写入），防止重连后**上一个 run 的迟到收尾**错误复位本轮状态；内容事件不依赖 runId（messageId 查找已足够精确）。**禁止**用 `runParameters.runId` 初始化守卫——openapi 定案前端 runId 仅 hint（实际 runId 由后端 sink 分配），两者不等。
+2. **runId 守卫以事件 runId 为准**：`RUN_FINISHED/RUN_ERROR` 只认当前活跃 run（`activeRunIdRef` 由 `RUN_STARTED` 事件写入），防止重连后**上一个 run 的迟到收尾**错误复位本轮状态；内容事件不依赖 runId（messageId 查找已足够精确）。**禁止**用 `runParameters.runId` 初始化守卫——openapi 定案前端 runId 仅 hint（实际 runId 由后端 sink 分配），两者不等。**RUN_ERROR 的 runId 可选**（协议 `RunErrorEventSchema` 仅保证 message/code，runId 属 passthrough，见步骤 01/03）：守卫用 `runId && …` 短路，缺失时直接放行（终态收敛仍由 `onRunFinished` 保证）。
 3. **累积职责上移 hook**：CONTENT 给原始 delta（步骤 03 分发），hook 按 messageId 累积；`END` 若后端携带完整 buffer 则兜底替换——断线丢失的 delta 由此部分补救（用户已接受残缺文本的取舍，见 README 已知边界）。
 4. **POST 受理失败置 failed**：两段式下 POST 可能被 422 拒绝（running/waiting 非法请求），此时无事件回补；catch 分支手动置 failed，修复现状「422 后占位消息残留 in_progress」的隐患。
 5. **connect/dispose 由 hook 生命周期持有**：挂载 attach（含进行中 run 的事件流）、卸载关闭；组件重挂载（key 变化）即重建 agent + 通道（ADR-006 决策 3「通道生命周期归组件内 agent 层」）；草稿态（agent.threadId=null）下 connect 在 agent 层跳过，不产生请求。
