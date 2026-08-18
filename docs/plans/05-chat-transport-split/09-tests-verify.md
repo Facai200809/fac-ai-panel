@@ -57,6 +57,10 @@ spec/f-ai-chat.md                           [改造] agent 表面 / delta 语义
 | 无 subscriber | 通道事件全部丢弃（不抛错） |
 | RUN_FINISHED | isRunning 置 false；terminalReceived 置 true |
 | **终态后不重连** | 收到 RUN_FINISHED 后流 EOF → 不发起新 GET（重连仅限 run 进行中） |
+| **attach 无订阅者 EOF 不重连** | 仅 connect()（无 runAgent，subscriber=null）后流 EOF → 不发起新 GET（重连需活跃订阅者；发送时 ensureChannel 重建） |
+| **abortRun 后 EOF 不重连** | abortRun 清空 subscriber 后流 EOF → 不重连；终态事件在无订阅者时仍记录 terminalReceived |
+| **终态先于订阅者守卫处理** | 无 subscriber 时收到 RUN_FINISHED/RUN_ERROR → 不抛错且 terminalReceived 置位（isRunning 复位），EOF 后不重连 |
+| **死通道重开（closed 判定）** | 通道 EOF 后（closed=true）再次 runAgent → ensureChannel 重开新 GET（不在旧通道上直接 POST） |
 | **异常断开重连** | 未到终态时流 EOF → 指数退避重开 GET；disposed 后不再重连 |
 | abortRun | POST /chat/stop + 清 subscriber（后续事件丢弃）；返回 ChatStopResponse（accepted/waiting_hint/noop 按 mock 响应） |
 

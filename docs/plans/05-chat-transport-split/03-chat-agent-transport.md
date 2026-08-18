@@ -55,6 +55,9 @@ interface StreamChannel {
   ready: Promise<void>;
   /** 是否已收到该 run 的终态事件（RUN_FINISHED / RUN_ERROR）——后端收到终态后主动关闭流，此后 EOF 属预期，不再重连 */
   terminalReceived: boolean;
+  /** 流是否已结束（EOF / 异常 / abort）——ensureChannel 以此判定「已断需重开」，避免在死通道上 POST 丢失事件；
+   *  重建通道（scheduleReconnect / ensureChannel 重开）时复位 false */
+  closed: boolean;
 }
 
 /**
@@ -109,11 +112,13 @@ class ChatAgent implements ChatAgentSurface {
    * 停止分发后续事件，保住 hook 的 cancelled 态。
    */
   async abortRun(): Promise<ChatStopResponse> {
-    // 1. subscriber = null（不再把停止后的事件喂给 hook）
+    // 1. subscriber = null（不再把停止后的事件喂给 hook）；toolCalls.clear()（清理本 run 工具累积）
     // 2. isRunning = false
     // 3. threadId 存在 → POST /chat/stop → 返回解析后的 ChatStopResponse
     //    （waiting_hint 时调用方（hook）应保持 waiting 态并提示，不置 cancelled——见步骤 06）
-    // 4. 请求失败（网络/非 2xx）→ 静默返回 { status: 'noop', message: '停止请求失败' }
+    // 4. threadId 为 null（草稿态从未建会话，无 run 可停）→ 直接返回 { status: 'noop', message: '无运行中的 run' }
+    //    （与「无运行中 run」语义一致，hook 按 noop 收口置 cancelled）
+    // 5. 请求失败（网络/非 2xx）→ 静默返回 { status: 'noop', message: '停止请求失败' }
     //    （停止是 best-effort，后端幂等；错误不打断 UI 已置的 cancelled 态）
   }
 
@@ -156,23 +161,29 @@ class ChatAgent implements ChatAgentSurface {
    */
   private async ensureChannel(): Promise<void> {
     // if (!this.threadId) return                                // 草稿态守卫（含 connect() 路径）
-    // if (this.channel 存在且未 abort) { await this.channel.ready; return }   // 已开 → 等待就绪（幂等）
+    // if (this.channel 存在且未 abort 且 !closed 且 !terminalReceived) {
+    //   await this.channel.ready; return                        // 已开 → 等待就绪（幂等）
+    // }
+    // 已断（closed）或已终态关闭（terminalReceived）→ 先 abort 旧 controller 再开新通道（新 ready / terminalReceived=false / closed=false）
     // controller = new AbortController()
     // ready = 新的 Promise（openStream 收到首帧时 resolve；失败/重连时重建）
-    // this.channel = { controller, retryCount: 0, ready, terminalReceived: false }
+    // this.channel = { controller, retryCount: 0, ready, terminalReceived: false, closed: false }
     // void this.openStream(controller)                          // 异步开流
     // await withTimeout(this.channel.ready, CHANNEL_READY_TIMEOUT_MS)  // 默认 5s；超时放行（事件丢失由终态拉历史兜底）
   }
 
   /**
    * 流主体循环：读帧 → 解析 → 分发；流结束/异常 → 重连判定。
-   * 重连判定（区分「终态关闭」与「异常断开」）：
+   * 重连判定（区分「终态关闭」「attach 无订阅」「异常断开」）：
    *   - disposed：正常关闭，不重连
    *   - controller.signal.aborted：主动关闭（dispose/切会话），不重连
    *   - channel.terminalReceived 为 true：已收到 RUN_FINISHED / RUN_ERROR，后端按契约主动关流，
    *     EOF 属预期收尾，**不重连**（避免 run 结束后无限重开通道）；下一次 runAgent 的
    *     ensureChannel 会重建通道（terminalReceived 复位）
-   *   - 其余（网络异常 / 服务重启）→ 指数退避重连（1s / 2s / 4s / … 上限 15s）
+   *   - **subscriber 为 null（attach 阶段 / abortRun 之后）：不重连**——无订阅者时事件本就丢弃，
+   *     重连无收益且可能死循环（attach 到已结束会话时后端立即关流）；下一次 runAgent 的
+   *     ensureChannel 按 closed 判定重开通道，事件零丢失
+   *   - 其余（run 进行中网络异常 / 服务重启）→ 指数退避重连（1s / 2s / 4s / … 上限 15s）
    */
   private async openStream(controller: AbortController): Promise<void> {
     // try {
@@ -186,7 +197,12 @@ class ChatAgent implements ChatAgentSurface {
     // } catch (e) {
     //   if (controller.signal.aborted || disposed) return                       // 正常关闭
     //   if (this.channel?.terminalReceived) return                              // 终态后 EOF，不重连
-    //   scheduleReconnect()  // 指数退避后重建通道（新 controller + 新 ready + terminalReceived=false）
+    //   if (!this.subscriber) return                                            // attach 阶段无订阅者，不重连（见上）
+    //   scheduleReconnect()  // 指数退避后重建通道（新 controller + 新 ready + terminalReceived=false + closed=false）
+    // } finally {
+    //   // 流结束标记（EOF / 异常 / abort 均置位）——ensureChannel 据此判定「已断」，
+    //   // 避免后续 runAgent 在已关闭的通道上直接 POST（事件全丢）
+    //   if (this.channel?.controller === controller) this.channel.closed = true
     // }
   }
 
@@ -210,13 +226,17 @@ class ChatAgent implements ChatAgentSurface {
    * 工具调用参数经本层累积：TOOL_CALL_START 记 name、TOOL_CALL_ARGS 拼 delta、TOOL_CALL_END JSON.parse 后分发。
    */
   private dispatch(raw: RawAgUiEvent): void {
+    // 终态事件先于 subscriber 守卫处理：无论有无订阅者都复位 isRunning 并记录 terminalReceived——
+    // 否则 attach 阶段（无订阅者）/ abortRun 之后到达的 RUN_FINISHED/RUN_ERROR 被丢弃，terminalReceived 永不置位，
+    // 后端按契约关流后的 EOF 会被误判为「异常断开」而重连（与「终态后不重连」意图相悖，见设计要点 4）
+    // if (raw.type === 'RUN_FINISHED' || raw.type === 'RUN_ERROR') {
+    //   this.isRunning = false; this.markTerminal(); this.toolCalls.clear();  // 终态清理本 run 工具累积（与 hook 清 buffer 对称）
+    // }
     // if (!this.subscriber) return
     // switch (raw.type) {
     //   case 'RUN_STARTED':     isRunning=true; subscriber.onRunStartedEvent?.({ runId: str(raw.runId) }); break
-    //   case 'RUN_FINISHED':    isRunning=false; markTerminal();        // terminalReceived = true（终态关流信号）
-    //                           subscriber.onRunFinishedEvent?.({ runId, outcome: parseOutcome(raw.outcome) }); break
-    //   case 'RUN_ERROR':       isRunning=false; markTerminal();
-    //                           // 协议 RUN_ERROR 仅保证 message/code，runId 属 passthrough——有则带、无则省略（hook 守卫见步骤 06）
+    //   case 'RUN_FINISHED':    subscriber.onRunFinishedEvent?.({ runId, outcome: parseOutcome(raw.outcome) }); break
+    //   case 'RUN_ERROR':       // 协议 RUN_ERROR 仅保证 message/code，runId 属 passthrough——有则带、无则省略（hook 守卫见步骤 06）
     //                           subscriber.onRunErrorEvent?.({ ...(typeof raw.runId === 'string' ? { runId: raw.runId } : {}),
     //                                                           ...(typeof raw.message === 'string' ? { message: raw.message } : {}) }); break
     //   case 'TEXT_MESSAGE_START':     onTextMessageStartedEvent?.({ messageId: str(raw.messageId) }); break
@@ -317,20 +337,25 @@ services/chat-agent.ts
            ├─ ensureChannel（开 GET /chat/stream?conversation_id=新id → await ready）
            └─ POST /chat …（受理）
 
-断线重连（仅限 run 进行中）：
-  通道异常/EOF 且 !terminalReceived → 指数退避重开 GET；期间丢失的 delta 不重放
+断线重连（仅限 run 进行中且有活跃订阅者）：
+  通道异常/EOF 且 !terminalReceived 且 subscriber 非空 → 指数退避重开 GET；期间丢失的 delta 不重放
     → hook 侧防御机制静默丢弃孤儿增量
   终态后 EOF（terminalReceived）→ 不重连；下一次 runAgent 的 ensureChannel 重建通道
+  attach 阶段（subscriber=null）EOF → 不重连（事件本就丢弃）；发送时 ensureChannel 按 closed 判定重开
 ```
 
 ---
 
 ## 设计要点
 
-1. **subscriber 是「当前活跃 run」的订阅者**：`runAgent` 注册、`RUN_FINISHED/RUN_ERROR` 后保留但 `isRunning=false`、`abortRun/dispose` 清空。无订阅者时通道事件在 agent 层即丢弃——这正好承接「attach 阶段进行中 run 的孤儿事件」（用户决策：不补发，静默丢弃）。
+1. **subscriber 是「当前活跃 run」的订阅者**：`runAgent` 注册、`RUN_FINISHED/RUN_ERROR` 后保留但 `isRunning=false`、`abortRun/dispose` 清空。无订阅者时通道事件在 agent 层即丢弃——这正好承接「attach 阶段进行中 run 的孤儿事件」（用户决策：不补发，静默丢弃）。**注意终态标记不受订阅者守卫影响**：`RUN_FINISHED/RUN_ERROR` 无论有无订阅者都先复位 `isRunning` 并记录 `terminalReceived`（见设计要点 4），否则 attach/停止后到达的终态事件被丢弃会引发重连死循环。
 2. **`CONTENT` 给原始 `delta`**：不再做任何 buffer 累积（那是 @ag-ui/client apply 层的事，ADR-006 负面后果已消除该怪癖）；累积职责在 hook（步骤 06）。
 3. **`END` 的 `textMessageBuffer` 做成可选**：raw 协议 TEXT_MESSAGE_END 通常只带 messageId；若后端透传携带完整 buffer 则转发，hook 用于兜底补齐断线丢失的 delta。
-4. **重连不上报错**：通道断开是常态（网络/服务重启），指数退避自动恢复，不打扰用户；真正的「发送失败」才经 runAgent reject 上抛。**重连仅发生在 run 进行中**（`!terminalReceived`）——终态后后端按 openapi 契约主动关流，EOF 属预期收尾，无限重连只会制造无意义请求。
+4. **重连不上报错**：通道断开是常态（网络/服务重启），指数退避自动恢复，不打扰用户；真正的「发送失败」才经 runAgent reject 上抛。**重连仅发生在「run 进行中且有活跃订阅者」**（`!terminalReceived` 且 `subscriber` 非空）：
+   - 终态后后端按 openapi 契约主动关流，EOF 属预期收尾，`terminalReceived=true` 时**不重连**（无限重连只会制造无意义请求）；
+   - **attach 阶段（subscriber=null）EOF 也不重连**——无订阅者时事件本就丢弃，重连无收益，且 attach 到已结束会话时后端可能立即关流导致重连死循环；发送路径的 `ensureChannel` 按 `closed` 判定重开通道，事件零丢失；
+   - `abortRun` 清空 subscriber 后到达的终态事件经「终态先于守卫处理」记录 `terminalReceived`，其后 EOF 同样不重连。
+   - 通道对象维护 `closed` 标志（EOF/异常/abort 置位，重建时复位）：`ensureChannel` 据此区分「已开」与「已断」，避免在已关闭的通道上直接 POST 导致事件全丢。
 5. **字段收窄用 typeof 守卫**：raw 事件是 `Record<string, unknown>`，全部分发字段经守卫收窄，遵守 coding-rule §3（禁 as any / as unknown as）。
 6. **不掺业务**：惰性建会话经 `createConversation` 注入（步骤 04 由 services/chat.ts 提供默认实现），避免 ChatAgent 反向依赖业务编排产生循环 import。
 7. **通道就绪握手（openapi 订阅就绪 RAW 事件）**：POST 前必须 await 通道 `ready`（收到首帧=订阅就绪 RAW 事件）。原因：GET 通道与 POST 是两条独立连接，若 POST 先于通道建立完成，后端推送的早期事件将因无人订阅而丢失且**不补发**（openapi 定案）；握手保证「先建订阅、再触发 run」，事件零丢失。就绪等待加超时兜底（如 5s，超时放行 POST——事件丢失可由终态拉历史兜底，见补充决策 4）。
