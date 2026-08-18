@@ -33,7 +33,7 @@
 - `RunOutcome`（type：`{ type: 'success' }` | `{ type: 'interrupt'; interrupts?: AgentInterrupt[] }`）
 - 事件 payload：`RunStartedPayload` / `RunFinishedPayload` / `RunErrorPayload` / `TextMessageStartedPayload` / `TextMessageContentPayload` / `TextMessageEndPayload` / `ReasoningMessageStartedPayload` / `ReasoningMessageContentPayload` / `ReasoningMessageEndPayload` / `ToolCallStartedPayload` / `ToolCallEndPayload` / `ToolCallResultPayload` / `StepStartedPayload` / `StepFinishedPayload`
 - `AgentSubscriber`（interface：per-event 回调全部可选；CONTENT 给原始 `delta`，不再给滞后 buffer）
-- `ChatAgentSurface`（interface：`threadId: string | null` / `messages: AgentMessage[]` / `isRunning` / `runAgent(parameters, subscriber)`（解析于 POST 受理）/ `abortRun()`（返回 `ChatStopResponse`，ADR-025）/ `connect()` / `setSubscriber(subscriber | null)`（attach 实时回显的被动订阅注册）/ `dispose()` / `addMessage` / `setMessages`）
+- `ChatAgentSurface`（interface：`threadId: string | null` / `messages: AgentMessage[]` / `isRunning` / `runAgent(parameters, subscriber)`（解析于 POST 受理）/ `abortRun()`（返回 `ChatStopResponse`，ADR-006 待确认#3）/ `connect()` / `setSubscriber(subscriber | null)`（attach 实时回显的被动订阅注册）/ `dispose()` / `addMessage` / `setMessages`）
 
 ### FAiChatProps（最小必填 / 最大选填）
 
@@ -55,6 +55,7 @@
 | 钩子 | `onError` | 否 | 错误回调（`RUN_ERROR` / 订阅异常 / POST 受理失败） |
 | 钩子 | `onRunFinished` | 否 | run 终态（success / error / cancelled）回调；pages 据此拉取该会话历史做权威刷新（补充决策 4）；`waiting` 不触发 |
 | 历史同步 | `syncedMessages` | 否 | 外部适配的后端历史消息；引用变化时非受控模式**整体替换**内部 chats（终态刷新数据通道） |
+| 中断交互 | `conversationStatus` | 否 | 当前会话状态（后端 source of truth，pages 传入）：驱动 `AskUserCard` disable（`running` 置灰）+ `waiting` 刷新恢复 runState 初始化（lazy init 直接置 `waiting`）；缺省 `'active'` |
 | 渲染覆盖 | `renderers` | 否 | `AgUiRendererOverrides`，覆盖工具/思考/步骤的简陋默认渲染 |
 | 渲染覆盖 | `emptyState` | 否 | 无消息空态节点，默认 Semi `Empty` |
 | 杂项 | `placeholder` | 否 | 输入框占位符 |
@@ -91,7 +92,7 @@
 
 ### 生命周期与发送
 
-- **MUST** `onMessageSend` → 经 `transformInput`（默认 identity）改写 → 构造 `RunAgentInput` + `runParameters` → 调 `agent.runAgent()`；`onStopGenerate` → `agent.abortRun()`（`POST /chat/stop`，协作式停止），占位消息置 `status=cancelled`，`generating=false`，并触发 `onRunFinished`（终态刷新，后端落库内容为准）。
+- **MUST** `onMessageSend` → 经 `transformInput`（默认 identity）改写 → 构造 `RunAgentInput` + `runParameters` → 调 `agent.runAgent()`；`onStopGenerate` → `agent.abortRun()`（`POST /chat/stop`，协作式停止，返回 `ChatStopResponse`）并按受理语义分支（ADR-006 待确认#3）：`accepted` / `noop` → 占位消息置 `status=cancelled`、`generating=false`、触发 `onRunFinished`（终态刷新，后端落库内容为准）；`waiting_hint`（ask_user 挂起中，停止被后端拒绝）→ **保持 `waiting` 态**，不置 cancelled、不触发 `onRunFinished`，提示走 resume（ADR-005 衔接）。
 - **MUST** 事件消费经 `agent.runAgent(parameters, subscriber)` 的 per-run subscriber 模式；`runAgent` 的 Promise 解析于 **POST 受理**（两段式下 POST 仅是触发信号，ADR-006），run 的终态由事件驱动；POST 受理失败（如 `running` 态 422）→ reject → 占位消息置 `status=failed` 并上抛 `onError`。
 - **MUST** 组件挂载时调用 `agent.connect()` 打开该会话的 GET 通道（attach，含进行中 run 的事件流），并经 `agent.setSubscriber(subscriber)` 注册**被动 subscriber**（attach 实时回显，用户决策 2026-08-18）——attach 期间到达的进行中 run 事件进入防御式增量模型（STARTED 建项 / delta 按 messageId 累计 / 孤儿 delta 静默丢弃 / 终态触发 `onRunFinished` 拉历史收敛）；卸载时调用 `agent.dispose()` 关闭通道 + 清订阅者（**不** `POST /chat/stop`——run 继续后端执行，可刷新回来续接），避免 setState on unmounted。通道断线重连由 agent 层负责（指数退避重开，重连前提 = subscriber 非空 && isRunning && 未终态）。
 - **MUST** `onMessagesChange`（半受控）/ `onChatsChange`（受控）在消息列表每次变更时触发。
