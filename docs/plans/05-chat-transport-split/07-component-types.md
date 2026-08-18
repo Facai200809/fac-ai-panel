@@ -51,6 +51,10 @@ syncedMessages?: AIChatDialogueProps['chats'];
 // - props.agent 类型随之变化（透传给 useAgUiChat）
 // - onStopGenerate → stopGenerate（内部 agent.abortRun() → POST /chat/stop，对组件透明）
 // - 组件挂载时 hook 内部 agent.connect()，卸载 agent.dispose()（对 index.tsx 透明）
+// - 导出区补 re-export `sortContentItems`（供 pages/chat/adapt-messages.ts 引用）——
+//   现状 adapt-messages.ts 深路径 import '@/components/f-ai-chat/ag-ui-adapter'，违反
+//   coding-rule §2「模块对外可见面：外部只从入口导入」；经 index.ts 统一导出后改为
+//   `import { sortContentItems } from '@/components/f-ai-chat'`（pages → components 合法）
 ```
 
 ---

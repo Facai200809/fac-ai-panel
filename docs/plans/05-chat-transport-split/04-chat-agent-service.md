@@ -63,7 +63,7 @@ const chatService = {
 
 > 集成测试迁移要点（`chat-service.test.ts`）：
 > - 移除 `vi.mock('@ag-ui/client', …)` 与 `HttpAgent` 断言
-> - `createAgent` 测试改为断言 `ChatAgent` 实例表面：`threadId`、`isRunning=false`、`runAgent/abortRun/connect/dispose/addMessage/setMessages` 存在；草稿态 `createAgent(null, token)` 的 `threadId === null`
+> - `createAgent` 测试改为断言 `ChatAgent` 实例表面：`threadId`、`isRunning=false`、`runAgent/abortRun/connect/dispose/setSubscriber/addMessage/setMessages` 存在；草稿态 `createAgent(null, token)` 的 `threadId === null`
 > - 补一条：`createAgent('c1', 'jwt-abc')` 的 `threadId === 'c1'`（token 不暴露在表面，鉴权在内部组装，无需断言 header）
 
 ---

@@ -16,7 +16,9 @@
 ```
 src/stores/chat.ts        [改造] createConversation 改草稿态；新增 chatKey / registerConversation
 src/pages/chat/index.tsx  [改造] chatKey 驱动 agent 构造；onConversationCreated 回调；渲染条件放宽
+src/pages/chat/adapt-messages.ts  [改造] ContentBlock 映射补 reasoning → type:'reasoning' ContentItem（用户决策 2026-08-18）
 src/test/unit/chat-store.test.ts  [改造] 草稿 createConversation + registerConversation 用例
+src/test/unit/adapt-messages.test.ts  [改造] reasoning 块映射用例（含 artifact 未知块忽略）
 ```
 
 ---
@@ -68,7 +70,10 @@ registerConversation(conv) {
     conversations: [conv, ...s.conversations],
     activeConversationId: conv.id, // 列表高亮新会话
     chatKey: s.chatKey,            // 对话区保持草稿会话，不重挂载（首轮流式不丢）
-    messages: [],
+    // ⚠️ 不重置 messages / 不重建引用：草稿态 messages 本就为 []，且 pages 的
+    //    syncedMessages={adaptMessages(messages)}（memo 依赖 [messages]）会随引用变化
+    //    触发 hook「整体替换内部 chats」——若在此重置为新 []，首轮流式展示会被清空。
+    //    （终态刷新路径由 refreshMessages 写入新引用，届时替换是预期的收敛动作。）
     loadingMessages: false,
   }));
 }
@@ -135,6 +140,23 @@ const conversationStatus: ConversationStatus = activeConversation?.status ?? 'ac
 
 > 移除页面原「activeConversationId && token 才构造 agent」的条件——草稿态（chatKey=null）也构造 agent（threadId 可空），使「无会话也能直接输入」成立。
 
+### 3. `src/pages/chat/adapt-messages.ts`（reasoning 映射，用户决策 2026-08-18）
+
+openapi `ContentBlock` 新增 `reasoning` 变体（DeepSeek 思考，仅 Assistant 携带，JSONB tag=reasoning）。若不映射，每次 run 终态拉历史整体替换展示后，流式阶段展示过的思考内容会消失。在 `adaptMessages` 的 ContentBlock 循环中追加分支：
+
+```typescript
+// 与运行时通道 buildReasoningContentItem 形状完全一致（type:'reasoning' + content:[{type:'output_text', text}]），
+// 由 FAiChat 的 reasoning renderer 渲染折叠面板；展示顺序由 sortContentItems 置顶（reasoning 权重 0）
+} else if (block.type === 'reasoning') {
+  currentBatch.items.push({
+    type: 'reasoning',
+    content: [{ type: 'output_text', text: block.reasoning }],
+  });
+}
+```
+
+> 其余变体行为不变：`artifact`（openapi 产物块，有 /media 下载接口）**本期不映射不渲染**（用户决策：前端暂无产物渲染 UI，声明为已知边界）——现状 for 循环只匹配 text/tool_use/tool_result/reasoning，未知 type 天然跳过不崩。`TextBlock` 类型层面由步骤 01 的 `ReasoningBlock` 并入 `ContentBlock` 判别联合，`adaptMessages` 内用 `block.type === 'reasoning'` 收窄即可（无 `as` 断言）。
+
 ---
 
 ## 调用关系
@@ -169,3 +191,4 @@ pages/chat/index.tsx
 3. **agent 构造条件放宽为 token 存在**：草稿态（chatKey=null）也能构造 agent（threadId 可空），「无任何会话时直接输入」成为一等路径，空态文案相应收敛。
 4. **首轮流式不丢**：草稿会话的首条消息在对话区全程连续（agent 实例不变、key 不变）；切走再切回才重挂载并展示后端落库历史。
 5. **终态刷新（补充决策 4）**：`handleRunFinished` 经 `getState()` 取实时 `activeConversationId`——草稿首条消息创建会话后该值已指向新会话，避免闭包过期；`refreshMessages` 复用 `listMessages`（page=1/per_page=100），防竞态守卫与 `selectConversation` 同源，且不置 `loadingMessages`（避免终态闪烁）。`syncedMessages={initialMessages}` 引用稳定（memo），仅刷新后变化才触发 hook 替换。
+6. **syncedMessages 引用替换是「双刃剑」**：hook 的替换逻辑「引用变化即整体替换」保证终态收敛，但也意味着**任何**导致 `messages` 引用变化的动作都会清空当前流式展示。因此除 `refreshMessages` 外，其余动作（尤其 `registerConversation`）**不得**重置 `messages` 引用（草稿态本就为空，重置无意义且有害）；`createConversation`（进入草稿）重置是安全的——此时对话区 key 已切到 'draft' 重挂载，本地 chats 本就重建。

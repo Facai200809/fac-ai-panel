@@ -111,6 +111,10 @@ interface ChatAgentSurface {
   runAgent(parameters: RunAgentParameters, subscriber: AgentSubscriber): Promise<ChatAcceptResponse>; // 解析于 POST 受理，发送失败 reject
   abortRun(): Promise<ChatStopResponse>;  // POST /chat/stop（协作式停止，ADR-025）；返回受理语义供 hook 区分 waiting_hint
   connect(): void;                    // 打开 GET 通道（挂载时 attach 该会话事件流；草稿态 threadId=null 时跳过）
+  /** 被动订阅注册（attach 阶段实时回显，用户决策 2026-08-18）：组件挂载时 hook 注册 subscriber，
+   *  使 attach 期间到达的进行中 run 事件进入防御式增量模型（START 建项 / 孤儿 delta 丢弃 / 终态拉历史收敛），
+   *  不再在 agent 层整体丢弃；runAgent 调用时被该 run 的 subscriber 覆盖；abortRun/dispose 清空 */
+  setSubscriber(subscriber: AgentSubscriber | null): void;
   dispose(): void;                    // 关闭通道 + 清 subscriber（卸载清理，不 POST stop）
   addMessage(message: AgentMessage): void;
   setMessages(messages: AgentMessage[]): void;
@@ -121,7 +125,7 @@ export type { /* 上述全部类型 */ };
 
 ### 2. `src/schemas/chat.ts`（改造）
 
-文件末尾导出区前追加三个 DTO（对齐 openapi `ChatAcceptResponse` / `ChatStopInput` / `ChatStopResponse`）：
+文件末尾导出区前追加三个 DTO（对齐 openapi `ChatAcceptResponse` / `ChatStopInput` / `ChatStopResponse`）与 **ReasoningBlock**（对齐 openapi `ContentBlock` 变体，用户决策 2026-08-18：终态历史刷新适配补 reasoning）：
 
 ```typescript
 // ════════════════════════════════════════════
@@ -152,9 +156,23 @@ interface ChatStopResponse {
   status: 'accepted' | 'waiting_hint' | 'noop';
   message: string;
 }
+
+// ════════════════════════════════════════════
+// ContentBlock 扩展（openapi ContentBlock oneOf，用户决策 2026-08-18）
+// ════════════════════════════════════════════
+
+/** 推理内容块（如 DeepSeek thinking mode 的 reasoning_content）。
+ *  openapi：仅 Assistant 消息携带；JSONB tag = reasoning；多轮对话需原样回传。
+ *  历史通道（adaptMessages）映射为 type:'reasoning' ContentItem 展示，与运行时 REASONING_MESSAGE_* 通道一致。 */
+interface ReasoningBlock {
+  type: 'reasoning';
+  reasoning: string;
+}
 ```
 
-导出区追加 `ChatAcceptResponse` / `ChatStopInput` / `ChatStopResponse`。
+导出区追加 `ChatAcceptResponse` / `ChatStopInput` / `ChatStopResponse` / `ReasoningBlock`；并将 `ContentBlock` 判别联合扩展为 `TextBlock | ToolUseBlock | ToolResultBlock | ReasoningBlock`。
+
+> ⚠️ openapi `ContentBlock` 还有 `artifact` 变体（`{ type: 'artifact'; path }`，产物文件，有 `GET /media/{conversation_id}/{path}` 下载接口）。**本期不加类型、不渲染**（用户决策：前端暂无产物渲染 UI，声明为已知边界）——`adaptMessages` 对未知 type 块天然跳过（现状 for 循环只匹配 text/tool_use/tool_result），不会崩；留待后续产物 UI 一并接入。
 
 ### 3. `package.json`
 
@@ -201,3 +219,5 @@ schemas/chat.ts（既有叶子）
 4. **`connect/dispose` 补充进表面**：通道生命周期归 agent 层（ADR-006 决策 3），组件挂载 attach、卸载关闭，pages 不直连 SSE。
 5. **`runAgent` 解析于 POST 受理**：两段式下 POST 仅「受理/失败」信号（ADR-006 决策 1），promise 语义从「run 结束」变为「发送受理」；run 的终态改由事件驱动。
 6. **payload 字段形状以 `@ag-ui/core@0.0.57` 的 EventSchema 为准**（yarn.lock 已锁定该版本）：`STEP_*` 只带 `stepName`（协议无 stepId）、`RUN_ERROR` 不保证带 `runId`、`*_END` 的 `*Buffer` 字段为 passthrough 可选——payload 类型按协议实际字段声明，避免编码阶段为「协议不存在的字段」写守卫或误读。
+7. **`setSubscriber` 支撑 attach 阶段实时回显**（用户决策 2026-08-18）：组件挂载时 hook 经 `connect()` 打开通道后调用 `setSubscriber(subscriber)` 注册被动订阅——attach 期间到达的进行中 run 事件（RUN_STARTED / TEXT_MESSAGE_* / RUN_FINISHED 等）不再被 agent 层整体丢弃，而是进入 hook 的防御式增量模型（START 建项、孤儿 delta 丢弃、终态触发 `onRunFinished` 拉历史收敛）。`runAgent(parameters, subscriber)` 内部同样覆写 subscriber（run 级订阅），`abortRun`/`dispose` 清空。该行为同时满足「attach 后终态有触发信号」，修复旧设计中「attach 期间 run 终态不上抛 hook、界面冻结到用户手动操作」的缺陷。
+8. **ReasoningBlock 对齐 openapi ContentBlock**（用户决策 2026-08-18）：`MessageRecord.content` 现含 `reasoning` 变体（DeepSeek 思考），若不映射，每次 run 终态拉历史整体替换展示后思考内容消失。本步骤在 schemas 补齐类型；映射到 ContentItem 在步骤 08（adapt-messages.ts），与运行时通道 `buildReasoningContentItem` 形状一致。`artifact` 变体（产物文件）本期不加类型不渲染（已知边界），`adaptMessages` 对未知块天然跳过。
