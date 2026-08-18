@@ -168,7 +168,7 @@ const buildSubscriber = useCallback((): AgentSubscriber => ({
 
   onStepStartedEvent({ stepName }) { /* 现状逻辑 */ },
   onStepFinishedEvent({ stepName }) { /* 现状逻辑 */ },
-}), [updateChats, updateRunState, onError]);
+}), [updateChats, updateRunState, onError, onRunFinished]);
 ```
 
 ### 生命周期与动作调整

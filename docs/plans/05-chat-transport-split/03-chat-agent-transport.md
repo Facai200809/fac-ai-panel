@@ -35,6 +35,11 @@ import type {
   AgentInterrupt,
 } from '@/schemas/agent';
 import type { ChatAcceptResponse, ChatStopResponse, Conversation } from '@/schemas/chat';
+// @ag-ui/core 类型在 services 解析层落地（ADR-006 决策 2「保留为类型依赖」）：
+// - RunAgentInput：buildRunAgentInput 的返回体类型标注（openapi RunAgentInput 契约对齐，避免 Record<string, unknown> 失去类型约束）
+// - EventType：raw 事件 type 字段用枚举常量而非魔法字符串（与 EventSchema 判别联合对齐）
+import type { RunAgentInput } from '@ag-ui/core';
+import { EventType } from '@ag-ui/core';
 import { chatApi } from '@/apis/chat';
 
 /** 构造选项（业务解耦：惰性建会话与创建回调由 services/chat.ts 注入，避免本文件感知 store） */
@@ -368,3 +373,4 @@ services/chat-agent.ts
 14. **`RUN_ERROR` 的 runId 可选、`STEP_*` 只有 stepName**：协议 `RunErrorEventSchema` 仅保证 message/code（runId 属 passthrough），`Step*EventSchema` 仅保证 stepName（无 stepId）——payload 按协议实际字段声明（步骤 01 已对齐），hook 的 runId 守卫对缺失 runId 的 RUN_ERROR 直接放行（`runId && …` 短路，见步骤 06），步骤渲染只用 stepName（现状 renderer 已是该形态）。
 15. **POST 发送侧超时与失败复位**：`POST /chat` 与 GET 通道是两条独立连接，POST 可能因网络/后端繁忙而长时间无响应——runAgent 的 fetch 需带 AbortController 超时（对齐 `apis/base.ts` axios 缺省 30s，超时后 abort 并 `throw new Error`），保证「受理失败」是可感知的、可上抛的（hook 置 failed，ADR-006 决策 1「发送侧超时与重试」）。任一步骤失败（建会话/开通道/POST）必须复位 `isRunning=false` + 清 subscriber，避免失败后残留活跃态导致后续 abortRun/发送守卫误判。
 16. **SSE 帧解析的防御性**：后端事件流是第三方（axum SSE + AG-UI 透传），帧分隔可能为 `\n\n` 或 `\r\n\r\n`，行尾可能带 `\r`，data 载荷可能偶发非 JSON（注释帧/心跳/透传未知格式）——解析器须：① 帧边界与行拆分兼容两种换行；② 只取 `data:` 行、忽略 `: ` 注释与 `id:`/`event:` 行；③ JSON.parse 失败时**忽略该帧不抛错、不打断流**（单帧容错，避免一个脏帧杀死整个通道）。ready 握手以「收到任意首帧」为准（订阅就绪 RAW 事件也是 data 帧），不依赖解析成功。
+17. **`@ag-ui/core` 类型必须在 services 层实际落地**（ADR-006 决策 2 的验收点）：`buildRunAgentInput` 的返回体直接用 `RunAgentInput` 类型标注（对齐 openapi，字段可选性由类型约束，取代 `Record<string, unknown>`）；`dispatch` 的 `raw.type` 对比用 `EventType` 枚举（`EventType.TOOL_CALL_END` 等）而非魔法字符串。若实现时发现类型标注与 openapi（`threadId`/`messages` 必填、其余可空）冲突，以 openapi.yaml 为准并修订类型使用方式——避免「package.json 声明了直接依赖但无任何 import」的死依赖。
