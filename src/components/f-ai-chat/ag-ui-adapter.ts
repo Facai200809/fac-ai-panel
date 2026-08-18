@@ -1,15 +1,26 @@
 // ag-ui-adapter.ts
 // 一组纯函数：将 ag-ui 事件回调参数转换为 Semi AIChatDialogue 可渲染的 Message / ContentItem 结构。
 // 无状态、无副作用，便于单测。状态累积由 use-ag-ui-chat hook 负责，本模块只做结构转换。
+// 文本/思考内容项携带 messageId（运行时通道注入，供防御式增量模型按 id 查找；历史通道不传）。
 import type {
   ContentItem,
   Message as SemiMessage,
 } from '@douyinfe/semi-ui/lib/es/aiChatDialogue';
-import type { Interrupt } from '@ag-ui/core';
-import type { AskUserMessage, ToolCallMessage } from '@/schemas/chat';
+import type { AgentInterrupt } from '@/schemas/agent';
+import type { AskUserMessage, ToolCallMessage, ToolCallMessageGroup } from '@/schemas/chat';
 
-// Semi ContentItem = Message.content 为数组时的元素类型
-type SemiContentItem = ContentItem;
+// Semi ContentItem = Message.content 为数组时的元素类型。
+// 扩展为交叉类型：Semi 原生 ContentItem 不含 id/children/result/is_error 等自定义字段，
+// tool_call_group / ask_user / 携带 messageId 的文本思考项一律以扩展类型直接构造（无 as 断言）。
+// type?: string 需显式声明——CustomObject 变体仅有索引签名，与 sortContentItems 的
+// `{ type?: string }` 弱类型约束做「属性相交」判定时会失败（弱类型检查不认索引签名）。
+type SemiContentItem = ContentItem | (ContentItem & {
+  type?: string;
+  id?: string;
+  children?: ToolCallMessage[];
+  result?: string;
+  is_error?: boolean;
+});
 
 // 消息 ID 自增计数器（模块级，组件生命周期内足够；不追求全局唯一）
 let messageIdCounter = 0;
@@ -55,11 +66,13 @@ function createUserMessage(text: string): SemiMessage {
 // ════════════════════════════════════════════
 
 /**
- * 文本消息：将累积的 textMessageBuffer 包装为 Semi OutputMessage。
+ * 文本消息：将累积的 textBuffer 包装为 Semi OutputMessage。
  * 由 TEXT_MESSAGE_CONTENT（增量）或 TEXT_MESSAGE_END（收尾）调用。
+ * messageId：运行时流式通道注入（防御机制查找键）；历史通道不传。
  */
-function buildTextContentItem(textBuffer: string): SemiContentItem {
+function buildTextContentItem(textBuffer: string, messageId?: string): SemiContentItem {
   return {
+    ...(messageId ? { id: messageId } : {}), // id 为运行时查找键（宽松处理，同 ask_user）
     type: 'message',
     role: 'assistant',
     content: [{ type: 'output_text', text: textBuffer }],
@@ -67,8 +80,23 @@ function buildTextContentItem(textBuffer: string): SemiContentItem {
 }
 
 /**
+ * 思考块：将累积的 reasoningBuffer 包装为 Semi Reasoning。
+ * 由 REASONING_MESSAGE_CONTENT（增量）或 REASONING_MESSAGE_END（收尾）调用。
+ * messageId：运行时流式通道注入（防御机制查找键）；历史通道不传。
+ */
+function buildReasoningContentItem(reasoningBuffer: string, messageId?: string): SemiContentItem {
+  return {
+    ...(messageId ? { id: messageId } : {}), // id 为运行时查找键（宽松处理，同 ask_user）
+    type: 'reasoning',
+    content: [{ type: 'output_text', text: reasoningBuffer }],
+  };
+}
+
+/**
  * 工具调用：将 toolCall 追加到助手消息 content 中的最后一个 tool_call_group（无则新建）。
- * 由 TOOL_CALL_END 调用（完整参数已由 ag-ui 累积）。
+ * 由 TOOL_CALL_END 调用（完整参数已由 ChatAgent 累积，见 services/chat-agent.ts）。
+ * 按 toolCallId 幂等：children 中已存在同 id 时仅更新 name/args，不重复追加
+ * （重连 / 重复 TOOL_CALL_END 事件防重复渲染，ADR-006 补充决策）。
  */
 function appendToolCallToGroup(
   message: SemiMessage,
@@ -93,16 +121,21 @@ function appendToolCallToGroup(
   }
   if (groupIndex === -1) {
     // 无已有 group → 新建
-    const groupItem: SemiContentItem = {
+    const groupItem: ToolCallMessageGroup = {
       type: 'tool_call_group',
       children: [newToolCall],
-    } as unknown as SemiContentItem;
+    };
     return { ...message, content: [...prevContent, groupItem] };
   }
-  // 追加到已有 group 的 children
+  // 已有 group：按 toolCallId 去重（防重连重复追加）
   const nextContent = prevContent.slice();
-  const group = nextContent[groupIndex] as { type: string; children: ToolCallMessage[] };
-  nextContent[groupIndex] = { ...group, children: [...group.children, newToolCall] } as unknown as SemiContentItem;
+  const group = nextContent[groupIndex] as SemiContentItem & { type: 'tool_call_group'; children: ToolCallMessage[] };
+  const existingIndex = group.children.findIndex((tc) => tc.id === toolCallId);
+  const nextChildren =
+    existingIndex === -1
+      ? [...group.children, newToolCall]
+      : group.children.map((tc, i) => (i === existingIndex ? newToolCall : tc));
+  nextContent[groupIndex] = { ...group, children: nextChildren };
   return { ...message, content: nextContent };
 }
 
@@ -120,26 +153,15 @@ function withToolCallResultInGroup(
   const content = message.content as SemiContentItem[];
   const nextContent = content.map((item) => {
     if (item.type === 'tool_call_group' && 'children' in item) {
-      const group = item as { type: string; children: ToolCallMessage[] };
+      const group = item as SemiContentItem & { type: 'tool_call_group'; children: ToolCallMessage[] };
       const nextChildren = group.children.map((tc) =>
         tc.id === toolCallId ? { ...tc, result, is_error: isError } : tc,
       );
-      return { ...group, children: nextChildren } as unknown as SemiContentItem;
+      return { ...group, children: nextChildren };
     }
     return item;
   });
   return { ...message, content: nextContent };
-}
-
-/**
- * 思考块：将累积的 reasoningMessageBuffer 包装为 Semi Reasoning。
- * 由 REASONING_MESSAGE_CONTENT（增量）或 REASONING_MESSAGE_END（收尾）调用。
- */
-function buildReasoningContentItem(reasoningBuffer: string): SemiContentItem {
-  return {
-    type: 'reasoning',
-    content: [{ type: 'output_text', text: reasoningBuffer }],
-  };
 }
 
 // ════════════════════════════════════════════
@@ -230,6 +252,41 @@ function withStatus(message: SemiMessage, status: string): SemiMessage {
 }
 
 // ════════════════════════════════════════════
+// 防御式增量模型查找原语（ADR-006 补充决策：孤儿 delta/end 静默丢弃）
+// ════════════════════════════════════════════
+
+/**
+ * 在 chats 列表中查找「content 含指定 messageId 内容项」的助手消息。
+ * 找不到返回 undefined → 调用方静默丢弃（孤儿 delta/end，未收到过对应 start）。
+ */
+function findMessageWithContentItem(
+  chats: SemiMessage[],
+  messageId: string,
+): SemiMessage | undefined {
+  return chats.find((m) =>
+    Array.isArray(m.content) &&
+    (m.content as SemiContentItem[]).some((item) => item?.id === messageId),
+  );
+}
+
+/**
+ * 在助手消息 content 中按 messageId 替换内容项（文本/思考增量更新）。
+ * 未找到则追加新项（STARTED 幂等兜底）；随后经 withSortedContent 保持展示顺序。
+ */
+function replaceContentItemById(
+  message: SemiMessage,
+  messageId: string,
+  newItem: SemiContentItem,
+): SemiMessage {
+  const content = Array.isArray(message.content) ? (message.content as SemiContentItem[]) : [];
+  const idx = content.findIndex((item) => item?.id === messageId);
+  if (idx === -1) return { ...message, content: [...content, newItem] }; // 兜底追加
+  const next = content.slice();
+  next[idx] = newItem;
+  return { ...message, content: next };
+}
+
+// ════════════════════════════════════════════
 // ask_user 中断映射（ADR-005）
 // ════════════════════════════════════════════
 
@@ -238,7 +295,7 @@ function withStatus(message: SemiMessage, status: string): SemiMessage {
  * 通道二（运行时）专用——不带 result（后续 TOOL_CALL_RESULT 事件回填）。
  * metadata 是后端透传的 tool_use 完整参数，逐字段 typeof 守卫提取，避免不安全断言。
  */
-function interruptToAskUserMessage(interrupt: Interrupt): AskUserMessage {
+function interruptToAskUserMessage(interrupt: AgentInterrupt): AskUserMessage {
   const meta = interrupt.metadata;
   return {
     id: interrupt.id,
@@ -261,7 +318,7 @@ function interruptToAskUserMessage(interrupt: Interrupt): AskUserMessage {
  * 类型守卫：判断 interrupt 是否为 ask_user 类型（reason=input_required）。
  * reason=tool_call 是 Hook Suspend（本批不处理）。
  */
-function isAskUserInterrupt(interrupt: Interrupt): boolean {
+function isAskUserInterrupt(interrupt: AgentInterrupt): boolean {
   return interrupt.reason === 'input_required';
 }
 
@@ -282,6 +339,8 @@ export {
   withStatus,
   sortContentItems,
   withSortedContent,
+  findMessageWithContentItem,
+  replaceContentItemById,
   interruptToAskUserMessage,
   isAskUserInterrupt,
 };

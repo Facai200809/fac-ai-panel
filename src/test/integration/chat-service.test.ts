@@ -1,17 +1,7 @@
-// chatService 编排测试：mock apis/chat + apis/conversation + @ag-ui/client，
-// 验证业务编排与 HttpAgent 构造（含 token 鉴权头注入）。
+// chatService 编排测试：mock apis/conversation + apis/message，
+// 验证业务编排与 ChatAgent 构造（threadId 可空 = 草稿态；@ag-ui/client 已移除，ADR-006）。
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-// mock HttpAgent 构造函数，便于断言传入参数（url / threadId / headers）
-vi.mock('@ag-ui/client', () => ({
-  HttpAgent: vi.fn(),
-}));
-// mock chatApi：仅流式 URL 构造器
-vi.mock('@/apis/chat', () => ({
-  chatApi: {
-    chatStreamUrl: vi.fn(),
-  },
-}));
 // mock conversationApi：会话 CRUD
 vi.mock('@/apis/conversation', () => ({
   conversationApi: {
@@ -28,9 +18,8 @@ vi.mock('@/apis/message', () => ({
   },
 }));
 
-import { HttpAgent } from '@ag-ui/client';
 import { chatService } from '@/services/chat';
-import { chatApi } from '@/apis/chat';
+import { ChatAgent } from '@/services/chat-agent';
 import { conversationApi } from '@/apis/conversation';
 import { messageApi } from '@/apis/message';
 import type { Conversation, CreateConversationRequest, MessageRecord } from '@/schemas/chat';
@@ -148,21 +137,61 @@ describe('chatService', () => {
     });
   });
 
-  it('createAgent 应构造 HttpAgent，传入 chatStreamUrl、threadId=id、headers 含 Bearer token', () => {
-    vi.mocked(chatApi.chatStreamUrl).mockReturnValue('http://localhost:8080/chat');
+  it('createAgent 应返回 ChatAgent 实例，threadId 透传会话 ID', () => {
+    const agent = chatService.createAgent('c1', 'jwt-abc');
 
-    chatService.createAgent('c1', 'jwt-abc');
+    expect(agent).toBeInstanceOf(ChatAgent);
+    expect(agent.threadId).toBe('c1');
+    expect(agent.isRunning).toBe(false);
+    // 两段式传输表面：POST run / GET 通道 / 协作式停止 / 生命周期 / 消息注入
+    expect(typeof agent.runAgent).toBe('function');
+    expect(typeof agent.abortRun).toBe('function');
+    expect(typeof agent.connect).toBe('function');
+    expect(typeof agent.dispose).toBe('function');
+    expect(typeof agent.setSubscriber).toBe('function');
+    expect(typeof agent.addMessage).toBe('function');
+    expect(typeof agent.setMessages).toBe('function');
+  });
 
-    expect(chatApi.chatStreamUrl).toHaveBeenCalledOnce();
-    expect(HttpAgent).toHaveBeenCalledOnce();
-    const arg = vi.mocked(HttpAgent).mock.calls[0][0] as {
-      url: string;
-      threadId: string;
-      headers: Record<string, string>;
-    };
-    expect(arg.url).toBe('http://localhost:8080/chat');
-    expect(arg.threadId).toBe('c1');
-    // ADR-004 §7 核心断言：HttpAgent 不走 axios，鉴权头显式注入
-    expect(arg.headers).toEqual({ Authorization: 'Bearer jwt-abc' });
+  it('createAgent(null, token) 草稿态：threadId 为 null（首条消息时 agent 惰性建会话）', () => {
+    const agent = chatService.createAgent(null, 'jwt-abc');
+
+    expect(agent).toBeInstanceOf(ChatAgent);
+    expect(agent.threadId).toBeNull();
+  });
+
+  it('createAgent 应注入 onConversationCreated 回调（惰性建会话成功后挂列表）', async () => {
+    const conv = makeConversation('c9');
+    vi.mocked(conversationApi.create).mockResolvedValue(conv);
+    const onConversationCreated = vi.fn();
+
+    const agent = chatService.createAgent(null, 'jwt-abc', { onConversationCreated });
+    // 草稿态首条消息：agent 内部经注入的 createConversation 惰性建会话 → 回调触发。
+    // mock fetch：GET /chat/stream 返回订阅就绪 RAW 事件（立即 resolve ready），POST /chat 返回受理 JSON。
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn().mockImplementation(async (url: string | URL | Request) => {
+      const raw = String(url);
+      if (raw.includes('/chat/stream')) {
+        const stream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode('data: {"type":"RAW"}\n\n'));
+            controller.close();
+          },
+        });
+        return { ok: true, body: stream } as unknown as Response;
+      }
+      return {
+        ok: true,
+        json: async () => ({ conversationId: 'c9', jobId: 'j1', status: 'accepted', jobType: 'run' }),
+      } as unknown as Response;
+    }) as unknown as typeof fetch;
+    try {
+      await agent.runAgent({}, {});
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+
+    expect(conversationApi.create).toHaveBeenCalled();
+    expect(onConversationCreated).toHaveBeenCalledWith(conv);
   });
 });

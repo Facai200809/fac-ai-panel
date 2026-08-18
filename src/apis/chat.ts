@@ -1,20 +1,33 @@
-// chat 流式发送端点 URL 构造。POST /chat 走 HttpAgent（fetch+SSE），不经 axios。
-// 会话类 CRUD 见 ./conversation；鉴权头由 services/chat.ts 构造 HttpAgent 时注入。
-// 决策依据：ADR-003 §8、ADR-004 §7。
+// chat 两段式传输端点 URL 构造（ADR-006 / ADR-026）。
+// 全部经 ChatAgent 自身 fetch 消费（不走 axios，鉴权头由 agent 显式注入，对齐 HttpAgent 现状与 ADR-004 §7）。
+// 决策依据：ADR-003 §8、ADR-004 §7、docs/external/openapi.yaml。
 import { API_BASE_URL } from './base';
 
 const CHAT_PATHS = {
-  /** ag-ui 流式入口（单端点，threadId 在 body，路径不含 conversationId） */
+  /** 发送端点（POST，纯触发，返回 ChatAcceptResponse） */
   chat: '/chat',
+  /** 事件通道（GET，SSE；conversation_id 必填，不支持空值隐式建会话） */
+  stream: '/chat/stream',
+  /** 协作式停止（POST，幂等） */
+  stop: '/chat/stop',
+  /** 可用性探测（GET，前端心跳，本期仅声明） */
+  health: '/chat/health',
 } as const;
 
 const chatApi = {
-  /**
-   * 构造 POST /chat 流式端点完整 URL（供 HttpAgent 直接 fetch+SSE 消费）。
-   * 鉴权头由 services/chat.ts 构造 HttpAgent 时注入，此处只管 URL。
-   */
-  chatStreamUrl(): string {
+  /** POST /chat 发送端点完整 URL（供 ChatAgent POST run/resume） */
+  chatRunUrl(): string {
     return `${API_BASE_URL}${CHAT_PATHS.chat}`;
+  },
+
+  /** GET /chat/stream SSE 通道完整 URL（conversation_id 必填，URL 编码） */
+  chatStreamUrl(conversationId: string): string {
+    return `${API_BASE_URL}${CHAT_PATHS.stream}?conversation_id=${encodeURIComponent(conversationId)}`;
+  },
+
+  /** POST /chat/stop 停止端点完整 URL（供 ChatAgent.abortRun） */
+  chatStopUrl(): string {
+    return `${API_BASE_URL}${CHAT_PATHS.stop}`;
   },
 };
 

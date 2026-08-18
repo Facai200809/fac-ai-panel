@@ -1,15 +1,15 @@
-// chat 业务编排：会话列表/创建/查单条（转调 apis）+ createAgent(id, token) 构造 HttpAgent。
+// chat 业务编排：会话列表/创建/查单条（转调 apis）+ createAgent(conversationId | null, token) 构造 ChatAgent。
 // service 只负责「业务编排」与「构造可用 agent」，不感知 ag-ui 事件内容（事件归 FAiChat），
-// 也不读 auth-store（token 由 pages 注入，保持可单测）。决策依据：ADR-003、ADR-004 §5/§7。
-import { HttpAgent } from '@ag-ui/client';
-import type { AbstractAgent } from '@ag-ui/client';
+// 也不读 auth-store（token 由 pages 注入，保持可单测）。决策依据：ADR-003、ADR-004 §5/§7、ADR-006。
+import { ChatAgent } from './chat-agent';
+import type { ChatAgentOptions } from './chat-agent';
+import type { ChatAgentSurface } from '@/schemas/agent';
 import type {
   Conversation,
   CreateConversationRequest,
   MessageRecord,
 } from '@/schemas/chat';
 import type { PaginatedResult } from '@/schemas/common';
-import { chatApi } from '@/apis/chat';
 import { conversationApi } from '@/apis/conversation';
 import { messageApi } from '@/apis/message';
 
@@ -20,6 +20,12 @@ const DEFAULT_MODEL = 'gpt-4o-mini';
 interface ListConversationsParams {
   page?: number;
   per_page?: number;
+}
+
+/** createAgent 附加选项 */
+interface CreateAgentOptions {
+  /** 惰性建会话成功后回调（pages 用它把新会话挂进 store 列表并高亮） */
+  onConversationCreated?: (conv: Conversation) => void;
 }
 
 const chatService = {
@@ -67,28 +73,27 @@ const chatService = {
   },
 
   /**
-   * 构造并返回 AbstractAgent（HttpAgent），封装 POST /chat 流式端点 + 鉴权。
+   * 构造并返回 ChatAgent（两段式传输：GET 建通道 + POST 发送）。
    *
-   * - url：chatApi.chatStreamUrl()（POST /chat，SSE + ag-ui 事件流）
-   * - threadId：会话 ID（= conversation_id 十进制字符串），透传给 ag-ui 上下文
-   * - headers：注入 Authorization: Bearer <token>（token 由 pages 从 auth-store 取传入；
-   *   HttpAgent 不走 axios，故鉴权头在此显式注入，不复用 axios 拦截器）
+   * - conversationId：会话 ID；**可传 null**（草稿态）——首条消息发送时 agent 内部
+   *   先经 chatService.createConversation() 惰性建会话（默认 title/model 同 createConversation）
+   * - token：Bearer 鉴权头，由 pages 从 auth-store 取传入（ADR-004 §7，不走 axios）
+   * - onConversationCreated：惰性建会话成功后回调（页面把新会话挂进列表 + 高亮）
    *
-   * pages 拿到 agent 后注入 FAiChat，由组件内部 runAgent 订阅事件。
-   * service 不感知事件内容，只负责「构造可用 agent + 鉴权」。
-   *
-   * @ag-ui/client@0.0.57
+   * pages 拿到 agent 后注入 FAiChat（key 随 chatKey 重挂载 = 重建 agent = 重建通道）。
+   * @ag-ui/client 运行时依赖已移除（ADR-006 决策 3）。
    */
-  createAgent(conversationId: string, token: string): AbstractAgent {
-    return new HttpAgent({
-      url: chatApi.chatStreamUrl(),
+  createAgent(conversationId: string | null, token: string, options?: CreateAgentOptions): ChatAgentSurface {
+    const agentOptions: ChatAgentOptions = {
       threadId: conversationId,
-      headers: {
-        Authorization: `Bearer ${token}`,
-      },
-    });
+      token,
+      // 注入业务默认实现（闭包引本文件 createConversation，避免 chat-agent.ts 反向依赖本文件形成循环）
+      createConversation: () => chatService.createConversation(),
+      onConversationCreated: options?.onConversationCreated,
+    };
+    return new ChatAgent(agentOptions);
   },
 };
 
 export { chatService, DEFAULT_MODEL };
-export type { ListConversationsParams };
+export type { ListConversationsParams, CreateAgentOptions };

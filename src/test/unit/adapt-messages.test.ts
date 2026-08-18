@@ -1,7 +1,13 @@
 // adaptMessages 单元测试：验证 batch 聚合 / role 映射 / tool_result 匹配 / 孤儿处理 / system 跳过。
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { adaptMessages, adaptRole, extractText } from '@/pages/chat/adapt-messages';
 import type { ContentBlock, MessageRecord } from '@/schemas/chat';
+
+// adapt-messages 经 @/components/f-ai-chat 入口 re-export 引用 sortContentItems，会连带加载
+// @douyinfe/semi-ui 主入口 → lottie-web（Lottie 组件）——jsdom 无 canvas，加载即崩，须 mock。
+vi.mock('lottie-web', () => ({
+  default: { loadAnimation: vi.fn(), destroy: vi.fn() },
+}));
 
 /** 构造 MessageRecord 夹具 */
 function makeRecord(
@@ -210,5 +216,74 @@ describe('adaptMessages', () => {
     const items = result[0].content as Array<{ type: string; children?: Array<{ args?: Record<string, unknown> }> }>;
     expect(items[0].type).toBe('tool_call_group');
     expect(items[0].children![0].args).toEqual({ query: 'test', limit: 5 });
+  });
+
+  // ── reasoning ContentBlock 映射（用户决策 2026-08-18：终态历史刷新补 reasoning）──
+
+  it('reasoning 块映射为 type=reasoning ContentItem（与运行时通道 buildReasoningContentItem 一致）', () => {
+    const records = [
+      makeRecord(
+        'm1',
+        'assistant',
+        [
+          { type: 'reasoning', reasoning: 'DeepSeek 思考过程' },
+          { type: 'text', text: '正式回答' },
+        ],
+        { batch: 1 },
+      ),
+    ];
+    const result = adaptMessages(records);
+    const items = result[0].content as Array<{
+      type: string;
+      content?: Array<{ type: string; text?: string }>;
+    }>;
+    // reasoning 置顶（sortContentItems：reasoning 权重 0）
+    expect(items.map((i) => i.type)).toEqual(['reasoning', 'message']);
+    expect(items[0].content).toEqual([{ type: 'output_text', text: 'DeepSeek 思考过程' }]);
+  });
+
+  it('artifact 块（openapi 未知 type 变体，前端暂无产物 UI）→ 天然跳过不崩（已知边界）', () => {
+    // artifact 未纳入 ContentBlock 判别联合（本期不映射），经 JSON.parse 模拟后端返回的未知块运行时数据
+    const artifactBlock = JSON.parse('{"type":"artifact","path":"data.json"}') as ContentBlock;
+    const records = [
+      makeRecord(
+        'm1',
+        'assistant',
+        [artifactBlock, { type: 'text', text: '回答' }],
+        { batch: 1 },
+      ),
+    ];
+    const result = adaptMessages(records);
+    // artifact 被跳过，仅剩 text 消息
+    expect(result[0].content).toHaveLength(1);
+    const items = result[0].content as Array<{ type: string }>;
+    expect(items[0].type).toBe('message');
+  });
+
+  it('reasoning + text + tool_call 混合 batch：排序为 reasoning → tool_call_group → message（回归）', () => {
+    const records = [
+      makeRecord(
+        'm1',
+        'assistant',
+        [
+          { type: 'reasoning', reasoning: '思考' },
+          { type: 'text', text: '先说明' },
+          { type: 'tool_use', id: 'call_00', name: 'web_search', input: { q: 'wiki' } },
+        ],
+        { batch: 1 },
+      ),
+    ];
+    const result = adaptMessages(records);
+    const items = result[0].content as Array<{ type: string }>;
+    expect(items.map((i) => i.type)).toEqual(['reasoning', 'tool_call_group', 'message']);
+  });
+
+  it('无 reasoning 块时行为不变（回归）', () => {
+    const records = [
+      makeRecord('m1', 'assistant', [{ type: 'text', text: '普通回答' }], { batch: 1 }),
+    ];
+    const result = adaptMessages(records);
+    const items = result[0].content as Array<{ type: string }>;
+    expect(items.map((i) => i.type)).toEqual(['message']);
   });
 });

@@ -26,7 +26,8 @@
 - `ChatRole`（type：`'user' | 'assistant' | 'system'`）
 - `ChatStatus`（type：`'queued' | 'in_progress' | 'incomplete' | 'completed' | 'failed' | 'cancelled'`）
 - `ChatMessage`（interface：`id` / `role` / `content` / `status` / `created_at` / `model?`）—— 流式消息（纯文本 `content: string`），由 `FAiChat` 组件维护
-- `ContentBlock`（type：判别联合 `TextBlock`（`{ type: 'text'; text }`）/ `ToolUseBlock`（`{ type: 'tool_use'; id; name; input }`）/ `ToolResultBlock`（`{ type: 'tool_result'; tool_use_id; content; is_error }`））—— ag-ui / Claude content block 结构
+- `ContentBlock`（type：判别联合 `TextBlock`（`{ type: 'text'; text }`）/ `ToolUseBlock`（`{ type: 'tool_use'; id; name; input }`）/ `ToolResultBlock`（`{ type: 'tool_result'; tool_use_id; content; is_error }`）/ `ReasoningBlock`（`{ type: 'reasoning'; reasoning }`））—— ag-ui / Claude content block 结构
+- `ReasoningBlock`（interface：`type: 'reasoning'` / `reasoning: string`）—— 推理内容块（DeepSeek thinking mode 的 `reasoning_content`；openapi ContentBlock 变体，仅 Assistant 消息携带；历史通道（`adaptMessages`）映射为 `type:'reasoning'` ContentItem 展示，与运行时 `REASONING_MESSAGE_*` 通道一致，用户决策 2026-08-18）
 - `MessageRecord`（interface：`id` / `tenant_id` / `conversation_id` / `role` / `content: ContentBlock[]` / `created_at` / `updated_at` / `batch?` / `token_count?` / `turn?`）—— 后端历史消息（`content` 为结构化数组，区别于流式 `ChatMessage`）
 - `Conversation`（interface：`id` / `tenant_id` / `user_id` / `title` / `model` / `status: ConversationStatus` / `max_turns` / `max_cost_usd` / `total_turns` / `total_cost_usd` / `created_at` / `updated_at` / `system_prompt?`）—— 对齐后端 openapi `Conversation` schema
 - `ConversationStatus`（type：`'active' | 'running' | 'completed' | 'budget_exhausted' | 'waiting' | 'failed' | 'stopped' | 'error'`）—— 会话生命周期状态（`waiting` = ask_user 中断待决策；`running` = agent 执行中；后端 source of truth，前端用于锁定输入框）
@@ -61,6 +62,7 @@
 - `chatService.getConversation(id)`（返回 `Conversation`）
 - `chatService.listMessages(conversationId)`（返回 `PaginatedResult<MessageRecord>`，page=1 / per_page=100，取首页覆盖常规对话长度）
 - `chatService.createAgent(conversationId: string | null, token, options?: CreateAgentOptions)`（构造并返回 `ChatAgentSurface`（自建 `ChatAgent`，两段式传输：POST 发送 + GET SSE 通道）；`conversationId` **可空 = 草稿态**——首条消息发送时 agent 内部惰性建会话（复用 `createConversation` 默认 title/model），成功后回调 `options.onConversationCreated(conv)`；`token` 由 pages 从 auth-store 注入，经 agent fetch headers 带 `Authorization: Bearer <token>`；事件分发由 `FAiChat` 组件消费；`@ag-ui/client` 运行时依赖已移除（ADR-006 决策 3））
+- `ChatAgent`（class，`services/chat-agent.ts`，实现 `ChatAgentSurface`）：两段式传输实现（GET SSE 通道 + POST 发送 + POST 停止 + 鉴权 + 断线重连 + 惰性建会话注入），构造选项 `ChatAgentOptions`（interface：`threadId: string | null` / `token` / `createConversation?` / `onConversationCreated?`）由 `services/chat.ts` 的 `createAgent` 注入业务默认实现（闭包引 `createConversation`，避免 `chat-agent.ts` 反向依赖本文件形成循环）
 
 > 已移除（后端无对应接口）：`getMessages` / `stopGeneration` / `removeConversation`。
 
@@ -70,7 +72,7 @@
   - `selectConversation` 为异步：切 `activeConversationId` + `chatKey`，经 `chatService.listMessages` 加载该会话历史消息（防竞态：仅在 `activeConversationId` 未变时写入）。
   - `loadConversations` 默认选中首个会话后联动加载其历史消息（`chatKey` 同步为首个会话；无会话则两者均 null）。
   - `createConversation` 为**本地草稿态**：置 `activeConversationId=null` / `chatKey=null` / `messages=[]`，**零后端调用**（ADR-006 决策 1：点新建不打后端，真实创建推迟到首条消息）。
-  - `registerConversation(conv)`：列表前置 + `activeConversationId=conv.id`（高亮），`chatKey` **保持不变**（对话区不重挂载，保住首轮流式展示）。
+  - `registerConversation(conv)`：列表前置 + `activeConversationId=conv.id`（高亮），`chatKey` **保持不变**（对话区不重挂载，保住首轮流式展示）；**不重置 `messages` 引用**（pages 的 `syncedMessages={adaptMessages(messages)}` 随引用变化触发 hook「整体替换」——若在此重置为新 `[]`，首轮流式展示会被清空；终态刷新路径由 `refreshMessages` 写入新引用，届时替换是预期的收敛动作）。
   - `refreshMessages(conversationId)`：run 终态后拉取该会话历史（补充决策 4，page=1 / per_page=100），防竞态守卫同 `selectConversation`，**不置** `loadingMessages`（避免终态闪烁）。
   - **不含** `generating` / `sendUserMessage` / `stopGenerate`（运行中流式状态归 `FAiChat` 组件）。
   - **不含** `removeConversation`（后端无删除接口）。
@@ -86,7 +88,7 @@
 - **历史消息加载**：切换会话时 store **MUST** 经 `chatService.listMessages(id)` 加载 `MessageRecord[]`，pages 适配为 Semi `Message[]` 后注入 `FAiChat` 的 `initialMessages`。适配规则（`adaptMessages`）：
   - **role 映射**：`human/user → user`；`ai/assistant/tool → assistant`（tool 按 assistant 处理，避免 Semi roleConfig 缺失报 avatar 错误）；`system` 跳过。
   - **batch 聚合**：同一 `batch` 内的 assistant/tool 记录 **MUST** 合并为一条 Semi `Message`（`content: ContentItem[]`），使每个 batch（= 一次 user_input 轮次）的 AI 头像 / 名字只出现一次。
-  - **ContentBlock → ContentItem 映射**：`text → { type:'message', content:[{ type:'output_text', text }] }`；`tool_use → { type:'tool_call', id, name, args }`，同 batch 内聚合为一个 `{ type:'tool_call_group', children }`（**例外**：`tool_use{name='ask_user'}` 映射为 `{ type:'ask_user', id, call_id, args }`，由 `FAiChat` 的 `renderDialogueContentItem` 分流到 AskUserCard 渲染，见 [spec/f-ai-chat.md](./f-ai-chat.md) §中断交互）；`tool_result → 经 `tool_use_id` **跨 batch** 匹配对应 tool_use 项附加 `result` 字段（tool_result 与 tool_use 可能跨 batch，如 ask_user 的 tool_use 在 batch N、用户回答的 tool_result 在 batch N+1）。
+  - **ContentBlock → ContentItem 映射**：`text → { type:'message', content:[{ type:'output_text', text }] }`；`reasoning → { type:'reasoning', content:[{ type:'output_text', text }] }`（用户决策 2026-08-18，与运行时通道 `buildReasoningContentItem` 形状一致，由 FAiChat 的 reasoning renderer 渲染折叠面板；`artifact` 变体（openapi 产物块，有 `/media` 下载接口）**本期不映射不渲染**——前端暂无产物渲染 UI，已知边界，未知 type 天然跳过不崩）；`tool_use → { type:'tool_call', id, name, args }`，同 batch 内聚合为一个 `{ type:'tool_call_group', children }`（**例外**：`tool_use{name='ask_user'}` 映射为 `{ type:'ask_user', id, call_id, args }`，由 `FAiChat` 的 `renderDialogueContentItem` 分流到 AskUserCard 渲染，见 [spec/f-ai-chat.md](./f-ai-chat.md) §中断交互）；`tool_result → 经 `tool_use_id` **跨 batch** 匹配对应 tool_use 项附加 `result` 字段（tool_result 与 tool_use 可能跨 batch，如 ask_user 的 tool_use 在 batch N、用户回答的 tool_result 在 batch N+1）。
   - **content 展示顺序**：batch 冲刷时按 `reasoning → tool_call_group → ask_user → message` 稳定排序（与运行时流式通道一致，见 [spec/f-ai-chat.md](./f-ai-chat.md) §事件适配）。
   - user 消息保持独立 Semi `Message`（`content: string`，纯文本拼接）。
 - **流式消息归属（ADR-002 落地）**：chat 页面 **MUST** 采用 `FAiChat` 封装组件（`components/f-ai-chat/`，见 [spec/f-ai-chat.md](./f-ai-chat.md)），由该组件拥有 ag-ui 事件订阅与运行中的流式消息状态机（占位消息增量、`status` 流转、`generating`）。store 持有历史消息（`MessageRecord[]`），但**不持有**运行中消息的逐字副本。
@@ -100,6 +102,7 @@
 - **MUST** 数据边界做 `Array.isArray` / 结构守卫（防 SPA fallback 的 HTML / 非预期类型导致 `.map` 崩溃）。
 - **MUST NOT** services / stores 内重复 try-catch 网络错误（由 axios 层统一处理）。
 - **MUST** chat 传输走**两段式**（ADR-006 决策 1）：`POST /chat` **仅发送**（返回 `ChatAcceptResponse` 受理 JSON，不再 SSE 升级）；事件流经 **`GET /chat/stream?conversation_id=xxx`** SSE 通道订阅（`conversation_id` **必填**，不支持空值隐式建会话；建立订阅后首条为就绪 RAW 事件，随后透传 ag-ui 事件，收到 `RUN_FINISHED` / `RUN_ERROR` 后关闭）。
+- **MUST** `ChatAgent`（`services/chat-agent.ts`）实现 `ChatAgentSurface` 表面并承载两段式通道：GET 通道打开/断线重连（指数退避，重连前提 = subscriber 非空 && isRunning && 未终态；终态后 / attach 无 run 进行 / abortRun 后均不重连）、SSE 帧解析（兼容 `\n\n` 与 `\r\n\r\n`、非 JSON 帧单帧容错）、raw AG-UI 事件 → `AgentSubscriber` payload 归一化分发（TOOL_CALL_ARGS 累积、END 时 JSON.parse 补全）、`POST /chat`（AbortController 超时）与 `POST /chat/stop`（幂等，返回 `ChatStopResponse`）、鉴权头显式注入（ADR-004 §7）。**attach 实时回显**（用户决策 2026-08-18）：组件挂载经 `agent.setSubscriber()` 注册被动 subscriber，进行中 run 的后续事件实时回显（START 建项 / 孤儿 delta 丢弃 / 终态 `onRunFinished` 拉历史收敛）；attach 窗口前已发出且后端不补发的事件不补，以终态拉历史为准。
 - **MUST** 通道调用时机：① 切换历史聊天窗口时 attach 到该会话（含进行中 run）；② 新会话**首条消息**时按固定时序——`POST /conversation/create` 拿 `conversation_id` → 打开 `GET /chat/stream` → `POST /chat` 发送。点「新建会话」**不触发**任何后端调用（本地草稿态，ADR-006 决策 1）。
 - **MUST** `POST /chat` 请求体为 ag-ui `RunAgentInput`，支持两种 job 模式（由是否含 `resume` 区分）：**run 模式**（无 `resume`，`messages` 取末条 user 消息，发起正常对话）；**resume 模式**（带 `resume: ResumeEntry[]`，`messages` 可为空，恢复 ask_user 中断）。`Conversation.status` 为 `running` / `waiting` 时后端 422 拦截非法请求（`running` 拒绝任何请求，`waiting` 仅放行 resume）。
 - **MUST** 停止走 `POST /chat/stop`（协作式停止，ADR-025）：`FAiChat` 的 `stopGenerate` → `agent.abortRun()` → POST `ChatStopInput{threadId}`；幂等（`accepted` / `waiting_hint` / `noop` 均 200）。

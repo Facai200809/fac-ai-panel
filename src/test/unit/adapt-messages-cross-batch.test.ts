@@ -1,9 +1,15 @@
 // adaptMessages 跨 batch tool_result 匹配 + ask_user 映射测试（ADR-005）。
 // 验证：ask_user tool_use 在 batch N、tool_result 在 batch N+1 时仍能匹配回填 result。
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { adaptMessages } from '@/pages/chat/adapt-messages';
 import type { AdaptedContentItem } from '@/pages/chat/adapt-messages';
 import type { ContentBlock, MessageRecord } from '@/schemas/chat';
+
+// adapt-messages 经 @/components/f-ai-chat 入口 re-export 引用 sortContentItems，会连带加载
+// @douyinfe/semi-ui 主入口 → lottie-web（Lottie 组件）——jsdom 无 canvas，加载即崩，须 mock。
+vi.mock('lottie-web', () => ({
+  default: { loadAnimation: vi.fn(), destroy: vi.fn() },
+}));
 
 /** 构造 MessageRecord 夹具 */
 function makeRecord(

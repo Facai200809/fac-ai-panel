@@ -60,8 +60,16 @@ interface ToolResultBlock {
   is_error: boolean;
 }
 
+/** 推理内容块（如 DeepSeek thinking mode 的 reasoning_content）。
+ *  openapi：仅 Assistant 消息携带；JSONB tag = reasoning；多轮对话需原样回传。
+ *  历史通道（adaptMessages）映射为 type:'reasoning' ContentItem 展示，与运行时 REASONING_MESSAGE_* 通道一致。 */
+interface ReasoningBlock {
+  type: 'reasoning';
+  reasoning: string;
+}
+
 /** 消息内容块（判别联合，type 为判别字段） */
-type ContentBlock = TextBlock | ToolUseBlock | ToolResultBlock;
+type ContentBlock = TextBlock | ToolUseBlock | ToolResultBlock | ReasoningBlock;
 
 // ════════════════════════════════════════════
 // 历史消息记录（对应 openapi MessageRecord，后端 /message/list 返回）
@@ -218,6 +226,35 @@ interface CreateConversationRequest {
   system_prompt?: string | null;
 }
 
+// ════════════════════════════════════════════
+// 两段式传输 DTO（ADR-006 / ADR-026）
+// ════════════════════════════════════════════
+
+/** POST /chat 受理响应——job 入队确认（不再 SSE 升级）。字段字面量对齐 openapi ChatAcceptResponse 定案 */
+interface ChatAcceptResponse {
+  /** 会话 ID（雪花 ID，序列化为 string，ADR-015） */
+  conversationId: string;
+  /** 入队 job ID（雪花 ID，序列化为 string）——前端排障 / 追踪句柄 */
+  jobId: string;
+  /** 受理状态，恒 'accepted'（job 已入队） */
+  status: 'accepted';
+  /** 入队任务类型：'run'（正常发送）| 'resume'（中断恢复，ADR-005）——前端可据此渲染发送侧反馈 */
+  jobType: 'run' | 'resume';
+}
+
+/** POST /chat/stop 请求体 */
+interface ChatStopInput {
+  /** 会话线程 ID（= conversation_id 十进制字符串） */
+  threadId: string;
+}
+
+/** POST /chat/stop 响应（幂等，恒 200）。message 为明确提示文案，前端可直接展示 */
+interface ChatStopResponse {
+  /** 'accepted'（已写入取消标志）| 'waiting_hint'（ask_user 挂起提示走 resume）| 'noop'（无运行中 run） */
+  status: 'accepted' | 'waiting_hint' | 'noop';
+  message: string;
+}
+
 export type {
   ChatRole,
   ChatStatus,
@@ -225,6 +262,7 @@ export type {
   TextBlock,
   ToolUseBlock,
   ToolResultBlock,
+  ReasoningBlock,
   ContentBlock,
   MessageRecord,
   Conversation,
@@ -236,4 +274,7 @@ export type {
   AskUserArgs,
   AskUserMessage,
   ResumeEntry,
+  ChatAcceptResponse,
+  ChatStopInput,
+  ChatStopResponse,
 };

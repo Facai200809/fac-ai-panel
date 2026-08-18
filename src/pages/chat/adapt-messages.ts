@@ -1,8 +1,8 @@
 // MessageRecord[] → Semi Message[] 适配（按 batch 聚合）。
 // 纯函数，无副作用，便于单元测试。
-// 决策依据：spec/chat.md（历史消息适配规则）。
+// 决策依据：spec/chat.md（历史消息适配规则）、ADR-006 补充决策 4（终态历史刷新补 reasoning 块）。
 import type { ContentBlock, MessageRecord, AskUserArgs } from '@/schemas/chat';
-import { sortContentItems } from '@/components/f-ai-chat/ag-ui-adapter';
+import { sortContentItems } from '@/components/f-ai-chat';
 
 /** 后端 MessageRecord.role 映射到 Semi 前端 role（tool 按 assistant 处理） */
 export function adaptRole(role: string): string {
@@ -166,6 +166,14 @@ export function adaptMessages(records: MessageRecord[]): AdaptedMessage[] {
             type: 'message',
             role: 'assistant',
             content: [{ type: 'output_text', text: block.text }],
+          });
+        } else if (block.type === 'reasoning') {
+          // ── reasoning（DeepSeek 思考，用户决策 2026-08-18）：映射为 type:'reasoning' ContentItem ──
+          // 与运行时通道 buildReasoningContentItem 形状完全一致（type:'reasoning' + content:[{type:'output_text', text}]），
+          // 由 FAiChat 的 reasoning renderer 渲染折叠面板；展示顺序由 sortContentItems 置顶（reasoning 权重 0）。
+          currentBatch.items.push({
+            type: 'reasoning',
+            content: [{ type: 'output_text', text: block.reasoning }],
           });
         } else if (block.type === 'tool_use') {
           if (block.name === 'ask_user') {

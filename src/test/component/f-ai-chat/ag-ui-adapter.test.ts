@@ -1,5 +1,6 @@
 // ag-ui-adapter.test.ts
-// ag-ui-adapter 纯函数单测：验证 ag-ui 事件 → Semi ContentItem 的结构转换契约。
+// ag-ui-adapter 纯函数单测：验证 ag-ui 事件 → Semi ContentItem 的结构转换契约，
+// 覆盖 messageId 内容项 / 查找替换原语 / 工具调用去重（ADR-006 防御机制）。
 import { describe, it, expect } from 'vitest';
 
 import {
@@ -13,8 +14,11 @@ import {
   replaceLastContentItemOfType,
   withStatus,
   withSortedContent,
+  findMessageWithContentItem,
+  replaceContentItemById,
   generateMessageId,
 } from '@/components/f-ai-chat/ag-ui-adapter';
+import type { SemiMessage } from '@/components/f-ai-chat/ag-ui-adapter';
 
 // ContentItem 是联合类型，测试中按需断言为具体结构（非 as any，为具体窄形状断言）
 type TextContentItem = {
@@ -30,6 +34,12 @@ type ReasoningContentItem = {
   type: string;
   content: { type: string; text: string }[];
 };
+
+/** 构造带 messageId 内容项的助手消息（供查找原语测试） */
+function makeAssistantWithItem(messageId: string, text = 'hello'): SemiMessage {
+  const msg = createAssistantPlaceholder();
+  return replaceContentItemById(msg, messageId, buildTextContentItem(text, messageId));
+}
 
 describe('ag-ui-adapter', () => {
   describe('createUserMessage', () => {
@@ -60,6 +70,30 @@ describe('ag-ui-adapter', () => {
       expect(item.content[0].type).toBe('output_text');
       expect(item.content[0].text).toBe('accumulated text');
     });
+
+    it('携带 messageId 时内容项带 id（运行时通道防御查找键）', () => {
+      const item = buildTextContentItem('hello', 'msg-1') as TextContentItem & { id?: string };
+      expect(item.id).toBe('msg-1');
+    });
+
+    it('不带 messageId 时内容项无 id（历史通道旧结构）', () => {
+      const item = buildTextContentItem('hello') as TextContentItem & { id?: string };
+      expect(item.id).toBeUndefined();
+    });
+  });
+
+  describe('buildReasoningContentItem', () => {
+    it('应将思考文本包装为 type=reasoning，内部含 output_text', () => {
+      const item = buildReasoningContentItem('thinking...') as ReasoningContentItem;
+      expect(item.type).toBe('reasoning');
+      expect(item.content[0].type).toBe('output_text');
+      expect(item.content[0].text).toBe('thinking...');
+    });
+
+    it('携带 messageId 时内容项带 id（运行时通道防御查找键）', () => {
+      const item = buildReasoningContentItem('think', 'msg-r1') as ReasoningContentItem & { id?: string };
+      expect(item.id).toBe('msg-r1');
+    });
   });
 
   describe('appendToolCallToGroup', () => {
@@ -81,6 +115,15 @@ describe('ag-ui-adapter', () => {
       expect(step2.content).toHaveLength(1);
       expect(step2.content[0].children).toHaveLength(2);
     });
+
+    it('同 toolCallId 重复追加应去重（更新 name/args 而非新增，防重连重复事件）', () => {
+      const msg = createAssistantPlaceholder();
+      const step1 = appendToolCallToGroup(msg, 'id1', 'search', { q: 'a' });
+      const step2 = appendToolCallToGroup(step1, 'id1', 'search', { q: 'updated' }) as unknown as { content: ToolCallGroupContentItem[] };
+      expect(step2.content).toHaveLength(1); // 不新增 group
+      expect(step2.content[0].children).toHaveLength(1); // 不新增 child
+      expect(step2.content[0].children[0].args).toEqual({ q: 'updated' }); // 更新 args
+    });
   });
 
   describe('withToolCallResultInGroup', () => {
@@ -90,15 +133,6 @@ describe('ag-ui-adapter', () => {
       const withResult = withToolCallResultInGroup(withGroup, 'id1', '{"ok":true}', false) as unknown as { content: ToolCallGroupContentItem[] };
       expect(withResult.content[0].children[0].result).toBe('{"ok":true}');
       expect(withResult.content[0].children[0].is_error).toBe(false);
-    });
-  });
-
-  describe('buildReasoningContentItem', () => {
-    it('应将思考文本包装为 type=reasoning，内部含 output_text', () => {
-      const item = buildReasoningContentItem('thinking...') as ReasoningContentItem;
-      expect(item.type).toBe('reasoning');
-      expect(item.content[0].type).toBe('output_text');
-      expect(item.content[0].text).toBe('thinking...');
     });
   });
 
@@ -146,6 +180,39 @@ describe('ag-ui-adapter', () => {
       );
       expect(Array.isArray(result.content)).toBe(true);
       expect((result.content as unknown[]).length).toBe(1);
+    });
+  });
+
+  describe('findMessageWithContentItem', () => {
+    it('应命中 content 含指定 messageId 内容项的消息', () => {
+      const holder = makeAssistantWithItem('msg-1', 'hello');
+      const chats = [createUserMessage('hi'), holder];
+      expect(findMessageWithContentItem(chats, 'msg-1')).toBe(holder);
+    });
+
+    it('未命中（孤儿 delta，未收到过对应 START）应返回 undefined', () => {
+      const chats = [createUserMessage('hi'), createAssistantPlaceholder()];
+      expect(findMessageWithContentItem(chats, 'msg-orphan')).toBeUndefined();
+    });
+
+    it('content 为 string（非数组）的消息不会被误命中', () => {
+      const chats = [createUserMessage('hi')];
+      expect(findMessageWithContentItem(chats, 'x')).toBeUndefined();
+    });
+  });
+
+  describe('replaceContentItemById', () => {
+    it('按 messageId 替换已有内容项（文本增量更新）', () => {
+      const msg = makeAssistantWithItem('msg-1', 'old');
+      const next = replaceContentItemById(msg, 'msg-1', buildTextContentItem('new', 'msg-1')) as { content: TextContentItem[] };
+      expect(next.content).toHaveLength(1);
+      expect(next.content[0].content[0].text).toBe('new');
+    });
+
+    it('未找到 messageId 时兜底追加新项（STARTED 幂等兜底）', () => {
+      const msg = makeAssistantWithItem('msg-1', 'old');
+      const next = replaceContentItemById(msg, 'msg-2', buildTextContentItem('new', 'msg-2'));
+      expect((next.content as unknown[]).length).toBe(2);
     });
   });
 

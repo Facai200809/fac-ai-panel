@@ -21,6 +21,19 @@
 - `AgUiRendererOverrides`（interface：自定义渲染覆盖项，可选注入）
 - `AgUiChatRunState`（type：`'idle' | 'running' | 'waiting' | 'error' | 'cancelled'`）
 - `DEFAULT_ROLE_CONFIG`（内置默认角色配置常量，允许 pages 引用 / 扩展）
+- `sortContentItems`（经入口 re-export，供 `pages/chat/adapt-messages.ts` 引用）
+
+### schemas/agent（agent 表面与事件 payload，`schemas/agent.ts`）
+
+组件与 services 共享的「chat 传输表面」纯类型（叶子模块，不 import ag-ui / Semi / 任何上层）。事件 payload 字段形状对齐 `@ag-ui/core@0.0.57` 的 EventSchema（`RUN_ERROR` 的 runId 可选、`STEP_*` 仅 stepName、`*_END` 的 `*Buffer` 为 passthrough 可选）：
+
+- `AgentMessage`（interface：`id` / `role`（`'user'|'assistant'|'system'|'tool'`）/ `content?` / `name?` / `toolCallId?`）—— `agent.messages` 元素（对齐 ag-ui Message 最小结构，组件侧不依赖 ag-ui 包）
+- `RunAgentParameters`（interface：`tools?` / `context?` / `forwardedProps?` / `runId?`（客户端 hint）/ `parentRunId?` / `resume?`（`ResumeEntry[]`，ADR-005））
+- `AgentInterrupt`（interface：`id` / `reason?` / `message?` / `toolCallId?` / `metadata?`）—— ADR-005 interrupt 结构（metadata 为后端透传 tool_use 参数）
+- `RunOutcome`（type：`{ type: 'success' }` | `{ type: 'interrupt'; interrupts?: AgentInterrupt[] }`）
+- 事件 payload：`RunStartedPayload` / `RunFinishedPayload` / `RunErrorPayload` / `TextMessageStartedPayload` / `TextMessageContentPayload` / `TextMessageEndPayload` / `ReasoningMessageStartedPayload` / `ReasoningMessageContentPayload` / `ReasoningMessageEndPayload` / `ToolCallStartedPayload` / `ToolCallEndPayload` / `ToolCallResultPayload` / `StepStartedPayload` / `StepFinishedPayload`
+- `AgentSubscriber`（interface：per-event 回调全部可选；CONTENT 给原始 `delta`，不再给滞后 buffer）
+- `ChatAgentSurface`（interface：`threadId: string | null` / `messages: AgentMessage[]` / `isRunning` / `runAgent(parameters, subscriber)`（解析于 POST 受理）/ `abortRun()`（返回 `ChatStopResponse`，ADR-025）/ `connect()` / `setSubscriber(subscriber | null)`（attach 实时回显的被动订阅注册）/ `dispose()` / `addMessage` / `setMessages`）
 
 ### FAiChatProps（最小必填 / 最大选填）
 
@@ -80,7 +93,7 @@
 
 - **MUST** `onMessageSend` → 经 `transformInput`（默认 identity）改写 → 构造 `RunAgentInput` + `runParameters` → 调 `agent.runAgent()`；`onStopGenerate` → `agent.abortRun()`（`POST /chat/stop`，协作式停止），占位消息置 `status=cancelled`，`generating=false`，并触发 `onRunFinished`（终态刷新，后端落库内容为准）。
 - **MUST** 事件消费经 `agent.runAgent(parameters, subscriber)` 的 per-run subscriber 模式；`runAgent` 的 Promise 解析于 **POST 受理**（两段式下 POST 仅是触发信号，ADR-006），run 的终态由事件驱动；POST 受理失败（如 `running` 态 422）→ reject → 占位消息置 `status=failed` 并上抛 `onError`。
-- **MUST** 组件挂载时调用 `agent.connect()` 打开该会话的 GET 通道（attach，含进行中 run 的事件流）；卸载时调用 `agent.dispose()` 关闭通道 + 清订阅者（**不** `POST /chat/stop`——run 继续后端执行，可刷新回来续接），避免 setState on unmounted。通道断线重连由 agent 层负责（指数退避重开）。
+- **MUST** 组件挂载时调用 `agent.connect()` 打开该会话的 GET 通道（attach，含进行中 run 的事件流），并经 `agent.setSubscriber(subscriber)` 注册**被动 subscriber**（attach 实时回显，用户决策 2026-08-18）——attach 期间到达的进行中 run 事件进入防御式增量模型（STARTED 建项 / delta 按 messageId 累计 / 孤儿 delta 静默丢弃 / 终态触发 `onRunFinished` 拉历史收敛）；卸载时调用 `agent.dispose()` 关闭通道 + 清订阅者（**不** `POST /chat/stop`——run 继续后端执行，可刷新回来续接），避免 setState on unmounted。通道断线重连由 agent 层负责（指数退避重开，重连前提 = subscriber 非空 && isRunning && 未终态）。
 - **MUST** `onMessagesChange`（半受控）/ `onChatsChange`（受控）在消息列表每次变更时触发。
 - **MUST NOT** `generating=true` 或 `runState='waiting'` 期间允许再次发起普通 `runAgent`（前端禁用发送，`AIChatInput` 显示停止按钮 / 禁用态）；`waiting` 态的答案只能经 ask_user 卡片提交（走 resume）。
 
@@ -127,7 +140,7 @@
 
 - **agent 未传入**：`agent` 为 `FAiChatProps` 必填字段，类型层即强制；运行时不应出现空值场景。
 - **通道断线 / 网络中断**：GET 通道断线由 agent 层重连（指数退避），**不**立即上抛 `onError`；断线期间错过的事件后端**不补发**，孤儿 delta/end（未收到对应 STARTED）经防御机制**静默丢弃**；真正的 run 失败（`RUN_ERROR` / POST 受理失败）才置 `status=failed` + 复位 `generating` + 上抛 `onError`。
-- **刷新发生在 running 态**：进行中 run 的增量不回显（孤儿事件静默丢弃）；run 终态的历史刷新（补充决策 4）或用户切回该会话（重挂载拉历史）后展示对齐后端。
+- **刷新 / attach 发生在 running 态（attach 实时回显，用户决策 2026-08-18）**：组件挂载时 hook 调用 `agent.connect()` 打开该会话 GET 通道并 `agent.setSubscriber(subscriber)` 注册**被动 subscriber**——进行中 run 的后续事件不再在 agent 层整体丢弃，而是经防御式增量模型**实时回显**（STARTED 建项 / delta 按 messageId 累计 / 孤儿 delta 静默丢弃 / 终态触发 `onRunFinished` 拉历史收敛）；attach 窗口**之前**已发出且后端**不补发**的 START/增量不补（孤儿丢弃），展示以终态拉历史 / 切换会话重拉历史为准；attach 到「无进行中 run」会话时无事件回放，展示以 `selectConversation` 拉取的历史为准。
 - **中断态（waiting）刷新恢复**：刷新页面后 `RUN_FINISHED` 事件丢失，**MUST** 经 pages 读取 `Conversation.status==='waiting'` 锁定输入框并提示；完整重建中断卡片留待后端确认刷新取 `interrupts` 接口后接入。
 - **未覆盖事件**（`STATE_*` / `ACTIVITY_*` / 多模态 / RAW）：**MUST** 不报错，**SHOULD** 忽略；不渲染。
 - **组件卸载时仍在 running**：**MUST** `agent.dispose()`（关闭通道 + 清订阅者，不 POST stop），避免 setState on unmounted；run 继续后端执行，可刷新回来续接。

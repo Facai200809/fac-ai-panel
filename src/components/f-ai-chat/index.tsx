@@ -125,6 +125,9 @@ const FAiChat: React.FC<FAiChatProps> = (props) => {
     onMessagesChange,
     onRunStateChange,
     onError,
+    // 终态历史刷新（补充决策 4）
+    onRunFinished,
+    syncedMessages,
     // 渲染
     renderers,
     emptyState,
@@ -145,6 +148,8 @@ const FAiChat: React.FC<FAiChatProps> = (props) => {
     transformInput,
     runParameters,
     conversationStatus,
+    onRunFinished,
+    syncedMessages,
     onMessagesChange,
     onRunStateChange,
     onError,
@@ -251,3 +256,7 @@ export default FAiChat;
 // 类型与常量也经入口导出（契约要求）
 export type { FAiChatProps, AgUiRendererOverrides, AgUiChatRunState } from './types';
 export { DEFAULT_ROLE_CONFIG } from './types';
+// 排序工具经入口 re-export（供 pages/chat/adapt-messages.ts 引用，遵守「模块对外可见面：外部只从入口导入」，
+// 计划 05 步骤 07 要求；react-refresh 规则仅影响 HMR 粒度，此处为纯函数导出，禁检理由充分）
+// eslint-disable-next-line react-refresh/only-export-components
+export { sortContentItems } from './ag-ui-adapter';
