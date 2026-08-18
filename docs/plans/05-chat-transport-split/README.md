@@ -1,6 +1,9 @@
 # 05-chat-transport-split 实现计划
 
-> 依据 [ADR-006（chat 传输拆分与 @ag-ui/client 移除）](../../decisions/006-chat-transport-split.md)、docs/external/openapi.yaml（POST /chat 纯触发 + GET /chat/stream SSE + POST /chat/stop）
+> 依据 [ADR-006（chat 传输拆分与 @ag-ui/client 移除）](../../decisions/006-chat-transport-split.md)（状态 **Accepted**，待确认项已按 docs/external/openapi.yaml 闭环）：
+> - `POST /chat` 纯触发 → `ChatAcceptResponse`（conversationId/jobId/status 恒 accepted/jobType run|resume）
+> - `GET /chat/stream?conversation_id=xxx` SSE 通道（conversation_id 必填；建立订阅后先推送订阅就绪 RAW 事件，随后透传 AG-UI 事件；收到 RUN_FINISHED / RUN_ERROR 后关闭；断线重订**不补发**）
+> - `POST /chat/stop`（body=threadId）→ `ChatStopResponse.status` 取 accepted / waiting_hint / noop，幂等恒 200
 >
 > 补充决策（用户 2026-08-18）：断线重连后端**不补发**任何消息，前端加防御机制——收到 delta/end 时若之前未收到过对应 start，**直接静默丢弃**。查找粒度经确认采用**内容项级**（保持「一次助手回合 = 一条助手消息 + content 聚合」的现有展示结构）。
 
@@ -22,7 +25,7 @@ npx tsc -b && npx vitest run && python .agents/skills/facai-selfcheck/scripts/se
 src/
 ├── schemas/
 │   ├── agent.ts                           [新增] agent 表面 + subscriber 事件 payload 结构类型（纯类型，零依赖）
-│   └── chat.ts                            [改造] 新增 ChatAcceptResponse / ChatStopInput / ChatStopResponse DTO
+│   └── chat.ts                            [改造] 新增 ChatAcceptResponse / ChatStopInput / ChatStopResponse DTO（字段字面量收窄）
 ├── apis/
 │   └── chat.ts                            [改造] URL 构造：POST /chat、GET /chat/stream?conversation_id、POST /chat/stop
 ├── services/
@@ -39,9 +42,9 @@ src/
 │   └── chat.ts                            [改造] createConversation 改草稿态；新增 registerConversation / refreshMessages
 └── test/
     ├── unit/
-    │   └── chat-agent.test.ts             [新增] SSE 解析 / 分发 / 重连 / POST 组装 / 惰性建会话
+    │   └── chat-agent.test.ts             [新增] SSE 解析 / 分发 / 重连 / POST 组装 / 惰性建会话 / 终态不重连 / 草稿守卫
     ├── component/f-ai-chat/
-    │   ├── use-ag-ui-chat.test.ts         [改造] 新 payload + 防御机制用例（孤儿 delta 丢弃 / runId 守卫）
+    │   ├── use-ag-ui-chat.test.ts         [改造] 新 payload + 防御机制用例（孤儿 delta 丢弃 / runId 守卫 / waiting_hint 停止语义）
     │   ├── ag-ui-adapter.test.ts          [改造] messageId 内容项 + 查找/替换辅助
     │   └── f-ai-chat.test.tsx             [改造] agent mock 表面切换
     ├── integration/
@@ -54,15 +57,15 @@ src/
 
 | 步骤 | 文件 | 内容摘要 | 依赖 |
 |------|------|----------|------|
-| 01 | [01-schemas-and-deps.md](./01-schemas-and-deps.md) | schemas/agent.ts（agent 表面 + subscriber payload）；schemas/chat.ts 增受理/停止 DTO；package.json 增 @ag-ui/core 移除 @ag-ui/client；pipeline.config.yaml spec_mapping 补充 | 无 |
+| 01 | [01-schemas-and-deps.md](./01-schemas-and-deps.md) | schemas/agent.ts（agent 表面 + subscriber payload，ChatAgentSurface.abortRun 返回 ChatStopResponse）；schemas/chat.ts 增受理/停止 DTO（字段字面量收窄）；package.json 增 @ag-ui/core 移除 @ag-ui/client；pipeline.config.yaml spec_mapping 补充 | 无 |
 | 02 | [02-apis.md](./02-apis.md) | apis/chat.ts 端点 URL 构造（run / stream / stop / health） | 01 |
-| 03 | [03-chat-agent-transport.md](./03-chat-agent-transport.md) | services/chat-agent.ts：SSE 解析、事件分发、通道管理与重连、POST run/stop、鉴权 | 01、02 |
+| 03 | [03-chat-agent-transport.md](./03-chat-agent-transport.md) | services/chat-agent.ts：SSE 解析、事件分发、通道管理与重连（**终态后不重连**）、**通道就绪握手（订阅就绪 RAW 事件）**、POST run/stop、**messages 映射 AguiMessage 最小结构**、鉴权、**草稿态通道守卫** | 01、02 |
 | 04 | [04-chat-agent-service.md](./04-chat-agent-service.md) | services/chat.ts createAgent 改造（threadId 可空 + onConversationCreated + 注入 createConversation）；集成测试迁移 | 03 |
 | 05 | [05-adapter-message-id.md](./05-adapter-message-id.md) | ag-ui-adapter.ts：文本/思考内容项携带 messageId；findMessageWithContentItem / replaceContentItemById；工具调用按 toolCallId 去重 | 01 |
-| 06 | [06-hook-state-machine.md](./06-hook-state-machine.md) | use-ag-ui-chat.ts：STARTED 建内容项、delta 按 messageId 累计、END 收尾，找不到**静默丢弃**；runId 守卫；终态触发 onRunFinished；syncedMessages 整体替换；POST 失败置 failed | 01、03、05 |
+| 06 | [06-hook-state-machine.md](./06-hook-state-machine.md) | use-ag-ui-chat.ts：STARTED 建内容项、delta 按 messageId 累计、END 收尾，找不到**静默丢弃**；runId 守卫（**以事件 runId 为准**）；终态触发 onRunFinished；**stopGenerate 消费 ChatStopResponse（waiting_hint 保持 waiting）**；syncedMessages 整体替换；POST 失败置 failed | 01、03、05 |
 | 07 | [07-component-types.md](./07-component-types.md) | types.ts / index.tsx 表面对齐（agent/transformInput/runParameters 迁移 + onRunFinished/syncedMessages props），渲染结构不变 | 01、06 |
 | 08 | [08-page-store-draft.md](./08-page-store-draft.md) | store 草稿态 + registerConversation + refreshMessages；pages chatKey 机制 + onConversationCreated + onRunFinished 拉历史 | 04、07 |
-| 09 | [09-tests-verify.md](./09-tests-verify.md) | 测试更新/新增（防御机制重点覆盖）+ spec/chat.md、spec/f-ai-chat.md 同步 + 全量自检 | 01-08 |
+| 09 | [09-tests-verify.md](./09-tests-verify.md) | 测试更新/新增（防御机制 + 终态不重连 + 握手时序 + waiting_hint 重点覆盖）；**spec 契约已预置（fa1df5c），本步仅一致性校验**；全量自检 | 01-08 |
 
 ## 依赖关系图
 
@@ -108,3 +111,5 @@ src/
 - 刷新发生在 `running` 态：进行中 run 的增量不回显（孤儿事件静默丢弃）；run 结束（终态拉历史）或用户切回该会话（重挂载拉历史）后展示对齐后端
 - `GET /chat/health` 仅声明 URL，不做心跳消费（后端可选能力，留待后续）
 - 断线期间丢失的 delta 在**流式过程中**无法补齐（后端不重放）：依赖 `TEXT_MESSAGE_END` 若携带 `textMessageBuffer` 则兜底替换；run 终态后的历史拉取（补充决策 4）是最终收敛手段
+- 通道就绪握手超时（默认 5s）后的早期事件丢失由终态拉历史兜底；不引入「事件缓冲重放」复杂度
+- `runParameters.state`（openapi RunAgentInput 可空字段）前端不消费、不发送（后端当前也不消费，存储到 job.extra）

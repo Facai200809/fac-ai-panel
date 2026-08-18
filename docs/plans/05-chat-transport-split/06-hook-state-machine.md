@@ -203,10 +203,18 @@ try {
   }
 }
 
-// stopGenerate：agent.abortRun()（POST /chat/stop）+ 置 cancelled + onRunFinished?.()（终态 cancelled → 拉历史刷新）
+// stopGenerate：agent.abortRun()（POST /chat/stop，幂等，返回 ChatStopResponse）+ 按受理语义分支：
+//   - status === 'accepted' | 'noop'：置 cancelled + onRunFinished?.()（终态 cancelled → 拉历史刷新）
+//   - status === 'waiting_hint'：ask_user 挂起中，停止被后端拒绝——**保持 waiting 态**（不置 cancelled、不触发
+//     onRunFinished），提示走 resume（ADR-025「挂起提示走 resume」与 ADR-005 衔接）
+//   - 请求失败（abortRun 内部已静默归一为 { status: 'noop', message }，不 reject）：按 noop 处理（置 cancelled +
+//     onRunFinished）——停止是 best-effort，本地先收口
 // resumeRun：agent.setMessages([]) + runAgent({ ...runParameters, resume })（现状逻辑，payload 类型换 RunAgentParameters）
 // 注意：stopGenerate 触发 onRunFinished 前须先清 assistantMessageIdRef（置 cancelled 后），避免 pages 拉回历史时
 //       与本地 cancelled 态竞争——历史整体替换在后，以后端为准。
+// runId 守卫说明：runId 以**事件内 runId** 为准（RUN_STARTED 记录、RUN_FINISHED/RUN_ERROR 对比）。
+//       前端传入的 runParameters.runId 仅是 openapi 定案的 hint（实际 runId 由后端 sink 分配），
+//       不得用它初始化 activeRunIdRef——否则守卫会误杀本 run 的收尾事件。
 ```
 
 ---
@@ -238,8 +246,9 @@ use-ag-ui-chat.ts
 ## 设计要点
 
 1. **「去 messages 找」= `findMessageWithContentItem`**：delta/end 一律先查 chats（经 `chatsRef` 拿最新值），命中才更新；未命中即「未收到过 start」→ **静默丢弃**（用户补充决策，不报错不建脏数据）。这一条同时天然解决「重连后孤儿增量」与「重复事件幂等」。
-2. **runId 守卫**：`RUN_FINISHED/RUN_ERROR` 只认当前活跃 run，防止重连后**上一个 run 的迟到收尾**错误复位本轮状态；内容事件不依赖 runId（messageId 查找已足够精确）。
+2. **runId 守卫以事件 runId 为准**：`RUN_FINISHED/RUN_ERROR` 只认当前活跃 run（`activeRunIdRef` 由 `RUN_STARTED` 事件写入），防止重连后**上一个 run 的迟到收尾**错误复位本轮状态；内容事件不依赖 runId（messageId 查找已足够精确）。**禁止**用 `runParameters.runId` 初始化守卫——openapi 定案前端 runId 仅 hint（实际 runId 由后端 sink 分配），两者不等。
 3. **累积职责上移 hook**：CONTENT 给原始 delta（步骤 03 分发），hook 按 messageId 累积；`END` 若后端携带完整 buffer 则兜底替换——断线丢失的 delta 由此部分补救（用户已接受残缺文本的取舍，见 README 已知边界）。
 4. **POST 受理失败置 failed**：两段式下 POST 可能被 422 拒绝（running/waiting 非法请求），此时无事件回补；catch 分支手动置 failed，修复现状「422 后占位消息残留 in_progress」的隐患。
-5. **connect/dispose 由 hook 生命周期持有**：挂载 attach（含进行中 run 的事件流）、卸载关闭；组件重挂载（key 变化）即重建 agent + 通道（ADR-006 决策 3「通道生命周期归组件内 agent 层」）。
+5. **connect/dispose 由 hook 生命周期持有**：挂载 attach（含进行中 run 的事件流）、卸载关闭；组件重挂载（key 变化）即重建 agent + 通道（ADR-006 决策 3「通道生命周期归组件内 agent 层」）；草稿态（agent.threadId=null）下 connect 在 agent 层跳过，不产生请求。
 6. **终态刷新（补充决策 4）**：`onRunFinished` 只在 success / error / cancelled 三个终态触发（waiting 是暂停不触发），pages 收到后拉取该会话历史；`syncedMessages` 是「整体替换」通道，引用变化才生效（页面 memo 稳定防误触发）。组件不直连 service——拉取编排在 pages/store，组件只发信号 + 收替换数据。
+7. **停止语义区分（ADR-025 定案）**：`stopGenerate` 消费 `abortRun()` 返回的 `ChatStopResponse.status`——`accepted/noop` 置 cancelled + 触发刷新；`waiting_hint` 保持 waiting 并提示走 resume（不置 cancelled、不触发刷新）；`abortRun` 内部将请求失败静默归一为 `noop`（不 reject），hook 无需 catch。`waiting` 态停止按钮在 UI 上本就不展示（inputLocked），该分支主要防御后端拒绝/幂等场景。

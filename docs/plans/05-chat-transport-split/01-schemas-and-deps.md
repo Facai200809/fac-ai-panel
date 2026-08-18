@@ -102,8 +102,8 @@ interface ChatAgentSurface {
   messages: AgentMessage[];
   isRunning: boolean;
   runAgent(parameters: RunAgentParameters, subscriber: AgentSubscriber): Promise<ChatAcceptResponse>; // 解析于 POST 受理，发送失败 reject
-  abortRun(): void | Promise<void>;   // POST /chat/stop（协作式停止，ADR-025）+ 停止事件分发
-  connect(): void;                    // 打开 GET 通道（挂载时 attach 该会话事件流）
+  abortRun(): Promise<ChatStopResponse>;  // POST /chat/stop（协作式停止，ADR-025）；返回受理语义供 hook 区分 waiting_hint
+  connect(): void;                    // 打开 GET 通道（挂载时 attach 该会话事件流；草稿态 threadId=null 时跳过）
   dispose(): void;                    // 关闭通道 + 清 subscriber（卸载清理，不 POST stop）
   addMessage(message: AgentMessage): void;
   setMessages(messages: AgentMessage[]): void;
@@ -121,14 +121,16 @@ export type { /* 上述全部类型 */ };
 // 两段式传输 DTO（ADR-006 / ADR-026）
 // ════════════════════════════════════════════
 
-/** POST /chat 受理响应——job 入队确认（不再 SSE 升级） */
+/** POST /chat 受理响应——job 入队确认（不再 SSE 升级）。字段字面量对齐 openapi ChatAcceptResponse 定案 */
 interface ChatAcceptResponse {
+  /** 会话 ID（雪花 ID，序列化为 string，ADR-015） */
   conversationId: string;
+  /** 入队 job ID（雪花 ID，序列化为 string）——前端排障 / 追踪句柄 */
   jobId: string;
-  /** 恒 'accepted' */
-  status: string;
-  /** 'run' | 'resume' */
-  jobType: string;
+  /** 受理状态，恒 'accepted'（job 已入队） */
+  status: 'accepted';
+  /** 入队任务类型：'run'（正常发送）| 'resume'（中断恢复，ADR-005）——前端可据此渲染发送侧反馈 */
+  jobType: 'run' | 'resume';
 }
 
 /** POST /chat/stop 请求体 */
@@ -137,10 +139,10 @@ interface ChatStopInput {
   threadId: string;
 }
 
-/** POST /chat/stop 响应（幂等，恒 200） */
+/** POST /chat/stop 响应（幂等，恒 200）。message 为明确提示文案，前端可直接展示 */
 interface ChatStopResponse {
-  /** 'accepted' | 'waiting_hint' | 'noop' */
-  status: string;
+  /** 'accepted'（已写入取消标志）| 'waiting_hint'（ask_user 挂起提示走 resume）| 'noop'（无运行中 run） */
+  status: 'accepted' | 'waiting_hint' | 'noop';
   message: string;
 }
 ```

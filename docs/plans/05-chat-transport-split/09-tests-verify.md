@@ -37,17 +37,19 @@ spec/f-ai-chat.md                           [改造] agent 表面 / delta 语义
 
 | 场景 | 断言 |
 |------|------|
-| runAgent 组装 POST body | `threadId` / `messages` / `resume` 透传；header 含 `Authorization: Bearer token` |
-| runAgent 先开通道再 POST | 通道未开时先发 GET /chat/stream，POST 在其后 |
+| runAgent 组装 POST body | `threadId` / `messages`（映射 AguiMessage 最小结构：仅 role/content，无 id/name/toolCallId）/ `resume` 透传；header 含 `Authorization: Bearer token` |
+| runAgent 先开通道再 POST | 通道未开时先发 GET /chat/stream，**收到订阅就绪 RAW 事件（首帧）后再 POST**（握手时序） |
 | 草稿态（threadId=null）惰性建会话 | 先调注入的 createConversation → 通道 URL 用新 id → 回调 onConversationCreated |
+| 草稿态 connect() | threadId=null 时 connect() 不发任何 GET 请求（通道守卫） |
 | POST 非 2xx | runAgent reject（Error） |
 | SSE 帧解析 | `data:` 行多行拼接；注释行（`: keepalive`）/空帧忽略；`id:`/`event:` 忽略 |
-| 订阅就绪 RAW 事件 | 忽略不分发 |
+| 订阅就绪 RAW 事件 | 忽略不分发，但作为通道 ready 信号 resolve |
 | 事件分发 | 各类型归一化到 subscriber 对应回调；字段 typeof 守卫收窄 |
 | 无 subscriber | 通道事件全部丢弃（不抛错） |
-| RUN_FINISHED | isRunning 置 false |
-| abortRun | POST /chat/stop + 清 subscriber（后续事件丢弃） |
-| 通道异常重连 | 指数退避后重开 GET；disposed 后不再重连 |
+| RUN_FINISHED | isRunning 置 false；terminalReceived 置 true |
+| **终态后不重连** | 收到 RUN_FINISHED 后流 EOF → 不发起新 GET（重连仅限 run 进行中） |
+| **异常断开重连** | 未到终态时流 EOF → 指数退避重开 GET；disposed 后不再重连 |
+| abortRun | POST /chat/stop + 清 subscriber（后续事件丢弃）；返回 ChatStopResponse（accepted/waiting_hint/noop 按 mock 响应） |
 
 ### use-ag-ui-chat.test.ts（改造，防御机制重点）
 
@@ -63,7 +65,7 @@ spec/f-ai-chat.md                           [改造] agent 表面 / delta 语义
 | TOOL_CALL_END 去重 | 同 toolCallId 重复 → 不重复追加 |
 | POST 受理失败 | runAgent reject → onError + 占位消息置 failed + generating=false |
 | 挂载 connect / 卸载 dispose | mount 调 agent.connect()；unmount 调 agent.dispose() |
-| **onRunFinished 触发时机** | RUN_FINISHED(success) / RUN_ERROR / stopGenerate 各触发一次；**interrupt（waiting）不触发**；POST 受理失败不触发 |
+| **onRunFinished 触发时机** | RUN_FINISHED(success) / RUN_ERROR / stopGenerate（abortRun 返回 accepted/noop）各触发一次；**interrupt（waiting）不触发**；POST 受理失败不触发；**stopGenerate 收到 waiting_hint 不触发**（保持 waiting 态） |
 | **syncedMessages 整体替换** | 引用变化 → 非受控模式内部 chats 被整体替换；引用不变（同一 memo）→ 不触发；受控模式不生效 |
 
 > 原有用例（乐观占位 / interrupt / resume / 防重入 / 受控模式）保留，仅更新 mock 表面与事件 payload 形状。
@@ -79,10 +81,12 @@ spec/f-ai-chat.md                           [改造] agent 表面 / delta 语义
 
 ## 契约同步（facai-contract 语义）
 
-- **spec/chat.md**：接口节改写为两段式（`POST /chat` 受理 JSON、`GET /chat/stream?conversation_id` SSE、`POST /chat/stop`）；services 节 `createAgent` 签名更新（threadId 可空 + onConversationCreated）；stores 节 `createConversation` 草稿语义 + `registerConversation` + `refreshMessages`；补 `ChatAcceptResponse` / `ChatStopInput` / `ChatStopResponse` 导出标识；关键行为补「run 终态（success/error/cancelled）后拉取一次历史刷新」（补充决策 4）。
-- **spec/f-ai-chat.md**：agent 表面改 `ChatAgentSurface`（来自 schemas/agent）；事件适配节改为防御式增量模型（CONTENT 给 delta、按 messageId 查找、孤儿事件静默丢弃、runId 守卫）；补 `onRunFinished` / `syncedMessages` props 与终态刷新行为；断线重连行为入边界条件。
-- **pipeline.config.yaml**：spec_mapping 补充（步骤 01 已列）；确认 `@ag-ui/client` 无残留 import。
-- 同步更新 [ADR-006](../../decisions/006-chat-transport-split.md) 状态 Proposed → Accepted 并追加修订记录（断线不补发 + 静默丢弃、决策 4 终态拉历史，均已建档）——状态翻转走 facai-decision 流程。
+> 📌 **spec/ 契约已在 fa1df5c 预置为两段式**（与计划 05 同期提交）：`spec/chat.md` 已含 `ChatAcceptResponse`/`ChatStopInput`/`ChatStopResponse` 导出标识、两段式接口节、草稿态 store 语义、终态刷新行为；`spec/f-ai-chat.md` 已含 `ChatAgentSurface` 表面、防御式增量模型、`onRunFinished`/`syncedMessages` props。pipeline.config.yaml 的 spec_mapping 已补 `schemas/agent.ts` / `services/chat-agent.ts`。**本步骤不再改写契约，只做一致性校验**：
+
+- 编码实现完成后，运行 selfcheck 的 `contract_sync` 检测，确认 `src/schemas/agent.ts`、`src/services/chat-agent.ts`、`src/components/f-ai-chat/` 等新增文件与 spec 标识符一一对应（无缺漏、无多余）。
+- 若编码过程中发现 spec 与实现有出入（如 DTO 字段名、事件 payload 语义），按 facai-contract 流程修订 spec 并回归 selfcheck。
+- 确认 `@ag-ui/client` 无残留 import（grep `@ag-ui/client` 应为空）。
+- ADR-006 状态已在前序提交（0a488f1）置为 **Accepted**（待确认项按 openapi.yaml 闭环），本步骤无需再翻转状态。
 
 ---
 
@@ -106,4 +110,5 @@ python .agents/skills/facai-selfcheck/scripts/selfcheck.py
 
 - `@ag-ui/client` 从 `package.json` 与 `src/` 全部 import 中消失（grep 确认）
 - 孤儿 delta/end 静默丢弃的用例全绿
+- 终态后不重连 / 草稿 connect 守卫 / 通道就绪握手 / waiting_hint 停止语义的用例全绿
 - `npx tsc -b` 无类型错误、selfcheck 无 FAIL 项

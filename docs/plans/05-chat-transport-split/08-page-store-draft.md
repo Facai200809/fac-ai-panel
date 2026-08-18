@@ -153,7 +153,7 @@ pages/chat/index.tsx
   输入首条消息 → FAiChat.sendMessage → agent.runAgent
     ├─ ensureThreadId（null → chatService.createConversation() → onConversationCreated(conv)
     │      → store.registerConversation：列表前置 + 高亮，chatKey 仍 null 不重挂载）
-    ├─ ensureChannel（开 GET /chat/stream?conversation_id=新id）
+    ├─ ensureChannel（开 GET /chat/stream?conversation_id=新id，await 订阅就绪 RAW 事件）
     └─ POST /chat … → 受理 → 事件流驱动首轮展示
   RUN_FINISHED(success) → hook 触发 onRunFinished → handleRunFinished → refreshMessages(conv.id)
     → store.messages 更新 → adaptMessages 新引用 → syncedMessages 生效 → 对话区整体替换为后端权威历史
