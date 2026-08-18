@@ -1,0 +1,110 @@
+# 05-chat-transport-split 实现计划
+
+> 依据 [ADR-006（chat 传输拆分与 @ag-ui/client 移除）](../../decisions/006-chat-transport-split.md)、docs/external/openapi.yaml（POST /chat 纯触发 + GET /chat/stream SSE + POST /chat/stop）
+>
+> 补充决策（用户 2026-08-18）：断线重连后端**不补发**任何消息，前端加防御机制——收到 delta/end 时若之前未收到过对应 start，**直接静默丢弃**。查找粒度经确认采用**内容项级**（保持「一次助手回合 = 一条助手消息 + content 聚合」的现有展示结构）。
+
+## 目标
+
+把 chat 流式传输从「单 POST 即流（HttpAgent）」迁移为「GET 建 SSE 通道 + POST 仅发送」两段式：自建轻量 ChatAgent（fetch + SSE 解析 + 事件分发 + 通道重连），移除 `@ag-ui/client` 运行时依赖（保留 `@ag-ui/core` 类型），FAiChat 内部状态机改为按 `messageId` 查找的防御式增量模型，并落地「新建会话草稿态」（首条消息才建会话）。**每次 run 终态后（success / error / cancelled）拉取一次历史整体替换展示**（补充决策 4），使展示与后端权威一致。
+
+验证命令：
+
+```bash
+npx tsc -b && npx vitest run && python .agents/skills/facai-selfcheck/scripts/selfcheck.py
+```
+
+## 架构总览
+
+最终文件结构（新增 + 改造）：
+
+```
+src/
+├── schemas/
+│   ├── agent.ts                           [新增] agent 表面 + subscriber 事件 payload 结构类型（纯类型，零依赖）
+│   └── chat.ts                            [改造] 新增 ChatAcceptResponse / ChatStopInput / ChatStopResponse DTO
+├── apis/
+│   └── chat.ts                            [改造] URL 构造：POST /chat、GET /chat/stream?conversation_id、POST /chat/stop
+├── services/
+│   ├── chat-agent.ts                      [新增] ChatAgent：fetch + SSE 解析 + 事件分发 + 通道重连 + POST run/stop + 惰性建会话
+│   └── chat.ts                            [改造] createAgent 返回 ChatAgent（threadId 可空）；移除 HttpAgent
+├── components/f-ai-chat/
+│   ├── types.ts                           [改造] agent: ChatAgentSurface；transformInput/runParameters 迁移到 schemas/agent
+│   ├── ag-ui-adapter.ts                   [改造] 文本/思考内容项携带 messageId + 按 id 查找/替换辅助
+│   ├── use-ag-ui-chat.ts                  [改造] 防御机制核心：STARTED 建内容项 / delta 累计 / 按 messageId 查找，找不到静默丢弃；终态触发 onRunFinished；syncedMessages 整体替换
+│   └── index.tsx                          [改造] 仅类型透传，无渲染结构变化
+├── pages/chat/
+│   └── index.tsx                          [改造] chatKey 机制（草稿→创建不重挂载）+ onConversationCreated 回调 + onRunFinished 拉历史接线
+├── stores/
+│   └── chat.ts                            [改造] createConversation 改草稿态；新增 registerConversation / refreshMessages
+└── test/
+    ├── unit/
+    │   └── chat-agent.test.ts             [新增] SSE 解析 / 分发 / 重连 / POST 组装 / 惰性建会话
+    ├── component/f-ai-chat/
+    │   ├── use-ag-ui-chat.test.ts         [改造] 新 payload + 防御机制用例（孤儿 delta 丢弃 / runId 守卫）
+    │   ├── ag-ui-adapter.test.ts          [改造] messageId 内容项 + 查找/替换辅助
+    │   └── f-ai-chat.test.tsx             [改造] agent mock 表面切换
+    ├── integration/
+    │   └── chat-service.test.ts           [改造] createAgent 断言 ChatAgent
+    └── unit/
+        └── chat-store.test.ts             [改造] 草稿 createConversation + registerConversation
+```
+
+## 步骤索引
+
+| 步骤 | 文件 | 内容摘要 | 依赖 |
+|------|------|----------|------|
+| 01 | [01-schemas-and-deps.md](./01-schemas-and-deps.md) | schemas/agent.ts（agent 表面 + subscriber payload）；schemas/chat.ts 增受理/停止 DTO；package.json 增 @ag-ui/core 移除 @ag-ui/client；pipeline.config.yaml spec_mapping 补充 | 无 |
+| 02 | [02-apis.md](./02-apis.md) | apis/chat.ts 端点 URL 构造（run / stream / stop / health） | 01 |
+| 03 | [03-chat-agent-transport.md](./03-chat-agent-transport.md) | services/chat-agent.ts：SSE 解析、事件分发、通道管理与重连、POST run/stop、鉴权 | 01、02 |
+| 04 | [04-chat-agent-service.md](./04-chat-agent-service.md) | services/chat.ts createAgent 改造（threadId 可空 + onConversationCreated + 注入 createConversation）；集成测试迁移 | 03 |
+| 05 | [05-adapter-message-id.md](./05-adapter-message-id.md) | ag-ui-adapter.ts：文本/思考内容项携带 messageId；findMessageWithContentItem / replaceContentItemById；工具调用按 toolCallId 去重 | 01 |
+| 06 | [06-hook-state-machine.md](./06-hook-state-machine.md) | use-ag-ui-chat.ts：STARTED 建内容项、delta 按 messageId 累计、END 收尾，找不到**静默丢弃**；runId 守卫；终态触发 onRunFinished；syncedMessages 整体替换；POST 失败置 failed | 01、03、05 |
+| 07 | [07-component-types.md](./07-component-types.md) | types.ts / index.tsx 表面对齐（agent/transformInput/runParameters 迁移 + onRunFinished/syncedMessages props），渲染结构不变 | 01、06 |
+| 08 | [08-page-store-draft.md](./08-page-store-draft.md) | store 草稿态 + registerConversation + refreshMessages；pages chatKey 机制 + onConversationCreated + onRunFinished 拉历史 | 04、07 |
+| 09 | [09-tests-verify.md](./09-tests-verify.md) | 测试更新/新增（防御机制重点覆盖）+ spec/chat.md、spec/f-ai-chat.md 同步 + 全量自检 | 01-08 |
+
+## 依赖关系图
+
+```
+       01 (schemas + deps)
+      /        \
+     ▼          ▼
+   02 (apis)    05 (adapter，仅依赖 01，可并行)
+     \           /
+      ▼         ▼
+   03 (chat-agent 传输) ─► 04 (createAgent 接入)
+      \                  /
+       ▼                ▼
+   06 (hook 状态机·防御机制核心) ◄── 05
+      │
+      ▼
+   07 (types/index)
+      │
+      ▼
+   08 (pages/store 草稿) ◄── 04
+      │
+      ▼
+   09 (tests/verify) ◄── 01-08
+```
+
+- **可并行**：02 与 05 均只依赖 01；03 依赖 02、05 依赖 01，二者无交叉可并行
+- **06 是核心汇聚点**：防御机制（孤儿 delta/end 静默丢弃）在此落地，依赖 03（新 subscriber payload）+ 05（messageId 内容项）
+- **08 汇聚点**：依赖 04（agent 可空 threadId + 回调）与 07（组件表面）
+
+## 约定
+
+继承 `coding-rule.md` 与 `domain-extra-rule.md`：
+
+- 依赖方向：schemas（叶子）零依赖；services → apis/schemas；components → schemas（禁 services/stores/pages）；数据由 pages 注入
+- import：跨模块 `@/`，同模块 `./`；类型用 `import type`
+- 命名：PascalCase 类型 / camelCase 变量 / kebab-case 文件
+- 注释中文，说「为什么」；禁止 `as any` / `as unknown as` / `@ts-ignore`
+- 传输层（ChatAgent）不走 axios：鉴权头显式注入、HTTP 错误归一为 `throw new Error`（与 HttpAgent 现状一致，见 ADR-004 §7）
+- 事件 payload 以 `schemas/agent.ts` 为唯一事实源；`@ag-ui/core` 类型仅在 services 层做 raw 事件解析对齐，components 不 import ag-ui
+
+## 已知边界（本计划不覆盖）
+
+- 刷新发生在 `running` 态：进行中 run 的增量不回显（孤儿事件静默丢弃）；run 结束（终态拉历史）或用户切回该会话（重挂载拉历史）后展示对齐后端
+- `GET /chat/health` 仅声明 URL，不做心跳消费（后端可选能力，留待后续）
+- 断线期间丢失的 delta 在**流式过程中**无法补齐（后端不重放）：依赖 `TEXT_MESSAGE_END` 若携带 `textMessageBuffer` 则兜底替换；run 终态后的历史拉取（补充决策 4）是最终收敛手段

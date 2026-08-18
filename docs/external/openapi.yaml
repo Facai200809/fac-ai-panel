@@ -51,6 +51,9 @@ paths:
           description: 参数反序列化失败
         '500':
           description: 内部错误
+      security:
+      - bearer_jwt: []
+      x-auth: admin
   /access-log/{id}:
     get:
       tags:
@@ -74,6 +77,9 @@ paths:
           description: 参数反序列化失败
         '500':
           description: 内部错误
+      security:
+      - bearer_jwt: []
+      x-auth: admin
   /agent-log/list:
     get:
       tags:
@@ -115,6 +121,9 @@ paths:
           description: 参数反序列化失败
         '500':
           description: 内部错误
+      security:
+      - bearer_jwt: []
+      x-auth: admin
   /agent-log/{id}:
     get:
       tags:
@@ -138,6 +147,9 @@ paths:
           description: 参数反序列化失败
         '500':
           description: 内部错误
+      security:
+      - bearer_jwt: []
+      x-auth: admin
   /auth/login:
     post:
       tags:
@@ -160,11 +172,12 @@ paths:
           description: 参数反序列化失败
         '500':
           description: 内部错误
+      x-auth: public
   /chat:
     post:
       tags:
       - chat
-      description: 启动 agent run（AG-UI 协议入口）。将任务写入 PG 队列，返回 SSE 流桥接 Redis 事件。响应体为 text/event-stream，事件类型定义见 agent-contract.md。
+      description: 启动 agent run（AG-UI 协议入口，纯触发，ADR-026）。将任务写入 PG 队列，返回 JSON 受理响应（含 conversation_id / job_id）。事件订阅走 GET /chat/stream。
       operationId: chat_run
       requestBody:
         content:
@@ -174,17 +187,20 @@ paths:
         required: true
       responses:
         '200':
-          description: 'SSE 流（AG-UI 协议事件，content-type: text/event-stream）'
+          description: 受理成功（job 入队确认）
           content:
-            text/event-stream: {}
-        '400':
-          description: 参数错误：threadId 非数字 / conversation 正在运行中
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChatAcceptResponse'
         '401':
           description: 未登录或无权操作此 conversation
         '404':
           description: conversation 不存在
+        '422':
+          description: 参数错误：threadId 非数字 / conversation 正在运行中 / 有待回答的问题
       security:
       - bearer_jwt: []
+      x-auth: jwt
   /chat/health:
     get:
       tags:
@@ -198,6 +214,64 @@ paths:
             application/json:
               example:
                 status: ok
+      security:
+      - bearer_jwt: []
+      x-auth: jwt
+  /chat/stop:
+    post:
+      tags:
+      - chat
+      description: 协作式停止 run（ADR-025）。幂等：存在未收口 job 写入取消标志返回 accepted；waiting 返回提示走 resume；已结束无副作用。
+      operationId: chat_stop
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChatStopInput'
+        required: true
+      responses:
+        '200':
+          description: 'JSON 受理响应（status: accepted / waiting_hint / noop）'
+          content:
+            application/json: {}
+        '401':
+          description: 未登录或无权操作此 conversation
+        '404':
+          description: conversation 不存在
+        '500':
+          description: Redis 故障——取消标志写入失败，可重试
+      security:
+      - bearer_jwt: []
+      x-auth: jwt
+  /chat/stream:
+    get:
+      tags:
+      - chat
+      description: 订阅会话事件流（SSE，ADR-026）。conversation_id 必填；建立订阅后先推送订阅就绪 RAW 事件，随后原样透传 AG-UI 事件；收到 RUN_FINISHED / RUN_ERROR 后关闭。断线后可任意重订阅（窗口内事件不补发）。
+      operationId: chat_stream
+      parameters:
+      - name: conversation_id
+        in: query
+        description: 会话 ID（十进制字符串，与 ADR-015 string 序列化一致；handler 内 parse 为 i64）
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: 'SSE 流（首条为订阅就绪 RAW 事件，随后为 AG-UI 协议事件，content-type: text/event-stream）'
+          content:
+            text/event-stream: {}
+        '400':
+          description: conversation_id 缺失（axum Query 提取器拒绝，handler 未执行）
+        '401':
+          description: 未登录或无权操作此 conversation
+        '404':
+          description: conversation 不存在
+        '422':
+          description: conversation_id 非数字
+      security:
+      - bearer_jwt: []
+      x-auth: jwt
   /conversation/create:
     post:
       tags:
@@ -220,6 +294,9 @@ paths:
           description: 参数反序列化失败
         '500':
           description: 内部错误
+      security:
+      - bearer_jwt: []
+      x-auth: jwt
   /conversation/list:
     get:
       tags:
@@ -255,6 +332,9 @@ paths:
           description: 参数反序列化失败
         '500':
           description: 内部错误
+      security:
+      - bearer_jwt: []
+      x-auth: jwt
   /conversation/{id}:
     get:
       tags:
@@ -278,6 +358,9 @@ paths:
           description: 参数反序列化失败
         '500':
           description: 内部错误
+      security:
+      - bearer_jwt: []
+      x-auth: jwt
     put:
       tags:
       - conversation
@@ -306,6 +389,9 @@ paths:
           description: 参数反序列化失败
         '500':
           description: 内部错误
+      security:
+      - bearer_jwt: []
+      x-auth: jwt
     delete:
       tags:
       - conversation
@@ -328,6 +414,9 @@ paths:
           description: 参数反序列化失败
         '500':
           description: 内部错误
+      security:
+      - bearer_jwt: []
+      x-auth: jwt
   /group/create:
     post:
       tags:
@@ -350,6 +439,9 @@ paths:
           description: 参数反序列化失败
         '500':
           description: 内部错误
+      security:
+      - bearer_jwt: []
+      x-auth: admin
   /group/list:
     get:
       tags:
@@ -379,6 +471,9 @@ paths:
           description: 参数反序列化失败
         '500':
           description: 内部错误
+      security:
+      - bearer_jwt: []
+      x-auth: admin
   /group/{id}:
     get:
       tags:
@@ -402,6 +497,9 @@ paths:
           description: 参数反序列化失败
         '500':
           description: 内部错误
+      security:
+      - bearer_jwt: []
+      x-auth: admin
     put:
       tags:
       - group
@@ -430,6 +528,9 @@ paths:
           description: 参数反序列化失败
         '500':
           description: 内部错误
+      security:
+      - bearer_jwt: []
+      x-auth: admin
     delete:
       tags:
       - group
@@ -452,6 +553,155 @@ paths:
           description: 参数反序列化失败
         '500':
           description: 内部错误
+      security:
+      - bearer_jwt: []
+      x-auth: admin
+  /mcp/create:
+    post:
+      tags:
+      - mcp
+      description: 注册 MCP server（连接测试 + 加密落库）
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateMcpRequest'
+        required: true
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/McpApiDTO'
+        '422':
+          description: 参数反序列化失败
+        '500':
+          description: 内部错误
+      security:
+      - bearer_jwt: []
+      x-auth: jwt
+  /mcp/list:
+    get:
+      tags:
+      - mcp
+      description: 分页查询 MCP server 列表
+      parameters:
+      - name: page
+        in: query
+        required: false
+        schema:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          minimum: 0
+      - name: per_page
+        in: query
+        required: false
+        schema:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          minimum: 0
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedResult'
+        '422':
+          description: 参数反序列化失败
+        '500':
+          description: 内部错误
+      security:
+      - bearer_jwt: []
+      x-auth: jwt
+  /mcp/{id}:
+    get:
+      tags:
+      - mcp
+      description: 查询单条 MCP server 详情
+      parameters:
+      - name: id
+        in: path
+        description: 路径参数
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/McpApiDTO'
+        '422':
+          description: 参数反序列化失败
+        '500':
+          description: 内部错误
+      security:
+      - bearer_jwt: []
+      x-auth: jwt
+    delete:
+      tags:
+      - mcp
+      description: 删除 MCP server
+      parameters:
+      - name: id
+        in: path
+        description: 路径参数
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/McpApiDTO'
+        '422':
+          description: 参数反序列化失败
+        '500':
+          description: 内部错误
+      security:
+      - bearer_jwt: []
+      x-auth: jwt
+  /media/{conversation_id}/{path}:
+    get:
+      tags:
+      - media
+      description: 下载 conversation 的 workspace 产物文件（JWT 鉴权 + 会话归属校验 + 路径越界防护 + 类型白名单）。path 为 workspace 相对路径（如 data.json），与 artifact 事件/artifact_paths 存储一致。
+      operationId: media_get
+      parameters:
+      - name: conversation_id
+        in: path
+        description: 会话 ID（雪花 ID 十进制）
+        required: true
+        schema:
+          type: integer
+          format: int64
+      - name: path
+        in: path
+        description: workspace 相对路径（可含子目录）
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: 产物文件内容
+          content:
+            application/octet-stream: {}
+        '401':
+          description: 未登录或无权访问此 conversation
+        '404':
+          description: conversation 不存在 / 路径越界 / 类型不在白名单 / 文件不存在
+      security:
+      - bearer_jwt: []
+      x-auth: jwt
   /memory/cold/create:
     post:
       tags:
@@ -474,6 +724,9 @@ paths:
           description: 参数反序列化失败
         '500':
           description: 内部错误
+      security:
+      - bearer_jwt: []
+      x-auth: jwt
   /memory/cold/list:
     get:
       tags:
@@ -515,6 +768,9 @@ paths:
           description: 参数反序列化失败
         '500':
           description: 内部错误
+      security:
+      - bearer_jwt: []
+      x-auth: jwt
   /memory/cold/{id}:
     get:
       tags:
@@ -538,6 +794,9 @@ paths:
           description: 参数反序列化失败
         '500':
           description: 内部错误
+      security:
+      - bearer_jwt: []
+      x-auth: jwt
     put:
       tags:
       - memory
@@ -566,6 +825,9 @@ paths:
           description: 参数反序列化失败
         '500':
           description: 内部错误
+      security:
+      - bearer_jwt: []
+      x-auth: jwt
     delete:
       tags:
       - memory
@@ -588,6 +850,9 @@ paths:
           description: 参数反序列化失败
         '500':
           description: 内部错误
+      security:
+      - bearer_jwt: []
+      x-auth: jwt
   /memory/hot/create:
     post:
       tags:
@@ -610,6 +875,9 @@ paths:
           description: 参数反序列化失败
         '500':
           description: 内部错误
+      security:
+      - bearer_jwt: []
+      x-auth: jwt
   /memory/hot/list:
     get:
       tags:
@@ -651,6 +919,9 @@ paths:
           description: 参数反序列化失败
         '500':
           description: 内部错误
+      security:
+      - bearer_jwt: []
+      x-auth: jwt
   /memory/hot/{id}:
     get:
       tags:
@@ -674,6 +945,9 @@ paths:
           description: 参数反序列化失败
         '500':
           description: 内部错误
+      security:
+      - bearer_jwt: []
+      x-auth: jwt
     put:
       tags:
       - memory
@@ -702,6 +976,9 @@ paths:
           description: 参数反序列化失败
         '500':
           description: 内部错误
+      security:
+      - bearer_jwt: []
+      x-auth: jwt
     delete:
       tags:
       - memory
@@ -724,6 +1001,9 @@ paths:
           description: 参数反序列化失败
         '500':
           description: 内部错误
+      security:
+      - bearer_jwt: []
+      x-auth: jwt
   /memory/warm/create:
     post:
       tags:
@@ -746,6 +1026,9 @@ paths:
           description: 参数反序列化失败
         '500':
           description: 内部错误
+      security:
+      - bearer_jwt: []
+      x-auth: jwt
   /memory/warm/list:
     get:
       tags:
@@ -787,6 +1070,9 @@ paths:
           description: 参数反序列化失败
         '500':
           description: 内部错误
+      security:
+      - bearer_jwt: []
+      x-auth: jwt
   /memory/warm/{id}:
     get:
       tags:
@@ -810,6 +1096,9 @@ paths:
           description: 参数反序列化失败
         '500':
           description: 内部错误
+      security:
+      - bearer_jwt: []
+      x-auth: jwt
     put:
       tags:
       - memory
@@ -838,6 +1127,9 @@ paths:
           description: 参数反序列化失败
         '500':
           description: 内部错误
+      security:
+      - bearer_jwt: []
+      x-auth: jwt
     delete:
       tags:
       - memory
@@ -860,6 +1152,9 @@ paths:
           description: 参数反序列化失败
         '500':
           description: 内部错误
+      security:
+      - bearer_jwt: []
+      x-auth: jwt
   /message/create:
     post:
       tags:
@@ -882,6 +1177,9 @@ paths:
           description: 参数反序列化失败
         '500':
           description: 内部错误
+      security:
+      - bearer_jwt: []
+      x-auth: jwt
   /message/list:
     get:
       tags:
@@ -917,6 +1215,9 @@ paths:
           description: 参数反序列化失败
         '500':
           description: 内部错误
+      security:
+      - bearer_jwt: []
+      x-auth: jwt
   /message/{id}:
     get:
       tags:
@@ -940,6 +1241,9 @@ paths:
           description: 参数反序列化失败
         '500':
           description: 内部错误
+      security:
+      - bearer_jwt: []
+      x-auth: jwt
     put:
       tags:
       - message
@@ -968,6 +1272,9 @@ paths:
           description: 参数反序列化失败
         '500':
           description: 内部错误
+      security:
+      - bearer_jwt: []
+      x-auth: jwt
     delete:
       tags:
       - message
@@ -990,6 +1297,100 @@ paths:
           description: 参数反序列化失败
         '500':
           description: 内部错误
+      security:
+      - bearer_jwt: []
+      x-auth: jwt
+  /skill/list:
+    get:
+      tags:
+      - skill
+      description: 分页查询技能列表
+      parameters:
+      - name: page
+        in: query
+        description: 页码（从 1 开始）
+        required: false
+        schema:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          minimum: 0
+      - name: per_page
+        in: query
+        description: 每页数量（1-200）
+        required: false
+        schema:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          minimum: 0
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedResult'
+        '422':
+          description: 参数反序列化失败
+        '500':
+          description: 内部错误
+      security:
+      - bearer_jwt: []
+      x-auth: jwt
+  /skill/{id}:
+    get:
+      tags:
+      - skill
+      description: 查询单条技能详情
+      parameters:
+      - name: id
+        in: path
+        description: 路径参数
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SkillApiDTO'
+        '422':
+          description: 参数反序列化失败
+        '500':
+          description: 内部错误
+      security:
+      - bearer_jwt: []
+      x-auth: jwt
+    delete:
+      tags:
+      - skill
+      description: 删除技能（软删 + 删文件目录）
+      parameters:
+      - name: id
+        in: path
+        description: 路径参数
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SkillApiDTO'
+        '422':
+          description: 参数反序列化失败
+        '500':
+          description: 内部错误
+      security:
+      - bearer_jwt: []
+      x-auth: jwt
   /tenant/create:
     post:
       tags:
@@ -1012,6 +1413,9 @@ paths:
           description: 参数反序列化失败
         '500':
           description: 内部错误
+      security:
+      - bearer_jwt: []
+      x-auth: super_admin
   /tenant/list:
     get:
       tags:
@@ -1047,6 +1451,9 @@ paths:
           description: 参数反序列化失败
         '500':
           description: 内部错误
+      security:
+      - bearer_jwt: []
+      x-auth: super_admin
   /tenant/{id}:
     get:
       tags:
@@ -1070,6 +1477,9 @@ paths:
           description: 参数反序列化失败
         '500':
           description: 内部错误
+      security:
+      - bearer_jwt: []
+      x-auth: super_admin
     put:
       tags:
       - tenant
@@ -1098,6 +1508,9 @@ paths:
           description: 参数反序列化失败
         '500':
           description: 内部错误
+      security:
+      - bearer_jwt: []
+      x-auth: super_admin
     delete:
       tags:
       - tenant
@@ -1120,6 +1533,9 @@ paths:
           description: 参数反序列化失败
         '500':
           description: 内部错误
+      security:
+      - bearer_jwt: []
+      x-auth: super_admin
   /user/create:
     post:
       tags:
@@ -1142,6 +1558,9 @@ paths:
           description: 参数反序列化失败
         '500':
           description: 内部错误
+      security:
+      - bearer_jwt: []
+      x-auth: admin
   /user/list:
     get:
       tags:
@@ -1183,6 +1602,9 @@ paths:
           description: 参数反序列化失败
         '500':
           description: 内部错误
+      security:
+      - bearer_jwt: []
+      x-auth: admin
   /user/{id}:
     get:
       tags:
@@ -1206,6 +1628,9 @@ paths:
           description: 参数反序列化失败
         '500':
           description: 内部错误
+      security:
+      - bearer_jwt: []
+      x-auth: admin
     put:
       tags:
       - user
@@ -1234,6 +1659,9 @@ paths:
           description: 参数反序列化失败
         '500':
           description: 内部错误
+      security:
+      - bearer_jwt: []
+      x-auth: admin
     delete:
       tags:
       - user
@@ -1256,6 +1684,9 @@ paths:
           description: 参数反序列化失败
         '500':
           description: 内部错误
+      security:
+      - bearer_jwt: []
+      x-auth: admin
 components:
   schemas:
     AccessLog:
@@ -1343,6 +1774,81 @@ components:
         role:
           type: string
           description: 消息角色（user / assistant / system / ...）
+    ChatAcceptResponse:
+      type: object
+      description: |-
+        POST /chat 受理响应——job 入队确认（ADR-026 纯触发语义）
+
+        POST /chat 不再升级为 SSE 流，改为返回本结构：前端据此感知「发送已受理，
+        job 已入队」，可据此做发送侧超时 / 重试；事件订阅走 GET /chat/stream。
+      required:
+      - conversationId
+      - jobId
+      - status
+      - jobType
+      properties:
+        conversationId:
+          type: string
+          description: 会话 ID（雪花 ID，序列化为 string，ADR-015）
+        jobId:
+          type: string
+          description: 入队 job ID（雪花 ID，序列化为 string，ADR-015）——前端排障 / 追踪句柄
+        jobType:
+          type: string
+          description: 入队任务类型（"run" / "resume"）——前端可据此渲染发送侧反馈
+        status:
+          type: string
+          description: 受理状态（恒 "accepted"，表示 job 已入队）
+    ChatStopInput:
+      type: object
+      description: |-
+        停止 run 请求（POST /chat/stop，ADR-025）
+
+        `threadId` 复用 /chat 的雪花 ID 字符串形态（ADR-015），前端无需类型转换。
+      required:
+      - threadId
+      properties:
+        threadId:
+          type: string
+          description: 会话线程 ID（= conversation_id 十进制字符串）
+    ChatStopResponse:
+      type: object
+      description: |-
+        停止 run 响应（幂等：无论何种分支均 200）
+
+        `status` 取值：`accepted`（已写入取消标志）/ `waiting_hint`（挂起提示走 resume）/
+        `noop`（无运行中 run，无副作用）。`message` 为明确提示文案（前端可直接展示）。
+      required:
+      - status
+      - message
+      properties:
+        message:
+          type: string
+          description: 明确提示文案（前端可直接展示）
+        status:
+          type: string
+          description: 停止受理语义
+    ChatStreamQuery:
+      type: object
+      description: |-
+        GET /chat/stream 查询参数（ADR-026）
+
+        conversation_id 必填，不支持下空参隐式建会话——新会话由前端显式调用
+        既有 POST /conversation/create 创建后，凭返回的 conversation_id 建立订阅。
+        查询参数沿用项目 snake_case 风格（对齐 /message/list 的 conversation_id 过滤）。
+
+        必须 derive `IntoParams`（而非仅 `ToSchema`）：`#[utoipa::path(params(ChatStreamQuery))]`
+        在编译期展开为 `<ChatStreamQuery as utoipa::IntoParams>::into_params(...)`，
+        utoipa 5.5.0 不存在 `ToSchema → IntoParams` 的自动实现，缺 derive 会编译失败。
+        同时必须显式声明 `parameter_in = Query`：`params(...)` 走纯宏路径时
+        `parameter_in` 提供者恒为 `None`（仅 utoipa-axum 提取器路径才会自动推断），
+        缺省 `IntoParams` 默认 `ParameterIn::Path`，会导致 query 参数错误渲染为 path 参数。
+      required:
+      - conversation_id
+      properties:
+        conversation_id:
+          type: string
+          description: 会话 ID（十进制字符串，与 ADR-015 string 序列化一致；handler 内 parse 为 i64）
     ContentBlock:
       oneOf:
       - type: object
@@ -1392,6 +1898,40 @@ components:
             type: string
             enum:
             - tool_result
+      - type: object
+        description: |-
+          推理内容（如 DeepSeek thinking mode 的 reasoning_content）
+
+          多轮对话中必须原样回传给 API（DeepSeek 要求），否则返回 400。
+          仅 Assistant 消息携带；序列化为 JSONB 时 tag = `reasoning`。
+        required:
+        - reasoning
+        - type
+        properties:
+          reasoning:
+            type: string
+          type:
+            type: string
+            enum:
+            - reasoning
+      - type: object
+        description: |-
+          产物文件块——write_file 完整成功后登记（ADR-028 决策 5）
+
+          仅用于前端展示与历史回放；构建推理上下文时**必须过滤**（ADR-028 决策 6），
+          不注入 LLM（provider 序列化未知块类型可能报错）。
+          序列化 tag = `artifact`：`{ "type": "artifact", "path": "data.json" }`
+        required:
+        - path
+        - type
+        properties:
+          path:
+            type: string
+            description: workspace 相对路径（前端拼 media URL 用，ADR-028 Q3）
+          type:
+            type: string
+            enum:
+            - artifact
       description: |-
         消息内容块——LLM 输出和工具结果的基本单元
 
@@ -1411,9 +1951,15 @@ components:
       - max_cost_usd
       - total_turns
       - total_cost_usd
+      - artifact_paths
       - created_at
       - updated_at
       properties:
+        artifact_paths:
+          type: array
+          items:
+            type: string
+          description: 会话级产物路径索引（text[]，write_file 成功追加；默认空数组，ADR-028 决策 2）
         created_at:
           type: integer
           format: int64
@@ -1477,6 +2023,29 @@ components:
           type:
           - string
           - 'null'
+        name:
+          type: string
+    CreateMcpRequest:
+      type: object
+      description: MCP server 注册请求
+      required:
+      - name
+      - endpoint
+      properties:
+        auth_secret:
+          type:
+          - string
+          - 'null'
+        auth_type:
+          type:
+          - string
+          - 'null'
+        description:
+          type:
+          - string
+          - 'null'
+        endpoint:
+          type: string
         name:
           type: string
     CreateMemoryRequest:
@@ -1619,6 +2188,53 @@ components:
         user:
           $ref: '#/components/schemas/User'
           description: 当前用户信息（不含敏感字段）
+    McpApiDTO:
+      type: object
+      description: MCP server API 响应 DTO（不含 auth_secret 密文）
+      required:
+      - id
+      - name
+      - description
+      - endpoint
+      - transport
+      - auth_type
+      - enabled
+      - status
+      - created_at
+      - updated_at
+      properties:
+        auth_type:
+          type: string
+        created_at:
+          type: integer
+          format: int64
+        description:
+          type: string
+        enabled:
+          type: boolean
+        endpoint:
+          type: string
+        id:
+          type: integer
+          format: int64
+        last_error:
+          type:
+          - string
+          - 'null'
+        last_synced_at:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        name:
+          type: string
+        status:
+          type: string
+        transport:
+          type: string
+        updated_at:
+          type: integer
+          format: int64
     MemoryRecord:
       type: object
       description: |-
@@ -1841,6 +2457,44 @@ components:
           - 'null'
           items: {}
           description: 前端注册的工具（当前不消费，服务端工具注册表为准；存储到 job.extra）
+    SkillApiDTO:
+      type: object
+      description: Skill API 响应 DTO（不含 base_dir / location 等内部路径）
+      required:
+      - id
+      - name
+      - description
+      - source
+      - trust
+      - enabled
+      - version
+      - author
+      - created_at
+      - updated_at
+      properties:
+        author:
+          type: string
+        created_at:
+          type: integer
+          format: int64
+        description:
+          type: string
+        enabled:
+          type: boolean
+        id:
+          type: integer
+          format: int64
+        name:
+          type: string
+        source:
+          type: string
+        trust:
+          type: string
+        updated_at:
+          type: integer
+          format: int64
+        version:
+          type: string
     Tenant:
       type: object
       description: 租户（根实体，无 tenant_id）
@@ -2036,6 +2690,11 @@ components:
       - super_admin
       - tenant_admin
       - user
+  securitySchemes:
+    bearer_jwt:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
 tags:
 - name: auth
   description: 认证接口
@@ -2055,5 +2714,11 @@ tags:
   description: 智能体日志接口
 - name: memory
   description: 记忆管理接口
+- name: skill
+  description: 技能管理接口
+- name: mcp
+  description: MCP server 管理接口
 - name: chat
-  description: AG-UI 协议入口（SSE 流式响应）
+  description: AG-UI 协议入口（发送触发 + 事件订阅）+ 协作式停止
+- name: media
+  description: 产物文件下载（GET /media/{conversation_id}/{path}）

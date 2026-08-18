@@ -37,6 +37,13 @@
 - 通道生命周期归组件内 agent 层管理（切会话经 `key` 重挂载即重建通道），pages 不直连 SSE；断线重连 / 刷新后重开通道由该层负责。
 - 从 `package.json` 移除 `@ag-ui/client`。
 
+### 4. run 终态后拉取历史刷新（补充决策 2026-08-18）
+
+- **触发时机**：每次 run 进入**终态**后，拉取一次该会话历史。终态 = `RUN_FINISHED`（success）、`RUN_ERROR`、前端主动停止（cancelled）；`waiting`（ask_user 中断）是**暂停不是结束**，不触发（resume 后的终态再刷新）。POST 受理失败（run 未开始）不触发。
+- **动作**：经既有 `GET /message/list?conversation_id=xxx` 拉取最新 `MessageRecord[]`，适配后**整体替换**对话区展示——补齐断线期间丢失的 delta、工具结果、产物等后端已落库内容，使展示与后端权威一致。
+- **归属**：刷新编排归 pages/store（store 新增 `refreshMessages`；pages 经 `onRunFinished` 回调接线）；`FAiChat` 新增 `syncedMessages` 同步通道（非受控模式整体替换内部 chats），组件不直连 service。
+- **动机**：两段式下流式展示是瞬态，且决策 3 补充「断线不补发」会导致残缺文本；run 结束后后端已落库，拉一次即收敛到权威状态，代价是一次分页请求。
+
 ### 备选方案对比
 
 | 方案 | 优点 | 缺点 | 是否采纳 |
@@ -60,6 +67,7 @@
 - 发送（POST）与接收（GET）解耦，POST 失败与流断开是两个独立、可分别处理的故障域。
 - 移除 `@ag-ui/client` 运行时依赖，SSE 解析 / 重连 / 事件分发全部自主可控、可单测。
 - 点「新建会话」按钮零后端调用，不再产生空会话记录；会话创建复用既有 `/conversation/create` 契约，无新增后端语义。
+- run 终态后拉历史整体替换展示（补充决策 4）：断线丢失的 delta、工具结果、产物等后端落库内容自动收敛，流式展示与后端权威一致。
 
 ## 负面后果与缓解
 
@@ -67,6 +75,7 @@
 - **事件 buffer 累积从 client apply 层移入 adapter，hook 增量语义变化**（现状 `TEXT_MESSAGE_CONTENT` 回调收到的是不含当前 delta 的 buffer）：→ 缓解：自建分发按事件原始语义直接给 `delta`，由 adapter 自行累积，语义更直；同步调整 `use-ag-ui-chat.ts` 与其测试。
 - **`services/chat.ts` 构造点与集成测试需改造**（`HttpAgent` 移除）：→ 缓解：改动集中在 `createAgent` 与 `integration/chat-service.test.ts`，属一次性迁移。
 - **「新建会话」流程变化影响 store 契约**（`createConversation` 在 chat 主流程不再被调用，列表刷新时机后移）：→ 缓解：store 增加本地草稿态；`/conversation/create` 是否保留由后端确认（见待确认项）。
+- **终态拉历史多一次请求 + 整体替换展示**：→ 缓解：替换发生在终态（流式已停，无增量冲突），一次分页请求代价可接受；`waiting` 不触发避免 ask_user 卡片闪动；替换仅在 `syncedMessages` 引用变化时生效（页面 memo 稳定）。
 
 ## 待确认（依赖后端，实现计划前需闭环）
 
@@ -78,3 +87,4 @@
 | 日期 | 变更摘要 |
 |------|----------|
 | 2026-08-14 | 初次建档：后端定案两段式传输（GET SSE 通道 + POST 仅发送），事件词汇表沿用 ag-ui；决策移除 `@ag-ui/client` 运行时依赖、保留 `@ag-ui/core` 类型，自建 ChatAgent 承载（Proposed，待评审） |
+| 2026-08-18 | 补充决策：断线重连后端不补发任何消息，前端防御机制——收到 delta/end 而之前未收到对应 start 时静默丢弃（start 建消息 / delta/end 按 id 查 messages，有则更新、无则丢弃）；新增决策 4：run 终态（success / error / cancelled）后拉取一次历史整体替换展示（waiting 不触发） |

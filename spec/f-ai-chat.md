@@ -1,17 +1,17 @@
 # f-ai-chat 封装组件行为契约
 
-> 本契约描述 `components/f-ai-chat/`（Semi-UI × `@ag-ui/client` 深度封装组件）对外暴露的确定性行为。
-> 决策依据见 [decisions/002-semi-agui-chat-wrapper.md](../decisions/002-semi-agui-chat-wrapper.md)。
-> 关联：细化 [decisions/001-chat-page-ai-components.md](../decisions/001-chat-page-ai-components.md) 决策#4 的流式落点；中断交互由 [decisions/005-ask-user-interrupt-resume.md](../decisions/005-ask-user-interrupt-resume.md) 落地。
-> 版本基线：`@ag-ui/client@0.0.57` / `@douyinfe/semi-ui@^2.102.0`。
+> 本契约描述 `components/f-ai-chat/`（Semi-UI × ag-ui 协议深度封装组件）对外暴露的确定性行为。
+> 决策依据见 [decisions/002-semi-agui-chat-wrapper.md](../decisions/002-semi-agui-chat-wrapper.md)、[decisions/006-chat-transport-split.md](../decisions/006-chat-transport-split.md)。
+> 关联：细化 [decisions/001-chat-page-ai-components.md](../decisions/001-chat-page-ai-components.md) 决策#4 的流式落点；中断交互由 [decisions/005-ask-user-interrupt-resume.md](../decisions/005-ask-user-interrupt-resume.md) 落地；传输由两段式（GET SSE 通道 + POST 发送）承接，agent 表面自建（[ADR-006](../decisions/006-chat-transport-split.md)）。
+> 版本基线：`@ag-ui/core@0.0.57`（类型依赖）/ `@douyinfe/semi-ui@^2.102.0`；`@ag-ui/client` 已移除（ADR-006 决策 3）。
 
 ## 模块职责
 
 - **`components/f-ai-chat/`**：把 Semi Ai 组件（`AIChatDialogue` / `AIChatInput`）与 ag-ui 协议桥接的通用、配置驱动的开箱即用对话组件。
   - `index.tsx`：`FAiChat` 主组件，对外唯一入口。
-  - `use-ag-ui-chat.ts`：内部 hook，消费 `AgentSubscriber` 维护消息 / 生成状态。
-  - `ag-ui-adapter.ts`：内部纯函数，ag-ui 事件 → Semi `Message` / `ContentItem`。
-  - `types.ts`：组件 props / 配置类型（仅依赖 ag-ui 类型 + `@/schemas`）。
+  - `use-ag-ui-chat.ts`：内部 hook，消费 `AgentSubscriber`（自 `schemas/agent`）维护消息 / 生成状态，落地防御式增量模型与终态刷新。
+  - `ag-ui-adapter.ts`：内部纯函数，ag-ui 事件 → Semi `Message` / `ContentItem`（文本/思考内容项携带 `messageId` 供查找）。
+  - `types.ts`：组件 props / 配置类型（仅依赖 `@/schemas` 与 Semi 类型，agent 表面来自 `schemas/agent`）。
   - `renderers/*`：自定义渲染子组件（简陋版：工具调用 / 思考块 / 步骤）。
 
 ## 对外导出（契约标识符）
@@ -28,18 +28,20 @@
 
 | 分层 | 字段 | 必填 | 默认 / 说明 |
 |------|------|------|-------------|
-| 最小必填 | `agent` | ✅ | `AbstractAgent`（pages 构造的 `HttpAgent` 或自定义）；组件不自行构造业务 agent |
+| 最小必填 | `agent` | ✅ | `ChatAgentSurface`（pages 构造的自建 `ChatAgent`，两段式传输：POST 发送 + GET SSE 通道）；组件不自行构造业务 agent |
 | 身份 | `roleConfig` | 否 | 内置 `DEFAULT_ROLE_CONFIG`（user="我"、assistant="AI 助手"、grey 头像）；透传 Semi，覆盖即定制 |
 | **Semi 透传** | `dialogueProps` | 否 | 透传 `AIChatDialogue` 原生 props（`mode`/`align`/`hints`/`markdownRenderProps`/消息回调…） |
 | **Semi 透传** | `inputProps` | 否 | 透传 `AIChatInput` 原生 props（`uploadProps`/`suggestions`/`skills`/`sendHotKey`/`canSend`/`clearContentOnGenerating`…） |
 | **完全受控** | `chats` | 否 | 传入则切**完全受控**：组件不再自管 `chats`，改由 `onChatsChange` 上抛所有变更（含 ag-ui 增量） |
 | **完全受控** | `onChatsChange` | 否 | 受控模式消息变更回调 |
 | 半受控 | `initialMessages` | 否 | 非受控模式的初始消息，默认 `[]` |
-| **发送前转换** | `transformInput` | 否 | `(messages: Message[]) => Message[]`，发送前改写 agent 的 messages 数组（加 system prompt / 附加 context / 改写文本）；默认 identity |
+| **发送前转换** | `transformInput` | 否 | `(messages: AgentMessage[]) => AgentMessage[]`，发送前改写 agent 的 messages 数组（加 system prompt / 附加 context / 改写文本）；默认 identity |
 | **运行参数** | `runParameters` | 否 | 透传 `agent.runAgent(parameters)` 的 `tools`/`context`/`forwardedProps`/`resume` |
 | 钩子 | `onMessagesChange` | 否 | 消息列表变更观测回调（受控/半受控均触发） |
 | 钩子 | `onRunStateChange` | 否 | 运行状态变更（`AgUiChatRunState`） |
-| 钩子 | `onError` | 否 | 错误回调（`RUN_ERROR` / 订阅异常） |
+| 钩子 | `onError` | 否 | 错误回调（`RUN_ERROR` / 订阅异常 / POST 受理失败） |
+| 钩子 | `onRunFinished` | 否 | run 终态（success / error / cancelled）回调；pages 据此拉取该会话历史做权威刷新（补充决策 4）；`waiting` 不触发 |
+| 历史同步 | `syncedMessages` | 否 | 外部适配的后端历史消息；引用变化时非受控模式**整体替换**内部 chats（终态刷新数据通道） |
 | 渲染覆盖 | `renderers` | 否 | `AgUiRendererOverrides`，覆盖工具/思考/步骤的简陋默认渲染 |
 | 渲染覆盖 | `emptyState` | 否 | 无消息空态节点，默认 Semi `Empty` |
 | 杂项 | `placeholder` | 否 | 输入框占位符 |
@@ -48,16 +50,21 @@
 
 ### 分层与依赖
 
-- **MUST** `f-ai-chat/` 仅依赖 `@douyinfe/semi-ui`、`@ag-ui/client`、`@/schemas`；**禁止** import 项目内 `services` / `stores` / `pages` / `router`。
+- **MUST** `f-ai-chat/` 仅依赖 `@douyinfe/semi-ui`、`@/schemas`（agent 表面 / subscriber / 事件 payload 自 `schemas/agent`，ADR-006）；`@ag-ui/client` 已移除，**禁止** import 项目内 `services` / `stores` / `pages` / `router`。
 - **MUST** 对外只经 `index.tsx` 暴露 `FAiChat` 与配置类型；内部 hook / adapter / renderers 不对其他模块导出。
 - **MUST** `agent` 实例由 pages 通过 props 注入；组件不自行构造业务 agent（不耦合接口路径 / 鉴权）。
 
-### 事件适配（ag-ui → Semi）
+### 事件适配（ag-ui → Semi，防御式增量模型）
 
-- **MUST** 通过 `agent.runAgent(parameters, subscriber)` 传入 `AgentSubscriber`，经其 per-event 回调消费事件（ag-ui 推荐模式）。
-- **MUST** 事件→Semi 结构的映射遵循 ADR-002 映射表：`TEXT_MESSAGE_*` → `OutputMessage`/`OutputText`；`TOOL_CALL_*` → `CustomToolCall`（`TOOL_CALL_RESULT` 写入 `result`）；`REASONING_MESSAGE_*` → `Reasoning`；`STEP_*` → `AIChatDialogue.Step`；`RUN_*` → 占位消息 `status` 流转；`CUSTOM`/`RAW` → `CustomObject`。
-- **MUST** `RUN_STARTED` 触发 `generating=true` + 追加助手占位消息（`status=in_progress`）；`sendMessage` / `resumeRun` 时**乐观**提前插入占位消息 + 置 `generating=true` + `runState='running'`（不等 `RUN_STARTED`），`RUN_STARTED` 检测到已有占位则不重复插入；`TEXT_MESSAGE_END` / `REASONING_MESSAGE_END` 携带最终完整 buffer，**MUST** 在 END 事件中补全最后一段 delta（`@ag-ui/client` 的 CONTENT 事件回调收到的是不含当前 delta 的 buffer，delta 在回调返回后才追加）；`RUN_FINISHED`（`outcome.type=success`） → `status=completed`、`generating=false`、`runState=idle`；`RUN_FINISHED`（`outcome.type=interrupt`） → `status=completed`、`generating=false`、`runState=waiting`，并解析 `interrupts[]` 驱动 ask_user 卡片（见「中断交互」）；`RUN_ERROR` → `status=failed` 且 `generating=false` 并上抛 `onError`。
-- **SHOULD** 文本 / 工具参数 / 思考 以增量 delta 累积，逐次更新受控 `chats` 以实现逐字渲染（性能不足时再做节流，非 v1 必需）。
+- **MUST** 通过 `agent.runAgent(parameters, subscriber)` 传入 `AgentSubscriber`（自 `schemas/agent`），经其 per-event 回调消费事件；subscriber 的 CONTENT 回调收到**原始 `delta`**（`@ag-ui/client` 已移除，不再有「滞后一个 delta」的 buffer 语义，ADR-006）。
+- **MUST** 事件→Semi 结构的映射遵循 ADR-002 映射表：`TEXT_MESSAGE_*` → `OutputMessage`/`OutputText`（内容项携带 `messageId`）；`TOOL_CALL_*` → `CustomToolCall`（`TOOL_CALL_RESULT` 写入 `result`）；`REASONING_MESSAGE_*` → `Reasoning`（内容项携带 `messageId`）；`STEP_*` → `AIChatDialogue.Step`；`RUN_*` → 占位消息 `status` 流转；`CUSTOM`/`RAW`（含订阅就绪事件）→ 忽略。
+- **MUST** 防御式增量模型（补充决策 3：断线重连后端**不补发**错过事件）：
+  - `TEXT_MESSAGE_STARTED` / `REASONING_MESSAGE_STARTED`：在**当前回合助手消息**的 content 上**建立**带 `messageId` 的内容项（`RUN_STARTED` 可能已丢时先兜底建助手消息；重复 STARTED **幂等**，不重复建项）。
+  - `TEXT_MESSAGE_CONTENT` / `REASONING_MESSAGE_CONTENT`（`delta`）：**去 `chats` 找含该 `messageId` 内容项的消息** → 有则按 `messageId` 累积 delta 并更新对应内容项；**没有（未收到过对应 STARTED）→ 静默丢弃**，不报错、不建脏数据。
+  - `TEXT_MESSAGE_END` / `REASONING_MESSAGE_END`：同上查找；找到则收尾（后端若携带完整 `textMessageBuffer` 则兜底替换，否则保持已累积文本），清累积；找不到 → 静默丢弃。
+  - `TOOL_CALL_END` / `TOOL_CALL_RESULT`：按 `toolCallId` 查找（去重——重连/重复事件不重复追加）；无活跃回合或找不到 → 静默丢弃。
+- **MUST** `RUN_STARTED` 触发 `generating=true` + 追加助手占位消息（`status=in_progress`）；`sendMessage` / `resumeRun` 时**乐观**提前插入占位消息 + 置 `generating=true` + `runState='running'`（不等 `RUN_STARTED`），`RUN_STARTED` 检测到已有占位则不重复插入；`RUN_FINISHED`（`outcome.type=success`） → `status=completed`、`generating=false`、`runState=idle`，并触发 `onRunFinished`；`RUN_FINISHED`（`outcome.type=interrupt`） → `status=completed`、`generating=false`、`runState=waiting`，并解析 `interrupts[]` 驱动 ask_user 卡片（见「中断交互」），**不触发** `onRunFinished`；`RUN_ERROR` → `status=failed` 且 `generating=false` 并上抛 `onError` + 触发 `onRunFinished`。
+- **MUST** `RUN_FINISHED` / `RUN_ERROR` 做 **runId 守卫**：只处理与当前活跃 run 匹配的事件，防止重连后上一个 run 的迟到收尾错误复位本轮状态。
 - **MUST** 助手消息 `content` 的展示顺序固定为：`reasoning`（思考）→ `tool_call_group`（工具调用组）→ `ask_user`（问答卡片）→ `message`（文本），与事件到达顺序无关；每次 content 增量更新后按此顺序稳定排序（同类型保持相对顺序，经 `ag-ui-adapter` 的 `sortContentItems` / `withSortedContent` 统一实现，历史适配通道复用）。
 - **MUST NOT** 组件内部向 `@/schemas/chat.ts` 的业务 `ChatMessage` 做反向耦合；业务↔组件消息同步由 pages 经 `onMessagesChange` 负责。
 
@@ -71,11 +78,17 @@
 
 ### 生命周期与发送
 
-- **MUST** `onMessageSend` → 经 `transformInput`（默认 identity）改写 → 构造 `RunAgentInput` + `runParameters` → 调 `agent.runAgent()`；`onStopGenerate` → `agent.abortRun()`，占位消息置 `status=cancelled`，`generating=false`。
-- **MUST** 订阅经 `agent.runAgent(parameters, subscriber)` 的 per-run subscriber 模式（ag-ui 官方推荐）消费事件；subscriber 生命周期与单次 run 绑定，无需挂载时 `agent.subscribe()`。
-- **MUST** 组件卸载时若仍在 running，调用 `agent.abortRun()` 中断当前 run，避免 setState on unmounted（per-run subscriber 随 run 中断自动停止回调）。
+- **MUST** `onMessageSend` → 经 `transformInput`（默认 identity）改写 → 构造 `RunAgentInput` + `runParameters` → 调 `agent.runAgent()`；`onStopGenerate` → `agent.abortRun()`（`POST /chat/stop`，协作式停止），占位消息置 `status=cancelled`，`generating=false`，并触发 `onRunFinished`（终态刷新，后端落库内容为准）。
+- **MUST** 事件消费经 `agent.runAgent(parameters, subscriber)` 的 per-run subscriber 模式；`runAgent` 的 Promise 解析于 **POST 受理**（两段式下 POST 仅是触发信号，ADR-006），run 的终态由事件驱动；POST 受理失败（如 `running` 态 422）→ reject → 占位消息置 `status=failed` 并上抛 `onError`。
+- **MUST** 组件挂载时调用 `agent.connect()` 打开该会话的 GET 通道（attach，含进行中 run 的事件流）；卸载时调用 `agent.dispose()` 关闭通道 + 清订阅者（**不** `POST /chat/stop`——run 继续后端执行，可刷新回来续接），避免 setState on unmounted。通道断线重连由 agent 层负责（指数退避重开）。
 - **MUST** `onMessagesChange`（半受控）/ `onChatsChange`（受控）在消息列表每次变更时触发。
 - **MUST NOT** `generating=true` 或 `runState='waiting'` 期间允许再次发起普通 `runAgent`（前端禁用发送，`AIChatInput` 显示停止按钮 / 禁用态）；`waiting` 态的答案只能经 ask_user 卡片提交（走 resume）。
+
+### 终态历史刷新（补充决策 4）
+
+- **MUST** 每次 run 进入终态（success / error / cancelled）后触发 `onRunFinished`，由 pages 拉取该会话历史做**权威刷新**（补齐断线丢失 delta、工具结果等后端落库内容）；`waiting`（ask_user 中断）是暂停态，**不触发**。
+- **MUST** 刷新数据经 `syncedMessages` 回灌：引用变化时，非受控模式**整体替换**内部 `chats`（受控模式由父组件自行回写 `chats`）；组件不直连 service（拉取编排在 pages/store，组件只发信号 + 收替换数据）。
+- **MUST** `syncedMessages` 仅按**引用变化**生效（pages 以 memo 稳定引用），避免无关状态更新误触发整体替换。
 
 ### Semi 原生 props 透传
 
@@ -113,10 +126,11 @@
 ## 边界条件
 
 - **agent 未传入**：`agent` 为 `FAiChatProps` 必填字段，类型层即强制；运行时不应出现空值场景。
-- **订阅异常 / 网络中断**：**MUST** 上抛 `onError`，占位消息置 `status=failed`，复位 `generating`，不残留 `in_progress`。
+- **通道断线 / 网络中断**：GET 通道断线由 agent 层重连（指数退避），**不**立即上抛 `onError`；断线期间错过的事件后端**不补发**，孤儿 delta/end（未收到对应 STARTED）经防御机制**静默丢弃**；真正的 run 失败（`RUN_ERROR` / POST 受理失败）才置 `status=failed` + 复位 `generating` + 上抛 `onError`。
+- **刷新发生在 running 态**：进行中 run 的增量不回显（孤儿事件静默丢弃）；run 终态的历史刷新（补充决策 4）或用户切回该会话（重挂载拉历史）后展示对齐后端。
 - **中断态（waiting）刷新恢复**：刷新页面后 `RUN_FINISHED` 事件丢失，**MUST** 经 pages 读取 `Conversation.status==='waiting'` 锁定输入框并提示；完整重建中断卡片留待后端确认刷新取 `interrupts` 接口后接入。
-- **未覆盖事件**（`STATE_*` / `ACTIVITY_*` / 多模态）：**MUST** 不报错，**SHOULD** 透传给 `onMessagesChange`/`onRunStateChange` 或忽略；不渲染。
-- **组件卸载时仍在 running**：**MUST** `unsubscribe()` 并视需要 `abortRun()`，避免 setState on unmounted。
+- **未覆盖事件**（`STATE_*` / `ACTIVITY_*` / 多模态 / RAW）：**MUST** 不报错，**SHOULD** 忽略；不渲染。
+- **组件卸载时仍在 running**：**MUST** `agent.dispose()`（关闭通道 + 清订阅者，不 POST stop），避免 setState on unmounted；run 继续后端执行，可刷新回来续接。
 - **类型收窄**：禁止 `as any` / `as unknown as` / `@ts-ignore`。
 
 ## 未覆盖（留待后续迭代）
@@ -124,5 +138,5 @@
 - `STATE_*` / `ACTIVITY_*` 的结构化渲染与共享状态同步。
 - ~~Human-in-the-Loop 中断交互（`Interrupt` / `resume`）~~（已由 [ADR-005](../decisions/005-ask-user-interrupt-resume.md) 落地，见「中断交互」）。
 - Generative UI、多模态（image/audio/video/document）内容渲染。
-- 断线重连、消息反馈（点赞/点踩/复制/删除/重置）业务落地。
+- ~~断线重连~~（已由 [ADR-006](../decisions/006-chat-transport-split.md) / `ChatAgent` 落地：指数退避重连 + 孤儿事件静默丢弃）；消息反馈（点赞/点踩/复制/删除/重置）业务落地。
 - 性能优化（增量渲染节流、虚拟列表）。
