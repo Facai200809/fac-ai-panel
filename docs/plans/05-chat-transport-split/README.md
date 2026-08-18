@@ -113,3 +113,11 @@ src/
 - 断线期间丢失的 delta 在**流式过程中**无法补齐（后端不重放）：依赖 `TEXT_MESSAGE_END` 若携带 `textMessageBuffer` 则兜底替换；run 终态后的历史拉取（补充决策 4）是最终收敛手段
 - 通道就绪握手超时（默认 5s）后的早期事件丢失由终态拉历史兜底；不引入「事件缓冲重放」复杂度
 - `runParameters.state`（openapi RunAgentInput 可空字段）前端不消费、不发送（后端当前也不消费，存储到 job.extra）
+
+## 修订记录
+
+| 日期 | 变更摘要 |
+|------|----------|
+| 2026-08-14 | 初次成稿：两段式传输（GET SSE 通道 + POST 仅发送）、自建 ChatAgent、移除 @ag-ui/client（与 ADR-006 同源） |
+| 2026-08-18 | 按 docs/external/openapi.yaml 定案修订：终态后不重连（通道就绪握手 + terminalReceived）、`POST /chat/stop` 停止语义区分（accepted/waiting_hint/noop）、ChatAcceptResponse/ChatStopInput/ChatStopResponse 字段对齐 openapi、草稿态通道守卫、messages 映射 AguiMessage 最小结构、runId 仅 hint |
+| 2026-08-18 | 计划复核：与 openapi.yaml 逐项核对（chat/stream 订阅就绪 RAW 事件与终态关流、chat/stop 幂等语义、chat 受理响应字段、RunAgentInput/AguiMessage/MessageRecord DTO、错误码 401/404/422），与 ADR-006 Accepted 及 spec/ 契约一致，可直接进入编码阶段 |
