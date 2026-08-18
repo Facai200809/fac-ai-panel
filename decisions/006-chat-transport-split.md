@@ -1,6 +1,6 @@
 # 006-chat-transport-split
 
-- 状态：Proposed
+- 状态：Accepted
 - 日期：2026-08-14
 - 关联：取代 [ADR-003](./003-real-backend-contract-adaptation.md) 决策#8（流式端点形态）；影响 [ADR-002](./002-semi-agui-chat-wrapper.md) §3（agent 类型来源）、[ADR-005](./005-ask-user-interrupt-resume.md) 传输描述（resume 语义不变，仅承载通道变化）
 
@@ -23,7 +23,7 @@
   - **调用时机**：① 切换历史聊天窗口时（attach 到该会话的事件流，含进行中 run）；② 新会话**首次发消息**时（先经 `/conversation/create` 建会话拿到 id，再打开通道，见下）。
   - **点「新建会话」按钮不触发任何后端调用**（仅本地草稿态），会话真正创建推迟到首条消息。
 - **新会话首条消息的三步串联**（时序固定）：`POST /conversation/create`（title/model 由前端补默认，ADR-003 #7 契约不变）→ 拿到 `conversation_id` 后打开 `GET /chat/stream` 通道 → `POST /chat` 发送消息。
-- **`POST /chat`**：请求参数与现行 `RunAgentInput` **完全一致**（含 run/resume 两种模式，见 ADR-005），响应为普通 JSON（不再 SSE 升级）；前端只把它当「受理/失败」信号，事件一律走 GET 通道。
+- **`POST /chat`**：请求参数与现行 `RunAgentInput` **完全一致**（含 run/resume 两种模式，见 ADR-005），响应为普通 JSON 受理确认 `ChatAcceptResponse`（`conversationId` / `jobId` / `status` 恒 `accepted` / `jobType` 取 `run`｜`resume`，openapi.yaml 已定案），不再 SSE 升级；前端只把它当「受理/失败」信号，事件一律走 GET 通道。
 
 ### 2. 事件词汇表沿用 ag-ui，`@ag-ui/core` 保留为类型依赖
 
@@ -59,7 +59,7 @@
 2. **项目早已自建事件层**：`FAiChat` 的状态机、adapter、渲染全部自研，`@ag-ui/client` 在本项目的实际贡献只有 `HttpAgent` 这一个类 + 一组类型；干掉它代价极小、收益直接（重连恢复自主权）。
 3. **刷新断流是本次改造的核心动因**：SSE 通道与 POST 解耦后，刷新 = 重开 GET 通道 attach 同一会话，进行中 run 的事件可续接——这正是 `HttpAgent` 永远给不了的能力（官方 resume 至今未进稳定版）。
 4. **类型与运行时分离最划算**：ag-ui 的价值在事件词汇表（与后端、历史消息、interrupt 结构对齐），不在那个 50 行的传输实现；留 `@ag-ui/core` 类型、换自研传输，是价值/成本比最高的切法。
-5. **「新建会话」本地化符合直觉**：点新建按钮不打后端，避免产生一堆空会话；真实创建推迟到首条消息（后端经空 `conversation_id` 隐式建），列表刷新时机后移到 run 终态/首条消息后。
+5. **「新建会话」本地化符合直觉**：点新建按钮不打后端，避免产生一堆空会话；真实创建推迟到首条消息（新会话先经 `/conversation/create` 显式创建，openapi.yaml 定案不支持空 `conversation_id` 隐式建会话），列表刷新时机后移到 run 终态/首条消息后。
 
 ## 正面后果
 
@@ -74,13 +74,14 @@
 - **自建 SSE 解析与通道管理**：→ 缓解：范围收敛在 agent 层一个模块（解析 SSE `data:` 行 + JSON.parse + 按事件类型分发），边界清晰可单测；`FAiChat` 状态机经保持 agent 表面不动。
 - **事件 buffer 累积从 client apply 层移入 adapter，hook 增量语义变化**（现状 `TEXT_MESSAGE_CONTENT` 回调收到的是不含当前 delta 的 buffer）：→ 缓解：自建分发按事件原始语义直接给 `delta`，由 adapter 自行累积，语义更直；同步调整 `use-ag-ui-chat.ts` 与其测试。
 - **`services/chat.ts` 构造点与集成测试需改造**（`HttpAgent` 移除）：→ 缓解：改动集中在 `createAgent` 与 `integration/chat-service.test.ts`，属一次性迁移。
-- **「新建会话」流程变化影响 store 契约**（`createConversation` 在 chat 主流程不再被调用，列表刷新时机后移）：→ 缓解：store 增加本地草稿态；`/conversation/create` 是否保留由后端确认（见待确认项）。
+- **「新建会话」流程变化影响 store 契约**（`createConversation` 在 chat 主流程不再被调用，列表刷新时机后移）：→ 缓解：store 增加本地草稿态；`/conversation/create` 经 openapi.yaml 确认保留（首条消息前显式调用建会话，见「待确认」#2 的时序）。
 - **终态拉历史多一次请求 + 整体替换展示**：→ 缓解：替换发生在终态（流式已停，无增量冲突），一次分页请求代价可接受；`waiting` 不触发避免 ask_user 卡片闪动；替换仅在 `syncedMessages` 引用变化时生效（页面 memo 稳定）。
 
-## 待确认（依赖后端，实现计划前需闭环）
+## 待确认（已闭环，2026-08-18 依据 docs/external/openapi.yaml）
 
-1. GET 通道**断线重连的补发语义**：是否支持 `Last-Event-ID` 或游标重放错过的增量（决定前端重连层的形态）。
-2. `POST /chat` 普通 JSON 响应体结构（受理确认 / run_id / 错误码）。
+1. **GET 通道断线重连的补发语义**：定案为**不补发**——`GET /chat/stream`「断线后可任意重订阅（窗口内事件不补发）」，不支持 `Last-Event-ID` / 游标重放。→ 维持 2026-08-18 补充决策：前端防御式增量模型，收到 delta/end 而此前未收到对应 start 时静默丢弃。
+2. **`POST /chat` 受理响应结构**：定案为 `ChatAcceptResponse`——`conversationId`（雪花 ID 字符串）/ `jobId`（入队 job ID，排障追踪句柄）/ `status`（恒 `accepted`，表示 job 已入队）/ `jobType`（`run`｜`resume`）。错误经 HTTP 状态码表达（401 未登录或无权、404 会话不存在、422 参数错误/运行中/有待答问题），前端据此做发送侧超时与重试。
+3. **协作式停止的后端承载**：定案为 `POST /chat/stop`（body = `threadId`）→ `ChatStopResponse.status` 取 `accepted`（已写入取消标志）/ `waiting_hint`（ask_user 挂起提示走 resume）/ `noop`（无运行中 run），幂等均 200——前端 `abortRun` 以此为承载，与 ADR-005 的 resume 语义衔接。
 
 ## 修订记录
 
@@ -88,3 +89,4 @@
 |------|----------|
 | 2026-08-14 | 初次建档：后端定案两段式传输（GET SSE 通道 + POST 仅发送），事件词汇表沿用 ag-ui；决策移除 `@ag-ui/client` 运行时依赖、保留 `@ag-ui/core` 类型，自建 ChatAgent 承载（Proposed，待评审） |
 | 2026-08-18 | 补充决策：断线重连后端不补发任何消息，前端防御机制——收到 delta/end 而之前未收到对应 start 时静默丢弃（start 建消息 / delta/end 按 id 查 messages，有则更新、无则丢弃）；新增决策 4：run 终态（success / error / cancelled）后拉取一次历史整体替换展示（waiting 不触发） |
+| 2026-08-18 | 待确认项按 docs/external/openapi.yaml 闭环：① GET /chat/stream 断线重订不补发（维持防御丢弃方案）；② POST /chat 受理响应定案 ChatAcceptResponse（conversationId/jobId/status 恒 accepted/jobType run\|resume），错误走 HTTP 状态码；③ abortRun 后端承载定案 POST /chat/stop（accepted/waiting_hint/noop 幂等）。同步修正理由 #5 与负面后果中与 openapi 冲突的表述（不支持空 conversation_id 隐式建会话；/conversation/create 确认保留）。状态 Proposed → Accepted |

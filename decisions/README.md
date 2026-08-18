@@ -11,7 +11,7 @@
 | 003 | [真实后端契约适配](./003-real-backend-contract-adaptation.md) | Accepted | 2026-08-11 | 数据层对齐 openapi（/api proxy / snake_case / 分页 / 历史消息已实现） |
 | 004 | [用户认证体系（JWT）](./004-user-authentication-jwt.md) | Accepted | 2026-08-11 | localStorage + axios 拦截器 + auth-store + RequireAuth 守卫 |
 | 005 | [ask_user 中断交互与 resume](./005-ask-user-interrupt-resume.md) | Accepted | 2026-08-12 | RUN_FINISHED.interrupts 驱动问答卡片 + resume 恢复 + 状态锁定 |
-| 006 | [chat 传输拆分与 @ag-ui/client 移除](./006-chat-transport-split.md) | Proposed | 2026-08-14 | GET 建 SSE 通道 + POST 仅发送，自建 agent，事件沿用 ag-ui |
+| 006 | [chat 传输拆分与 @ag-ui/client 移除](./006-chat-transport-split.md) | Accepted | 2026-08-18 | GET 建 SSE 通道 + POST 仅发送，自建 agent，后端契约已闭环 |
 
 ## 状态约定
 
