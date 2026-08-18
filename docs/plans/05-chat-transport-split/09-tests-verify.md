@@ -42,8 +42,12 @@ spec/f-ai-chat.md                           [改造] agent 表面 / delta 语义
 | 草稿态（threadId=null）惰性建会话 | 先调注入的 createConversation → 通道 URL 用新 id → 回调 onConversationCreated |
 | 草稿态 connect() | threadId=null 时 connect() 不发任何 GET 请求（通道守卫） |
 | POST 非 2xx | runAgent reject（Error） |
+| **POST 超时** | fetch 超时（AbortController abort）→ runAgent reject；**失败后 isRunning 复位 false、subscriber 清空**（后续 abortRun/发送守卫不误判） |
+| **建会话/开通道失败复位** | createConversation reject / 通道握手超时 → runAgent reject 且 isRunning=false（不残留活跃态） |
 | SSE 帧解析 | `data:` 行多行拼接；注释行（`: keepalive`）/空帧忽略；`id:`/`event:` 忽略 |
-| 订阅就绪 RAW 事件 | 忽略不分发，但作为通道 ready 信号 resolve |
+| **SSE 换行兼容** | `\r\n\r\n` 帧边界与 `\r` 行尾均正确解析（同 `\n\n` 场景） |
+| **SSE 非 JSON 帧容错** | data 载荷非 JSON → 忽略该帧不抛错、不打断流，后续合法帧正常分发 |
+| 订阅就绪 RAW 事件 | 忽略不分发，但作为通道 ready 信号 resolve（首帧即可，不依赖 JSON 解析成功） |
 | 事件分发 | 各类型归一化到 subscriber 对应回调；字段 typeof 守卫收窄 |
 | **TOOL_CALL_ARGS 累积** | START 记 name → 多段 ARGS delta 拼接 → END 时 JSON.parse 为完整 toolCallArgs 分发；**END 仅带 toolCallId（无内嵌 name/args）时仍拿到完整 name/args** |
 | **TOOL_CALL_ARGS 解析失败兜底** | 拼接结果非 JSON / 空串 → toolCallArgs 兜底 `{}`，不抛错不打断分发 |

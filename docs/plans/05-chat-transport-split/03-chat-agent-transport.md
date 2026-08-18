@@ -97,7 +97,10 @@ class ChatAgent implements ChatAgentSurface {
     // 3. await this.ensureChannel()                —— 通道未开则开；已断则先关再重开；
     //                                                 并等待 ready（订阅就绪 RAW 事件）后才继续
     // 4. 组装 RunAgentInput（messages 映射 AguiMessage 最小结构，见 buildRunAgentInput）并 POST /chat
+    //    POST 带 AbortController 超时（对齐 apis/base.ts axios 缺省 30s，见设计要点 15）
     // 5. POST 成功 → 返回受理响应；非 2xx → throw new Error(消息)
+    // 6. 任一步骤失败（建会话/开通道/POST 均可能）→ 复位 isRunning=false 并清 subscriber
+    //    （避免失败后残留活跃态；hook 侧 catch 已把占位消息置 failed，见步骤 06）
   }
 
   /**
@@ -177,8 +180,9 @@ class ChatAgent implements ChatAgentSurface {
     //   !resp.ok → throw new Error(`/chat/stream ${resp.status}`)
     //   reader 循环：
     //     buffer += decoder.decode(chunk, { stream: true })
-    //     while 帧边界存在（\n\n 分隔）→ 取一帧 → parseSseFrame(frame) → dispatch(event)
-    //     收到**首帧**（任意 data 帧，含订阅就绪 RAW 事件）→ 若 ready 未 resolve 则 resolve（通道就绪握手）
+    //     while 帧边界存在（\n\n 分隔，兼容 \r\n\r\n）→ 取一帧 → parseSseFrame(frame)
+    //       → data 载荷 JSON.parse → 失败（非 JSON 帧/注释帧）→ 忽略该帧继续（防御，不打断流）
+    //       → 收到**首帧**（任意 data 帧，含订阅就绪 RAW 事件）→ 若 ready 未 resolve 则 resolve（通道就绪握手）
     // } catch (e) {
     //   if (controller.signal.aborted || disposed) return                       // 正常关闭
     //   if (this.channel?.terminalReceived) return                              // 终态后 EOF，不重连
@@ -188,9 +192,12 @@ class ChatAgent implements ChatAgentSurface {
 
   // ── 私有：SSE 解析 ──
 
-  /** 解析单帧：只取 data: 行；忽略注释行（: keepalive）与 id:/event: 行；返回 data 载荷字符串或 null */
+  /**
+   * 解析单帧：只取 data: 行；忽略注释行（: keepalive）与 id:/event: 行；返回 data 载荷字符串或 null。
+   * 兼容 SSE 标准行分隔（\r\n 与 \n 均合法，按行 trim 掉尾部 \r）；多行 data 以 \n 拼接。
+   */
   private parseSseFrame(frame: string): string | null {
-    // 按行拆分 → filter(以 'data:' 开头) → slice(5).trimStart() → 多行 data 以 \n 拼接
+    // 按行拆分（兼容 \r\n / \n）→ filter(以 'data:' 开头) → slice(5).trimStart() → 多行 data 以 \n 拼接
     // 无 data 行（纯注释/心跳）→ null
   }
 
@@ -334,3 +341,5 @@ services/chat-agent.ts
 12. **工具参数在 agent 层累积（TOOL_CALL_ARGS）**：`@ag-ui/core@0.0.57` 协议中工具参数以 `TOOL_CALL_ARGS` 事件逐段 JSON 字符串 delta 到达，`TOOL_CALL_END` **仅保证 `toolCallId`**（不内嵌 name/args，name 来自 `TOOL_CALL_START`）。现状代码的完整 args 是 `@ag-ui/client` 内部累积后提供的——自建 ChatAgent 必须自行完成「START 记 name → ARGS 拼 delta → END 时 JSON.parse」三步，否则工具调用渲染拿到空参数。这与「文本 delta 直发给 hook」不冲突：文本需要逐字增量渲染，工具参数是整块 JSON、只需在 END 时刻完整即可。
 13. **`TOOL_CALL_ARGS` 不向 hook 分发**：参数片段对 UI 无中间价值（折叠面板只在 END 后展示完整参数），累积在 agent 层收口；`TOOL_CALL_CHUNK`（协议另一流的合并增量变体）归 default 忽略——后端若实际使用该变体，事件面会缺参数，届时以「工具参数缺失」为已知边界处理（见 README 已知边界），不提前为其建双通道。
 14. **`RUN_ERROR` 的 runId 可选、`STEP_*` 只有 stepName**：协议 `RunErrorEventSchema` 仅保证 message/code（runId 属 passthrough），`Step*EventSchema` 仅保证 stepName（无 stepId）——payload 按协议实际字段声明（步骤 01 已对齐），hook 的 runId 守卫对缺失 runId 的 RUN_ERROR 直接放行（`runId && …` 短路，见步骤 06），步骤渲染只用 stepName（现状 renderer 已是该形态）。
+15. **POST 发送侧超时与失败复位**：`POST /chat` 与 GET 通道是两条独立连接，POST 可能因网络/后端繁忙而长时间无响应——runAgent 的 fetch 需带 AbortController 超时（对齐 `apis/base.ts` axios 缺省 30s，超时后 abort 并 `throw new Error`），保证「受理失败」是可感知的、可上抛的（hook 置 failed，ADR-006 决策 1「发送侧超时与重试」）。任一步骤失败（建会话/开通道/POST）必须复位 `isRunning=false` + 清 subscriber，避免失败后残留活跃态导致后续 abortRun/发送守卫误判。
+16. **SSE 帧解析的防御性**：后端事件流是第三方（axum SSE + AG-UI 透传），帧分隔可能为 `\n\n` 或 `\r\n\r\n`，行尾可能带 `\r`，data 载荷可能偶发非 JSON（注释帧/心跳/透传未知格式）——解析器须：① 帧边界与行拆分兼容两种换行；② 只取 `data:` 行、忽略 `: ` 注释与 `id:`/`event:` 行；③ JSON.parse 失败时**忽略该帧不抛错、不打断流**（单帧容错，避免一个脏帧杀死整个通道）。ready 握手以「收到任意首帧」为准（订阅就绪 RAW 事件也是 data 帧），不依赖解析成功。

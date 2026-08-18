@@ -173,6 +173,7 @@ interface ChatStopResponse {
 ```
 
 > 注：prefix 匹配按文件路径，「src/services/chat.ts」不是「src/services/chat-agent.ts」的前缀，必须显式新增，否则 contract_sync 会漏检。
+> ⚠️ 这两条 entry 已在 fa1df5c 预置进 `.agents/pipeline.config.yaml`（与 spec/ 契约同期提交）——本步骤**只核对不新增**，确认条目存在且指向正确即可，避免重复追加。
 
 ---
 
