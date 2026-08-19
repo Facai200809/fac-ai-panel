@@ -125,6 +125,9 @@ const FAiChat: React.FC<FAiChatProps> = (props) => {
     onMessagesChange,
     onRunStateChange,
     onError,
+    // 终态历史刷新
+    onRunFinished,
+    syncedMessages,
     // 渲染
     renderers,
     emptyState,
@@ -148,6 +151,8 @@ const FAiChat: React.FC<FAiChatProps> = (props) => {
     onMessagesChange,
     onRunStateChange,
     onError,
+    onRunFinished,
+    syncedMessages,
   });
 
   // ── ask_user 提交 → 构造 ResumeEntry → resumeRun（ADR-005 §2）──

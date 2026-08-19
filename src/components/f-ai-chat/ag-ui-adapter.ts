@@ -5,8 +5,8 @@ import type {
   ContentItem,
   Message as SemiMessage,
 } from '@douyinfe/semi-ui/lib/es/aiChatDialogue';
-import type { Interrupt } from '@ag-ui/core';
-import type { AskUserMessage, ToolCallMessage } from '@/schemas/chat';
+import type { AgentInterrupt } from '@/schemas/agent';
+import type { AskUserMessage, ToolCallMessage, ToolCallMessageGroup } from '@/schemas/chat';
 
 // Semi ContentItem = Message.content 为数组时的元素类型
 type SemiContentItem = ContentItem;
@@ -57,19 +57,28 @@ function createUserMessage(text: string): SemiMessage {
 /**
  * 文本消息：将累积的 textMessageBuffer 包装为 Semi OutputMessage。
  * 由 TEXT_MESSAGE_CONTENT（增量）或 TEXT_MESSAGE_END（收尾）调用。
+ * messageId 仅运行时流式通道注入——作为防御机制的内容项查找键（Semi 原生类型不含 id，
+ * 经展开透传，宽松处理同 ask_user）；历史通道不传则不携带 id。
  */
-function buildTextContentItem(textBuffer: string): SemiContentItem {
+function buildTextContentItem(textBuffer: string, messageId?: string): SemiContentItem {
   return {
     type: 'message',
     role: 'assistant',
     content: [{ type: 'output_text', text: textBuffer }],
+    ...(messageId ? { id: messageId } : {}),
   };
 }
 
 /**
  * 工具调用：将 toolCall 追加到助手消息 content 中的最后一个 tool_call_group（无则新建）。
- * 由 TOOL_CALL_END 调用（完整参数已由 ag-ui 累积）。
+ * 由 TOOL_CALL_END 调用。按 toolCallId 幂等化：目标 group 的 children 已存在同名 id →
+ * 仅原位更新该子项（name/args），不重复追加——防御重连导致的重复 TOOL_CALL_END 事件。
  */
+// Semi ContentItem 联合类型未收录 tool_call_group（自定义内容类型），
+// 在适配层收窄为唯一转换点——强制 `as unknown as` 的逃逸收敛到此一处。
+function asContentItem(group: ToolCallMessageGroup): SemiContentItem {
+  return group as unknown as SemiContentItem;
+}
 function appendToolCallToGroup(
   message: SemiMessage,
   toolCallId: string,
@@ -93,16 +102,19 @@ function appendToolCallToGroup(
   }
   if (groupIndex === -1) {
     // 无已有 group → 新建
-    const groupItem: SemiContentItem = {
-      type: 'tool_call_group',
-      children: [newToolCall],
-    } as unknown as SemiContentItem;
-    return { ...message, content: [...prevContent, groupItem] };
+    return { ...message, content: [...prevContent, asContentItem({ type: 'tool_call_group', children: [newToolCall] })] };
   }
-  // 追加到已有 group 的 children
+  // 后续在同一次调用里重入已存在 → 原位更新
   const nextContent = prevContent.slice();
   const group = nextContent[groupIndex] as { type: string; children: ToolCallMessage[] };
-  nextContent[groupIndex] = { ...group, children: [...group.children, newToolCall] } as unknown as SemiContentItem;
+  const existingIndex = group.children.findIndex((tc) => tc.id === toolCallId);
+  if (existingIndex !== -1) {
+    const nextChildren = group.children.slice();
+    nextChildren[existingIndex] = newToolCall;
+    nextContent[groupIndex] = asContentItem({ type: 'tool_call_group', children: nextChildren });
+    return { ...message, content: nextContent };
+  }
+  nextContent[groupIndex] = asContentItem({ type: 'tool_call_group', children: [...group.children, newToolCall] });
   return { ...message, content: nextContent };
 }
 
@@ -124,7 +136,7 @@ function withToolCallResultInGroup(
       const nextChildren = group.children.map((tc) =>
         tc.id === toolCallId ? { ...tc, result, is_error: isError } : tc,
       );
-      return { ...group, children: nextChildren } as unknown as SemiContentItem;
+      return asContentItem({ type: 'tool_call_group', children: nextChildren });
     }
     return item;
   });
@@ -134,11 +146,13 @@ function withToolCallResultInGroup(
 /**
  * 思考块：将累积的 reasoningMessageBuffer 包装为 Semi Reasoning。
  * 由 REASONING_MESSAGE_CONTENT（增量）或 REASONING_MESSAGE_END（收尾）调用。
+ * messageId 语义同 buildTextContentItem（仅运行时通道注入，作防御查找键）。
  */
-function buildReasoningContentItem(reasoningBuffer: string): SemiContentItem {
+function buildReasoningContentItem(reasoningBuffer: string, messageId?: string): SemiContentItem {
   return {
     type: 'reasoning',
     content: [{ type: 'output_text', text: reasoningBuffer }],
+    ...(messageId ? { id: messageId } : {}),
   };
 }
 
@@ -238,7 +252,7 @@ function withStatus(message: SemiMessage, status: string): SemiMessage {
  * 通道二（运行时）专用——不带 result（后续 TOOL_CALL_RESULT 事件回填）。
  * metadata 是后端透传的 tool_use 完整参数，逐字段 typeof 守卫提取，避免不安全断言。
  */
-function interruptToAskUserMessage(interrupt: Interrupt): AskUserMessage {
+function interruptToAskUserMessage(interrupt: AgentInterrupt): AskUserMessage {
   const meta = interrupt.metadata;
   return {
     id: interrupt.id,
@@ -261,8 +275,47 @@ function interruptToAskUserMessage(interrupt: Interrupt): AskUserMessage {
  * 类型守卫：判断 interrupt 是否为 ask_user 类型（reason=input_required）。
  * reason=tool_call 是 Hook Suspend（本批不处理）。
  */
-function isAskUserInterrupt(interrupt: Interrupt): boolean {
+function isAskUserInterrupt(interrupt: AgentInterrupt): boolean {
   return interrupt.reason === 'input_required';
+}
+
+// ════════════════════════════════════════════
+// 按 messageId 查找 / 替换（防御机制核心原语，ADR-006 补充决策）
+// ════════════════════════════════════════════
+
+/**
+ * 在 chats 列表中查找「content 含指定 messageId 内容项」的助手消息。
+ * 找不到返回 undefined → 调用方静默丢弃（孤儿 delta/end：未收到过对应 start，不补发不报错）。
+ */
+function findMessageWithContentItem(
+  chats: SemiMessage[],
+  messageId: string,
+): SemiMessage | undefined {
+  return chats.find(
+    (m) =>
+      Array.isArray(m.content) &&
+      (m.content as SemiContentItem[]).some((item) => item?.id === messageId),
+  );
+}
+
+/**
+ * 在助手消息 content 中按 messageId 替换内容项（文本/思考增量更新）。
+ * 未找到则追加新项（STARTED 幂等兜底）；随后调用方经 withSortedContent 保持展示顺序。
+ */
+function replaceContentItemById(
+  message: SemiMessage,
+  messageId: string,
+  newItem: SemiContentItem,
+): SemiMessage {
+  const content = Array.isArray(message.content) ? (message.content as SemiContentItem[]) : [];
+  const idx = content.findIndex((item) => item?.id === messageId);
+  if (idx === -1) {
+    // 兜底追加（如孤立的 END 携带 buffer 且未建过内容项）
+    return { ...message, content: [...content, newItem] };
+  }
+  const next = content.slice();
+  next[idx] = newItem;
+  return { ...message, content: next };
 }
 
 // ════════════════════════════════════════════
@@ -284,6 +337,8 @@ export {
   withSortedContent,
   interruptToAskUserMessage,
   isAskUserInterrupt,
+  findMessageWithContentItem,
+  replaceContentItemById,
 };
 
 // 类型导出（供 hook 使用）

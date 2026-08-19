@@ -1,9 +1,12 @@
 // use-ag-ui-chat.ts
-// 内部 hook：封装 ag-ui 事件订阅 → Semi chats 状态机。
-// 管理消息列表、generating、runState，暴露 sendMessage / stopGenerate。
+// 内部 hook：封装两段式事件订阅（ChatAgent subscriber）→ Semi chats 状态机（防御式增量模型）。
+// 管理消息列表、generating、runState，暴露 sendMessage / stopGenerate / resumeRun。
 // 支持半受控（initialMessages）与完全受控（controlledChats + onChatsChange）两种模式。
+// 防御机制（ADR-006 补充决策）：delta/END 一律先按 messageId 在 chats 中查找命中项，
+// 未命中（未收到过对应 START，多见于断线重连后孤儿增量）→ 静默丢弃，不报错不建脏数据。
 import { useState, useRef, useCallback, useEffect } from 'react';
-import type { AbstractAgent, AgentSubscriber, Message, RunAgentParameters } from '@ag-ui/client';
+import type { AgentSubscriber, AgentMessage, RunAgentParameters } from '@/schemas/agent';
+import type { ChatAgentSurface } from '@/schemas/agent';
 import type { AIChatDialogueProps } from '@douyinfe/semi-ui/lib/es/aiChatDialogue/interface';
 
 import type { AgUiChatRunState, StepRenderProps } from './types';
@@ -16,11 +19,12 @@ import {
   appendToolCallToGroup,
   withToolCallResultInGroup,
   buildReasoningContentItem,
-  replaceLastContentItemOfType,
   withStatus,
   withSortedContent,
   interruptToAskUserMessage,
   isAskUserInterrupt,
+  findMessageWithContentItem,
+  replaceContentItemById,
 } from './ag-ui-adapter';
 import type { SemiContentItem } from './ag-ui-adapter';
 
@@ -32,20 +36,30 @@ import type { SemiContentItem } from './ag-ui-adapter';
 type SemiChats = AIChatDialogueProps['chats'];
 
 interface UseAgUiChatParams {
-  agent: AbstractAgent;
+  agent: ChatAgentSurface;
   /** 完全受控模式：传入则组件不自管 chats，所有变更经 onChatsChange 上抛 */
   controlledChats?: SemiChats;
   onChatsChange?: (chats: SemiChats) => void;
   /** 半受控模式初始消息 */
   initialMessages?: SemiChats;
-  /** 发送前改写 ag-ui messages 数组（可加 system prompt / 附加上下文 / 改写文本），默认 identity */
-  transformInput?: (messages: Message[]) => Message[];
+  /** 发送前改写 agent.messages 数组（可加 system prompt / 附加上下文 / 改写文本），默认 identity */
+  transformInput?: (messages: AgentMessage[]) => AgentMessage[];
   runParameters?: RunAgentParameters;
   /**
    * 当前会话状态（后端 source of truth）。
    * 用于刷新恢复场景：RUN_FINISHED 事件丢失时，根据 status='waiting' 同步 runState。
    */
   conversationStatus?: ConversationStatus;
+  /**
+   * run 终态（success / error / cancelled）回调：pages 据此拉取该会话历史做权威刷新（补充决策 4）。
+   * waiting（ask_user 中断，pause 非 end）不触发；POST 受理失败（run 未开始）也不触发。
+   */
+  onRunFinished?: () => void;
+  /**
+   * 外部历史同步：run 终态后 pages 适配的后端消息。
+   * 引用变化时非受控模式整体替换内部 chats（终态已停流，无增量冲突）。
+   */
+  syncedMessages?: SemiChats;
   /** 钩子 */
   onMessagesChange?: (messages: SemiChats) => void;
   onRunStateChange?: (state: AgUiChatRunState) => void;
@@ -70,7 +84,7 @@ interface UseAgUiChatReturn {
 // ════════════════════════════════════════════
 
 /**
- * ag-ui 事件 → Semi chats 状态机 hook。
+ * 两段式事件 → Semi chats 状态机 hook。
  * 内部使用，不对外导出（仅 index.tsx 使用）。
  */
 function useAgUiChat(params: UseAgUiChatParams): UseAgUiChatReturn {
@@ -82,6 +96,8 @@ function useAgUiChat(params: UseAgUiChatParams): UseAgUiChatReturn {
     transformInput,
     runParameters,
     conversationStatus,
+    onRunFinished,
+    syncedMessages,
     onMessagesChange,
     onRunStateChange,
     onError,
@@ -97,8 +113,14 @@ function useAgUiChat(params: UseAgUiChatParams): UseAgUiChatReturn {
     conversationStatus === 'waiting' ? 'waiting' : 'idle',
   );
 
-  // 当前助手占位消息 ID（RUN_STARTED 追加，后续事件更新此消息）
+  // ── 内部运行上下文 refs（run 级，POST 受理 / 终态时重置）──
+  // 当前活跃 run（runId 守卫：防止重连后上一 run 的迟到收尾错误复位本轮状态）
+  const activeRunIdRef = useRef<string | null>(null);
+  // 当前回合助手占位消息 ID（RUN_STARTED / 乐观插入时确立，终态后清空）
   const assistantMessageIdRef = useRef<string | null>(null);
+  // text / reasoning 增量 buffer（messageId → 累计文本；CONTENT 给原始 delta，累积职责在此）
+  const textBuffersRef = useRef<Map<string, string>>(new Map());
+  const reasoningBuffersRef = useRef<Map<string, string>>(new Map());
 
   // 步骤列表（STEP_STARTED 推入，STEP_FINISHED 标记完成）
   const [steps, setSteps] = useState<StepRenderProps[]>([]);
@@ -137,140 +159,54 @@ function useAgUiChat(params: UseAgUiChatParams): UseAgUiChatReturn {
     [onRunStateChange],
   );
 
+  /** 确保存在当前回合助手占位消息（RUN_STARTED 丢失时兜底，如断线重连后孤儿 START） */
+  const ensureAssistantMessage = useCallback(() => {
+    if (assistantMessageIdRef.current) return;
+    const placeholder = createAssistantPlaceholder();
+    assistantMessageIdRef.current = placeholder.id;
+    updateChats((prev) => [...prev, placeholder]);
+  }, [updateChats]);
+
+  /** 清空当前 run 上下文（终态 / 停止 / POST 失败后调用） */
+  const resetRunContext = useCallback(() => {
+    activeRunIdRef.current = null;
+    assistantMessageIdRef.current = null;
+    textBuffersRef.current.clear();
+    reasoningBuffersRef.current.clear();
+  }, []);
+
   // ── AgentSubscriber 构建 ──
 
   /**
    * 构建 AgentSubscriber，在 runAgent 调用时传入。
-   * 每个回调将事件经 adapter 转换后更新 chats。
+   * 每个回调将事件经 adapter 转换后更新 chats；增量事件走「按 messageId 查找 → 未命中静默丢弃」防御路径。
    */
   const buildSubscriber = useCallback((): AgentSubscriber => {
     return {
-      // 运行开始：若尚未乐观插入占位消息（sendMessage/resumeRun 已插入）则追加助手占位消息
-      onRunStartedEvent() {
-        if (!assistantMessageIdRef.current) {
-          const placeholder = createAssistantPlaceholder();
-          assistantMessageIdRef.current = placeholder.id;
-          updateChats((prev) => [...prev, placeholder]);
-        }
+      // 运行开始：确立活跃 runId + 助手占位消息
+      onRunStartedEvent({ runId }) {
+        activeRunIdRef.current = runId;
+        ensureAssistantMessage();
         setGenerating(true);
         updateRunState('running');
       },
 
-      // 文本增量：更新占位消息的文本块（增量替换，保证一条消息内只有一个文本块）。
-      // 注意：ag-ui 的 TEXT_MESSAGE_CONTENT 回调收到的是「不含当前 delta」的 buffer（delta 在回调返回后才由 client 追加），
-      // 最后一段 delta 只会在 TEXT_MESSAGE_END 中以完整 buffer 送达，故必须处理 END 事件补全。
-      onTextMessageContentEvent({ textMessageBuffer }) {
+      // 运行完成：占位消息置 completed，按 outcome 分支（interrupt → waiting；success → idle + onRunFinished）
+      onRunFinishedEvent({ runId, outcome }) {
+        if (runId && activeRunIdRef.current && runId !== activeRunIdRef.current) return; // runId 守卫
         const msgId = assistantMessageIdRef.current;
-        if (!msgId) return;
-        const newItem = buildTextContentItem(textMessageBuffer);
-        updateChats((prev) =>
-          prev.map((m) =>
-            m.id === msgId
-              ? withSortedContent(replaceLastContentItemOfType(m, 'message', newItem))
-              : m,
-          ),
-        );
-      },
-
-      // 文本收尾：TEXT_MESSAGE_END 携带最终完整 buffer，补上最后一段 delta
-      onTextMessageEndEvent({ textMessageBuffer }) {
-        const msgId = assistantMessageIdRef.current;
-        if (!msgId) return;
-        const newItem = buildTextContentItem(textMessageBuffer);
-        updateChats((prev) =>
-          prev.map((m) =>
-            m.id === msgId
-              ? withSortedContent(replaceLastContentItemOfType(m, 'message', newItem))
-              : m,
-          ),
-        );
-      },
-
-      // 工具调用结束：追加到 tool_call_group
-      onToolCallEndEvent({ event, toolCallName, toolCallArgs }) {
-        const msgId = assistantMessageIdRef.current;
-        if (!msgId) return;
-        const toolCallId = event.toolCallId;
-        updateChats((prev) =>
-          prev.map((m) =>
-            m.id === msgId
-              ? withSortedContent(appendToolCallToGroup(m, toolCallId, toolCallName, toolCallArgs))
-              : m,
-          ),
-        );
-      },
-
-      // 工具结果：更新 tool_call_group.children 或 ask_user 的 result
-      onToolCallResultEvent({ event }) {
-        const msgId = assistantMessageIdRef.current;
-        if (!msgId) return;
-        const { toolCallId, content: result } = event;
-        updateChats((prev) =>
-          prev.map((m) => {
-            if (m.id !== msgId || !Array.isArray(m.content)) return m;
-            // tool_call_group：在 children 中匹配
-            const updated = withToolCallResultInGroup(m, toolCallId, result, false);
-            // ask_user（中断卡片，ADR-005 §1）
-            const content = updated.content as SemiContentItem[];
-            const nextContent = content.map((item) => {
-              if (item.type === 'ask_user' && 'id' in item && item.id === toolCallId) {
-                return { ...item, result };
-              }
-              return item;
-            });
-            return { ...updated, content: nextContent };
-          }),
-        );
-      },
-
-      // 思考增量：更新 Reasoning 块（同样滞后一个 delta，见文本处理注释）
-      onReasoningMessageContentEvent({ reasoningMessageBuffer }) {
-        const msgId = assistantMessageIdRef.current;
-        if (!msgId) return;
-        const newItem = buildReasoningContentItem(reasoningMessageBuffer);
-        updateChats((prev) =>
-          prev.map((m) =>
-            m.id === msgId
-              ? withSortedContent(replaceLastContentItemOfType(m, 'reasoning', newItem))
-              : m,
-          ),
-        );
-      },
-
-      // 思考收尾：REASONING_MESSAGE_END 携带最终完整 buffer，补上最后一段 delta
-      onReasoningMessageEndEvent({ reasoningMessageBuffer }) {
-        const msgId = assistantMessageIdRef.current;
-        if (!msgId) return;
-        const newItem = buildReasoningContentItem(reasoningMessageBuffer);
-        updateChats((prev) =>
-          prev.map((m) =>
-            m.id === msgId
-              ? withSortedContent(replaceLastContentItemOfType(m, 'reasoning', newItem))
-              : m,
-          ),
-        );
-      },
-
-      // 运行完成：占位消息置 completed，按 outcome 分支处理 interrupt（ADR-005 §1）
-      onRunFinishedEvent(params) {
-        const msgId = assistantMessageIdRef.current;
-
-        // 占位消息置 completed（无论 success 还是 interrupt）
         if (msgId) {
-          updateChats((prev) =>
-            prev.map((m) => (m.id === msgId ? withStatus(m, 'completed') : m)),
-          );
+          updateChats((prev) => prev.map((m) => (m.id === msgId ? withStatus(m, 'completed') : m)));
         }
         setGenerating(false);
 
-        if (params.outcome === 'interrupt') {
+        if (outcome.type === 'interrupt') {
           // ── interrupt 分支：进入 waiting，映射 AskUserMessage ──
           updateRunState('waiting');
-          const askUserMsgs = (params.interrupts ?? [])
+          const askUserMsgs = (outcome.interrupts ?? [])
             .filter(isAskUserInterrupt)
             .map(interruptToAskUserMessage);
           if (askUserMsgs.length > 0 && msgId) {
-            // 追加 AskUserMessage 到当前占位消息的 content（排序后展示在文本之前）
             updateChats((prev) =>
               prev.map((m) => {
                 if (m.id !== msgId) return m;
@@ -280,54 +216,220 @@ function useAgUiChat(params: UseAgUiChatParams): UseAgUiChatReturn {
             );
           }
         } else {
-          // ── success 分支：回到 idle ──
+          // ── success 分支：回到 idle，通知 pages 拉历史刷新 ──
           updateRunState('idle');
+          onRunFinished?.();
         }
-        assistantMessageIdRef.current = null;
+        resetRunContext();
       },
 
-      // 运行出错：占位消息置 failed，上抛 onError
-      onRunErrorEvent({ event }) {
+      // 运行出错：占位消息置 failed，上抛 onError，并通知 pages 拉历史（backend 可能已落库部分内容）
+      onRunErrorEvent({ runId, message }) {
+        if (runId && activeRunIdRef.current && runId !== activeRunIdRef.current) return; // runId 守卫
         const msgId = assistantMessageIdRef.current;
         if (msgId) {
-          updateChats((prev) =>
-            prev.map((m) => (m.id === msgId ? withStatus(m, 'failed') : m)),
-          );
+          updateChats((prev) => prev.map((m) => (m.id === msgId ? withStatus(m, 'failed') : m)));
         }
         setGenerating(false);
-        const err = new Error(event.message ?? 'Run failed');
-        onError?.(err);
+        onError?.(new Error(message ?? 'Run failed'));
         updateRunState('error');
-        assistantMessageIdRef.current = null;
+        onRunFinished?.();
+        resetRunContext();
+      },
+
+      // 文本 STARTED：建内容项（携带 messageId 作查找键）
+      onTextMessageStartedEvent({ messageId }) {
+        ensureAssistantMessage(); // RUN_STARTED 可能已丢（断线）→ 兜底建助手消息
+        const msgId = assistantMessageIdRef.current;
+        if (!msgId) return;
+        if (!textBuffersRef.current.has(messageId)) textBuffersRef.current.set(messageId, '');
+        updateChats((prev) =>
+          prev.map((m) =>
+            m.id === msgId
+              ? withSortedContent(replaceContentItemById(m, messageId, buildTextContentItem('', messageId)))
+              : m,
+          ),
+        );
+      },
+
+      // 文本 delta：按 messageId 查找命中项，未找到（孤儿 delta）→ 静默丢弃
+      onTextMessageContentEvent({ messageId, delta }) {
+        const holder = findMessageWithContentItem(chatsRef.current ?? [], messageId);
+        if (!holder) return; // 未收到过对应 START → 丢弃
+        const next = (textBuffersRef.current.get(messageId) ?? '') + delta;
+        textBuffersRef.current.set(messageId, next);
+        updateChats((prev) =>
+          prev.map((m) =>
+            m.id === holder.id
+              ? withSortedContent(replaceContentItemById(m, messageId, buildTextContentItem(next, messageId)))
+              : m,
+          ),
+        );
+      },
+
+      // 文本 END：收尾（缓冲兜底替换；断线丢失的 delta 由后端携带的完整 buffer 部分补救）
+      onTextMessageEndEvent({ messageId, textMessageBuffer }) {
+        const holder = findMessageWithContentItem(chatsRef.current ?? [], messageId);
+        if (!holder) return; // 静默丢弃
+        const final = textMessageBuffer ?? textBuffersRef.current.get(messageId) ?? '';
+        textBuffersRef.current.delete(messageId);
+        updateChats((prev) =>
+          prev.map((m) =>
+            m.id === holder.id
+              ? withSortedContent(replaceContentItemById(m, messageId, buildTextContentItem(final, messageId)))
+              : m,
+          ),
+        );
+      },
+
+      // 思考 STARTED：同文本 STARTED（reasoningBuffersRef + buildReasoningContentItem）
+      onReasoningMessageStartedEvent({ messageId }) {
+        ensureAssistantMessage();
+        const msgId = assistantMessageIdRef.current;
+        if (!msgId) return;
+        if (!reasoningBuffersRef.current.has(messageId)) reasoningBuffersRef.current.set(messageId, '');
+        updateChats((prev) =>
+          prev.map((m) =>
+            m.id === msgId
+              ? withSortedContent(replaceContentItemById(m, messageId, buildReasoningContentItem('', messageId)))
+              : m,
+          ),
+        );
+      },
+
+      // 思考 delta：同文本 delta
+      onReasoningMessageContentEvent({ messageId, delta }) {
+        const holder = findMessageWithContentItem(chatsRef.current ?? [], messageId);
+        if (!holder) return;
+        const next = (reasoningBuffersRef.current.get(messageId) ?? '') + delta;
+        reasoningBuffersRef.current.set(messageId, next);
+        updateChats((prev) =>
+          prev.map((m) =>
+            m.id === holder.id
+              ? withSortedContent(replaceContentItemById(m, messageId, buildReasoningContentItem(next, messageId)))
+              : m,
+          ),
+        );
+      },
+
+      // 思考 END：同文本 END
+      onReasoningMessageEndEvent({ messageId, reasoningMessageBuffer }) {
+        const holder = findMessageWithContentItem(chatsRef.current ?? [], messageId);
+        if (!holder) return;
+        const final = reasoningMessageBuffer ?? reasoningBuffersRef.current.get(messageId) ?? '';
+        reasoningBuffersRef.current.delete(messageId);
+        updateChats((prev) =>
+          prev.map((m) =>
+            m.id === holder.id
+              ? withSortedContent(replaceContentItemById(m, messageId, buildReasoningContentItem(final, messageId)))
+              : m,
+          ),
+        );
+      },
+
+      // 工具调用结束：追加到当前回合的 tool_call_group（appendToolCallToGroup 已按 toolCallId 幂等化）
+      onToolCallEndEvent({ toolCallId, toolCallName, toolCallArgs }) {
+        const msgId = assistantMessageIdRef.current;
+        if (!msgId) return; // 无活跃回合 → 丢弃（含孤儿 TOOL_CALL_END）
+        updateChats((prev) =>
+          prev.map((m) =>
+            m.id === msgId
+              ? withSortedContent(appendToolCallToGroup(m, toolCallId, toolCallName, toolCallArgs))
+              : m,
+          ),
+        );
+      },
+
+      // 工具结果：在 chats 中找含 toolCallId（tool_call / ask_user）的消息 → 无则静默丢弃。
+      // tool_call 嵌在 tool_call_group.children、ask_user 为顶层 item，需同时扫描两者。
+      onToolCallResultEvent({ toolCallId, content, isError }) {
+        const holder = (chatsRef.current ?? []).find((m) => {
+          if (!Array.isArray(m.content)) return false;
+          return (m.content as SemiContentItem[]).some((item) => {
+            if (item?.id === toolCallId) return true; // 顶层（ask_user）
+            if (item?.type === 'tool_call_group' && 'children' in item) {
+              return (item as { children: Array<{ id: string }> }).children.some((c) => c.id === toolCallId);
+            }
+            return false;
+          });
+        });
+        if (!holder) return;
+        updateChats((prev) =>
+          prev.map((m) => {
+            if (m.id !== holder.id || !Array.isArray(m.content)) return m;
+            // tool_call_group：在 children 中匹配并回填 result + is_error
+            const updated = withToolCallResultInGroup(m, toolCallId, content, isError === true);
+            // ask_user（中断卡片，ADR-005 §1）：回填 result
+            const contentItems = updated.content as SemiContentItem[];
+            const nextContent = contentItems.map((item) => {
+              if (item.type === 'ask_user' && 'id' in item && item.id === toolCallId) {
+                return { ...item, result: content };
+              }
+              return item;
+            });
+            return { ...updated, content: nextContent };
+          }),
+        );
       },
 
       // 步骤开始：推入活跃步骤
-      onStepStartedEvent({ event }) {
-        const stepName = 'stepName' in event ? event.stepName : '步骤';
-        setSteps((prev) => [...prev, { stepName, isActive: true }]);
+      onStepStartedEvent({ stepName }) {
+        setSteps((prev) => [...prev, { stepName: stepName ?? '步骤', isActive: true }]);
       },
 
       // 步骤完成：标记对应步骤为非活跃
-      onStepFinishedEvent({ event }) {
-        const stepName = 'stepName' in event ? event.stepName : undefined;
+      onStepFinishedEvent({ stepName }) {
+        if (!stepName) return;
         setSteps((prev) =>
-          prev.map((s) =>
-            stepName && s.stepName === stepName ? { ...s, isActive: false } : s,
-          ),
+          prev.map((s) => (s.stepName === stepName ? { ...s, isActive: false } : s)),
         );
       },
       // STATE_* / ACTIVITY_* / 其他事件：v1 不渲染（不报错）
     };
-  }, [updateChats, updateRunState, onError]);
+  }, [updateChats, updateRunState, onError, onRunFinished, ensureAssistantMessage, resetRunContext]);
+
+  // ── 生命周期 ──
+
+  // 挂载：attach 通道（打开该会话事件流，含进行中 run；切会话经 key 重挂载 = 新 agent = 新通道）。
+  // 卸载：dispose() 关闭通道 + 清 subscriber（不 POST stop，run 继续后端执行，用户可刷新回来）。
+  useEffect(() => {
+    agent.connect();
+    return () => {
+      agent.dispose();
+    };
+  }, [agent]);
+
+  // ── 外部历史同步（补充决策 4）──
+  // prop 引用变化 → 非受控模式整体替换内部 chats。仅当「流式已停」（!generating）时才替换：
+  // - 终态（success/error/cancelled）后 pages 拉历史 → generating=false → 允许替换；
+  // - 流式过程中（generating=true）即使 syncedMessages 引用变化（如草稿惰性建会话时
+  //   registerConversation 重置 store.messages 引发的新引用）也跳过，保住正在流式的展示（ADR-006 不变量）。
+  // 采用 React「prop 变化时调整 state」渲染期模式：渲染期间 setState，React 立即丢弃本次输出并重渲染，
+  // 规避 effect 内 setState 引发的级联渲染（react-hooks/set-state-in-effect）。
+  // 不能在此写 chatRef/其它 ref（lint 禁止渲染期访问 ref）——chatsRef 由下方「每次渲染同步」effect 兜底。
+  const [prevSyncedMessages, setPrevSyncedMessages] = useState<SemiChats | undefined>(syncedMessages);
+  const syncedJustChanged =
+    syncedMessages && !isControlled && !generating && syncedMessages !== prevSyncedMessages;
+  if (syncedJustChanged) {
+    setPrevSyncedMessages(syncedMessages);
+    setInternalChats(syncedMessages);
+  }
+
+  // 同步替换的观测回调（外部副作用 → 放 effect，不在渲染期调用父组件回调；由 syncedJustChanged 一次性触发）
+  useEffect(() => {
+    if (syncedJustChanged) {
+      onMessagesChange?.(syncedMessages);
+    }
+  }, [syncedJustChanged, syncedMessages, onMessagesChange]);
 
   // ── 动作 ──
 
   /**
-   * 发送消息：追加用户消息 → runAgent。
+   * 发送消息：追加用户消息 → runAgent（POST 仅「受理/失败」信号，主动 prompt 后走事件驱动终态）。
    *
-   * ag-ui 机制：用户输入先 push 到 agent.messages；runAgent 内部 prepareRunAgentInput
-   * 会自动从 agent.messages 组装完整 RunAgentInput（含自动生成的 runId/threadId/state）。
+   * 用户输入先 push 到 agent.messages；ChatAgent 组装 RunAgentInput 时自动带上 threadId + messages。
    * runParameters 只承载 tools/context/forwardedProps/resume 等运行参数。
+   * POST 受理失败（422 running/waiting 等非法请求，无事件回补）→ catch 中手动把占位消息置 failed。
    */
   const sendMessage = useCallback(
     async (text: string) => {
@@ -337,8 +439,8 @@ function useAgUiChat(params: UseAgUiChatParams): UseAgUiChatReturn {
       const userMsg = createUserMessage(text);
       updateChats((prev) => [...prev, userMsg]);
 
-      // 2. 构造 ag-ui user Message 并加入 agent（供 runAgent 内部组装 RunAgentInput）
-      const agUserMessage: Message = {
+      // 2. 构造 user AgentMessage 并加入 agent（供 ChatAgent 组装 RunAgentInput）
+      const agentUserMessage: AgentMessage = {
         id: generateMessageId(),
         role: 'user',
         content: text,
@@ -346,22 +448,20 @@ function useAgUiChat(params: UseAgUiChatParams): UseAgUiChatReturn {
 
       if (transformInput) {
         // transformInput 作用于 messages 数组：可追加 system prompt / 改写文本 / 附加上下文
-        const transformedMessages = transformInput([...agent.messages, agUserMessage]);
+        const transformedMessages = transformInput([...agent.messages, agentUserMessage]);
         agent.setMessages(transformedMessages);
       } else {
-        agent.addMessage(agUserMessage);
+        agent.addMessage(agentUserMessage);
       }
 
       // ── 乐观更新：立即插入占位消息 + 进入 generating / running，不等后端 RUN_STARTED ──
-      // 占位消息先于 RUN_STARTED 出现（loading 气泡立即展示）；RUN_STARTED 检测到已有占位后不再重复插入。
-      // 同时驱动主输入框立即清空（Semi clearContentOnGenerating）+ loading/stop 交互，消除「回车后几秒无反馈」的卡顿感。
       const placeholder = createAssistantPlaceholder();
       assistantMessageIdRef.current = placeholder.id;
       updateChats((prev) => [...prev, placeholder]);
       setGenerating(true);
       updateRunState('running');
 
-      // 3. 构建 subscriber 并发起 run（runParameters 可选，含 tools/context/resume）
+      // 3. 构建 subscriber 并发起 run（解析于 POST 受理；终态由通道事件驱动）
       const subscriber = buildSubscriber();
       try {
         await agent.runAgent(runParameters ?? {}, subscriber);
@@ -370,6 +470,12 @@ function useAgUiChat(params: UseAgUiChatParams): UseAgUiChatReturn {
         onError?.(error);
         updateRunState('error');
         setGenerating(false);
+        // POST 失败后无事件回补 → 手动把占位消息置 failed，避免残留 in_progress
+        const msgId = assistantMessageIdRef.current;
+        if (msgId) {
+          updateChats((prev) => prev.map((m) => (m.id === msgId ? withStatus(m, 'failed') : m)));
+        }
+        resetRunContext();
       }
     },
     [
@@ -382,6 +488,7 @@ function useAgUiChat(params: UseAgUiChatParams): UseAgUiChatReturn {
       updateChats,
       onError,
       updateRunState,
+      resetRunContext,
     ],
   );
 
@@ -397,8 +504,6 @@ function useAgUiChat(params: UseAgUiChatParams): UseAgUiChatReturn {
       }
 
       // ── 乐观回填：将 entries 答案写入 chats 中对应的 AskUserMessage.result ──
-      // 使 AskUserCard 立即变「已选态」（disabled，展示已填内容），不再依赖后续 TOOL_CALL_RESULT 事件驱动，
-      // 防止手快用户在等待期间重复提交。multi_select 的 string[] 用 JSON.stringify 落库（卡片解析兼容）。
       updateChats((prev) =>
         prev.map((m) => {
           if (!Array.isArray(m.content)) return m;
@@ -416,7 +521,6 @@ function useAgUiChat(params: UseAgUiChatParams): UseAgUiChatReturn {
       );
 
       // ── 乐观更新：立即插入占位消息 + 进入 generating / running，不等后端 RUN_STARTED ──
-      // 占位消息先于 RUN_STARTED 出现（loading 气泡立即展示）；同时驱动 AskUserCard 立即置灰（submitting）+ 主输入框 loading/stop。
       const placeholder = createAssistantPlaceholder();
       assistantMessageIdRef.current = placeholder.id;
       updateChats((prev) => [...prev, placeholder]);
@@ -425,7 +529,7 @@ function useAgUiChat(params: UseAgUiChatParams): UseAgUiChatReturn {
 
       const subscriber = buildSubscriber();
       // resume 模式 messages 可为空（spec/chat.md）；后端经 threadId 重建上下文。
-      // 清空 agent.messages 避免 MESSAGES_SNAPSHOT 残留的脏消息（如缺 toolCallId 的 tool 消息）触发 Zod 校验失败。
+      // 清空 agent.messages 避免 MESSAGES_SNAPSHOT 残留的脏消息触发校验失败。
       agent.setMessages([]);
       const params = { ...runParameters, resume: entries };
       try {
@@ -435,34 +539,32 @@ function useAgUiChat(params: UseAgUiChatParams): UseAgUiChatReturn {
         onError?.(error);
         updateRunState('error');
         setGenerating(false);
+        const msgId = assistantMessageIdRef.current;
+        if (msgId) {
+          updateChats((prev) => prev.map((m) => (m.id === msgId ? withStatus(m, 'failed') : m)));
+        }
+        resetRunContext();
       }
     },
-    [runState, agent, runParameters, buildSubscriber, onError, updateRunState, updateChats],
+    [runState, agent, runParameters, buildSubscriber, onError, updateRunState, updateChats, resetRunContext],
   );
 
-  /** 停止生成：abortRun + 占位消息置 cancelled */
+  /**
+   * 停止生成：abortRun（POST /chat/stop，协作式）+ 占位消息置 cancelled。
+   * 触发 onRunFinished（终态 cancelled → pages 拉历史刷新）前已清空 assistantMessageIdRef，
+   * 让整体替换以后端为准，避免与本地 cancelled 态竞争。
+   */
   const stopGenerate = useCallback(() => {
-    agent.abortRun();
+    void agent.abortRun();
     const msgId = assistantMessageIdRef.current;
     if (msgId) {
-      updateChats((prev) =>
-        prev.map((m) => (m.id === msgId ? withStatus(m, 'cancelled') : m)),
-      );
+      updateChats((prev) => prev.map((m) => (m.id === msgId ? withStatus(m, 'cancelled') : m)));
     }
     setGenerating(false);
     updateRunState('cancelled');
-    assistantMessageIdRef.current = null;
-  }, [agent, updateChats, updateRunState]);
-
-  // ── 卸载清理 ──
-  useEffect(() => {
-    return () => {
-      // 卸载时如果仍在 running，尝试 abort，避免 setState on unmounted
-      if (agent.isRunning) {
-        agent.abortRun();
-      }
-    };
-  }, [agent]);
+    resetRunContext();
+    onRunFinished?.();
+  }, [agent, updateChats, updateRunState, resetRunContext, onRunFinished]);
 
   return { chats, steps, generating, runState, sendMessage, stopGenerate, resumeRun };
 }

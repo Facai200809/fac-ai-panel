@@ -89,8 +89,11 @@ class ChatAgent implements ChatAgentSurface {
     // 3. threadId 存在 → POST /chat/stop；失败静默（停止是 best-effort，后端幂等）
   }
 
-  /** 打开 GET 通道（组件挂载时 attach 该会话事件流，含进行中 run；切会话经 key 重挂载 = 新 agent = 新通道） */
+  /** 打开 GET 通道（组件挂载时 attach 该会话事件流，含进行中 run；切会话经 key 重挂载 = 新 agent = 新通道）。
+   * 草稿态（threadId=null）为 no-op——通道在首次 runAgent 的 ensureThreadId 之后惰性打开，
+   * 避免以 `conversation_id=null` 打无效请求（后端 parse i64 失败 422，见 ADR-006 决策 1 必填语义）。 */
   connect(): void {
+    if (!this.threadId) return;
     this.ensureChannel();
   }
 
@@ -124,6 +127,7 @@ class ChatAgent implements ChatAgentSurface {
    * 经 response.body.getReader() 读流，TextDecoder 增量解码，按 SSE 帧格式解析（见下）。
    */
   private ensureChannel(): void {
+    // if (!this.threadId) return                 // 草稿态守卫：通道惰性打开（connect 已复判；runAgent 侧 ensureThreadId 后必非空）
     // if (this.channel 存在且未 abort) return
     // controller = new AbortController()
     // void this.openStream(controller)
@@ -229,9 +233,10 @@ services/chat-agent.ts
   后端    ─► 同一条 GET 通道推送 RUN_STARTED / TEXT_MESSAGE_* / RUN_FINISHED … → dispatch(subscriber)
 
 通道时序（新会话首条消息，草稿态）：
+  mount: agent.connect() ─► threadId=null → no-op（不开通道；草稿挂载零网络请求）
   send:  agent.runAgent(params, sub)
-           ├─ ensureThreadId（threadId=null → createConversation() → onConversationCreated(conv)）
-           ├─ ensureChannel（开 GET /chat/stream?conversation_id=新id）
+           ├─ ensureThreadId（threadId=null → createConversation() → onConversationCreated(conv) → threadId=新id）
+           ├─ ensureChannel（现以新 id 开 GET /chat/stream?conversation_id=新id）
            └─ POST /chat …（受理）
 
 断线重连：
@@ -243,8 +248,9 @@ services/chat-agent.ts
 ## 设计要点
 
 1. **subscriber 是「当前活跃 run」的订阅者**：`runAgent` 注册、`RUN_FINISHED/RUN_ERROR` 后保留但 `isRunning=false`、`abortRun/dispose` 清空。无订阅者时通道事件在 agent 层即丢弃——这正好承接「attach 阶段进行中 run 的孤儿事件」（用户决策：不补发，静默丢弃）。
-2. **`CONTENT` 给原始 `delta`**：不再做任何 buffer 累积（那是 @ag-ui/client apply 层的事，ADR-006 负面后果已消除该怪癖）；累积职责在 hook（步骤 06）。
-3. **`END` 的 `textMessageBuffer` 做成可选**：raw 协议 TEXT_MESSAGE_END 通常只带 messageId；若后端透传携带完整 buffer 则转发，hook 用于兜底补齐断线丢失的 delta。
-4. **重连不上报错**：通道断开是常态（网络/服务重启），指数退避自动恢复，不打扰用户；真正的「发送失败」才经 runAgent reject 上抛。
-5. **字段收窄用 typeof 守卫**：raw 事件是 `Record<string, unknown>`，全部分发字段经守卫收窄，遵守 coding-rule §3（禁 as any / as unknown as）。
-6. **不掺业务**：惰性建会话经 `createConversation` 注入（步骤 04 由 services/chat.ts 提供默认实现），避免 ChatAgent 反向依赖业务编排产生循环 import。
+2. **通道惰性打开（草稿态守卫）**：`connect`/`ensureChannel` 在 `threadId` 为 null 时 no-op；现有会话挂载即 attach，草稿态挂载零网络请求，通道统一在首次 `runAgent` 的 `ensureThreadId` 之后以真实 conversation_id 打开——彻底避免以 `conversation_id=null` 打无效请求触发后端 422（ADR-006 决策 1 必填语义）。
+3. **`CONTENT` 给原始 `delta`**：不再做任何 buffer 累积（那是 @ag-ui/client apply 层的事，ADR-006 负面后果已消除该怪癖）；累积职责在 hook（步骤 06）。
+4. **`END` 的 `textMessageBuffer` 做成可选**：raw 协议 TEXT_MESSAGE_END 通常只带 messageId；若后端透传携带完整 buffer 则转发，hook 用于兜底补齐断线丢失的 delta。
+5. **重连不上报错**：通道断开是常态（网络/服务重启），指数退避自动恢复，不打扰用户；真正的「发送失败」才经 runAgent reject 上抛。
+6. **字段收窄用 typeof 守卫**：raw 事件是 `Record<string, unknown>`，全部分发字段经守卫收窄，遵守 coding-rule §3（禁 as any / as unknown as）。
+7. **不掺业务**：惰性建会话经 `createConversation` 注入（步骤 04 由 services/chat.ts 提供默认实现），避免 ChatAgent 反向依赖业务编排产生循环 import。

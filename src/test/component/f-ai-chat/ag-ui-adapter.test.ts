@@ -14,6 +14,8 @@ import {
   withStatus,
   withSortedContent,
   generateMessageId,
+  findMessageWithContentItem,
+  replaceContentItemById,
 } from '@/components/f-ai-chat/ag-ui-adapter';
 
 // ContentItem 是联合类型，测试中按需断言为具体结构（非 as any，为具体窄形状断言）
@@ -60,6 +62,16 @@ describe('ag-ui-adapter', () => {
       expect(item.content[0].type).toBe('output_text');
       expect(item.content[0].text).toBe('accumulated text');
     });
+
+    it('传入 messageId 时应携带该 id（运行时查找键）', () => {
+      const item = buildTextContentItem('hi', 'msg-abc') as TextContentItem & { id?: string };
+      expect(item.id).toBe('msg-abc');
+    });
+
+    it('未传 messageId（历史通道）时不携带 id', () => {
+      const item = buildTextContentItem('hi') as TextContentItem & { id?: string };
+      expect(item.id).toBeUndefined();
+    });
   });
 
   describe('appendToolCallToGroup', () => {
@@ -81,6 +93,14 @@ describe('ag-ui-adapter', () => {
       expect(step2.content).toHaveLength(1);
       expect(step2.content[0].children).toHaveLength(2);
     });
+
+    it('同 toolCallId 重复追加时原位更新而非新增（重连去重）', () => {
+      const msg = createAssistantPlaceholder();
+      const step1 = appendToolCallToGroup(msg, 'id1', 'search', { q: 'a' });
+      const step2 = appendToolCallToGroup(step1, 'id1', 'search', { q: 'b' }) as unknown as { content: ToolCallGroupContentItem[] };
+      expect(step2.content[0].children).toHaveLength(1);
+      expect(step2.content[0].children[0].args).toEqual({ q: 'b' });
+    });
   });
 
   describe('withToolCallResultInGroup', () => {
@@ -99,6 +119,11 @@ describe('ag-ui-adapter', () => {
       expect(item.type).toBe('reasoning');
       expect(item.content[0].type).toBe('output_text');
       expect(item.content[0].text).toBe('thinking...');
+    });
+
+    it('传入 messageId 时应携带该 id', () => {
+      const item = buildReasoningContentItem('think', 'msg-xyz') as ReasoningContentItem & { id?: string };
+      expect(item.id).toBe('msg-xyz');
     });
   });
 
@@ -190,6 +215,38 @@ describe('ag-ui-adapter', () => {
     it('content 为 string（非数组）时应原样返回', () => {
       const msg = createUserMessage('plain');
       expect(withSortedContent(msg)).toBe(msg);
+    });
+  });
+
+  describe('findMessageWithContentItem / replaceContentItemById', () => {
+    it('find 应定位 content 含指定 messageId 的助手消息', () => {
+      let msg = createAssistantPlaceholder();
+      msg = appendContentItem(msg, buildTextContentItem('hello', 'msg-1'));
+      const found = findMessageWithContentItem([msg], 'msg-1');
+      expect(found).toBe(msg);
+    });
+
+    it('find 找不到对应 messageId 时应返回 undefined（孤儿 delta 丢弃依据）', () => {
+      let msg = createAssistantPlaceholder();
+      msg = appendContentItem(msg, buildTextContentItem('hello', 'msg-1'));
+      expect(findMessageWithContentItem([msg], 'msg-unknown')).toBeUndefined();
+    });
+
+    it('replace 按 messageId 替换内容项（增量更新）', () => {
+      let msg = createAssistantPlaceholder();
+      msg = appendContentItem(msg, buildTextContentItem('old', 'msg-1'));
+      const next = replaceContentItemById(msg, 'msg-1', buildTextContentItem('new', 'msg-1')) as {
+        content: { id?: string; content: { text: string }[] }[];
+      };
+      expect(next.content).toHaveLength(1);
+      expect(next.content[0].id).toBe('msg-1');
+      expect(next.content[0].content[0].text).toBe('new');
+    });
+
+    it('replace 未找到 messageId 时应追加新项（幂等兜底）', () => {
+      const msg = createAssistantPlaceholder();
+      const next = replaceContentItemById(msg, 'msg-new', buildTextContentItem('first', 'msg-new'));
+      expect((next.content as unknown[]).length).toBe(1);
     });
   });
 });

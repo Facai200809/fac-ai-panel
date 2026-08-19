@@ -1,17 +1,6 @@
-// chatService 编排测试：mock apis/chat + apis/conversation + @ag-ui/client，
-// 验证业务编排与 HttpAgent 构造（含 token 鉴权头注入）。
+// chatService 编排测试：mock apis/conversation + apis/message，验证业务编排与 ChatAgent 构造。
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-// mock HttpAgent 构造函数，便于断言传入参数（url / threadId / headers）
-vi.mock('@ag-ui/client', () => ({
-  HttpAgent: vi.fn(),
-}));
-// mock chatApi：仅流式 URL 构造器
-vi.mock('@/apis/chat', () => ({
-  chatApi: {
-    chatStreamUrl: vi.fn(),
-  },
-}));
 // mock conversationApi：会话 CRUD
 vi.mock('@/apis/conversation', () => ({
   conversationApi: {
@@ -28,9 +17,7 @@ vi.mock('@/apis/message', () => ({
   },
 }));
 
-import { HttpAgent } from '@ag-ui/client';
 import { chatService } from '@/services/chat';
-import { chatApi } from '@/apis/chat';
 import { conversationApi } from '@/apis/conversation';
 import { messageApi } from '@/apis/message';
 import type { Conversation, CreateConversationRequest, MessageRecord } from '@/schemas/chat';
@@ -148,21 +135,30 @@ describe('chatService', () => {
     });
   });
 
-  it('createAgent 应构造 HttpAgent，传入 chatStreamUrl、threadId=id、headers 含 Bearer token', () => {
-    vi.mocked(chatApi.chatStreamUrl).mockReturnValue('http://localhost:8080/chat');
-
-    chatService.createAgent('c1', 'jwt-abc');
-
-    expect(chatApi.chatStreamUrl).toHaveBeenCalledOnce();
-    expect(HttpAgent).toHaveBeenCalledOnce();
-    const arg = vi.mocked(HttpAgent).mock.calls[0][0] as {
-      url: string;
-      threadId: string;
-      headers: Record<string, string>;
+  it('createAgent 应构造 ChatAgent：threadId 回填、isRunning=false、表面方法齐全', () => {
+    const agent = chatService.createAgent('c1', 'jwt-abc') as {
+      threadId: string | null;
+      isRunning: boolean;
+      runAgent: unknown;
+      abortRun: unknown;
+      connect: unknown;
+      dispose: unknown;
+      addMessage: unknown;
+      setMessages: unknown;
     };
-    expect(arg.url).toBe('http://localhost:8080/chat');
-    expect(arg.threadId).toBe('c1');
-    // ADR-004 §7 核心断言：HttpAgent 不走 axios，鉴权头显式注入
-    expect(arg.headers).toEqual({ Authorization: 'Bearer jwt-abc' });
+
+    expect(agent.threadId).toBe('c1');
+    expect(agent.isRunning).toBe(false);
+    expect(typeof agent.runAgent).toBe('function');
+    expect(typeof agent.abortRun).toBe('function');
+    expect(typeof agent.connect).toBe('function');
+    expect(typeof agent.dispose).toBe('function');
+    expect(typeof agent.addMessage).toBe('function');
+    expect(typeof agent.setMessages).toBe('function');
+  });
+
+  it('createAgent(null, token) 草稿态应 threadId === null，union 保留会话创建能力', () => {
+    const agent = chatService.createAgent(null, 'jwt-abc') as { threadId: string | null };
+    expect(agent.threadId).toBeNull();
   });
 });

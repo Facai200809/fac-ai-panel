@@ -6,7 +6,7 @@
 
 ## 目标
 
-把 chat 流式传输从「单 POST 即流（HttpAgent）」迁移为「GET 建 SSE 通道 + POST 仅发送」两段式：自建轻量 ChatAgent（fetch + SSE 解析 + 事件分发 + 通道重连），移除 `@ag-ui/client` 运行时依赖（保留 `@ag-ui/core` 类型），FAiChat 内部状态机改为按 `messageId` 查找的防御式增量模型，并落地「新建会话草稿态」（首条消息才建会话）。**每次 run 终态后（success / error / cancelled）拉取一次历史整体替换展示**（补充决策 4），使展示与后端权威一致。
+把 chat 流式传输从「单 POST 即流（HttpAgent）」迁移为「GET 建 SSE 通道 + POST 仅发送」两段式：自建轻量 ChatAgent（fetch + SSE 解析 + 事件分发 + 通道重连），彻底移除 `@ag-ui/client`（运行时）与 `@ag-ui/core`（类型），agent 表面与事件 payload 类型全部自建于 `schemas/agent.ts`（ADR-006 §2 修订为「类型自建、结构对齐后端契约」），FAiChat 内部状态机改为按 `messageId` 查找的防御式增量模型，并落地「新建会话草稿态」（首条消息才建会话）。**每次 run 终态后（success / error / cancelled）拉取一次历史整体替换展示**（补充决策 4），使展示与后端权威一致。
 
 验证命令：
 
@@ -54,7 +54,7 @@ src/
 
 | 步骤 | 文件 | 内容摘要 | 依赖 |
 |------|------|----------|------|
-| 01 | [01-schemas-and-deps.md](./01-schemas-and-deps.md) | schemas/agent.ts（agent 表面 + subscriber payload）；schemas/chat.ts 增受理/停止 DTO；package.json 增 @ag-ui/core 移除 @ag-ui/client；pipeline.config.yaml spec_mapping 补充 | 无 |
+| 01 | [01-schemas-and-deps.md](./01-schemas-and-deps.md) | schemas/agent.ts（agent 表面 + subscriber payload）；schemas/chat.ts 增受理/停止 DTO；package.json 移除 @ag-ui/client 与 @ag-ui/core；pipeline.config.yaml spec_mapping 补充 | 无 |
 | 02 | [02-apis.md](./02-apis.md) | apis/chat.ts 端点 URL 构造（run / stream / stop / health） | 01 |
 | 03 | [03-chat-agent-transport.md](./03-chat-agent-transport.md) | services/chat-agent.ts：SSE 解析、事件分发、通道管理与重连、POST run/stop、鉴权 | 01、02 |
 | 04 | [04-chat-agent-service.md](./04-chat-agent-service.md) | services/chat.ts createAgent 改造（threadId 可空 + onConversationCreated + 注入 createConversation）；集成测试迁移 | 03 |
@@ -101,7 +101,7 @@ src/
 - 命名：PascalCase 类型 / camelCase 变量 / kebab-case 文件
 - 注释中文，说「为什么」；禁止 `as any` / `as unknown as` / `@ts-ignore`
 - 传输层（ChatAgent）不走 axios：鉴权头显式注入、HTTP 错误归一为 `throw new Error`（与 HttpAgent 现状一致，见 ADR-004 §7）
-- 事件 payload 以 `schemas/agent.ts` 为唯一事实源；`@ag-ui/core` 类型仅在 services 层做 raw 事件解析对齐，components 不 import ag-ui
+- 事件 payload 以 `schemas/agent.ts` 为唯一事实源；`@ag-ui/client` / `@ag-ui/core` 均不 import（ADR-006 §2 修订为类型自建、结构对齐后端契约）
 
 ## 已知边界（本计划不覆盖）
 

@@ -1,7 +1,7 @@
 // types.ts
 // f-ai-chat 组件的全部对外类型（props、配置、渲染覆盖）与内置常量。
 // 作为后续步骤（adapter / hook / renderers / index）的类型契约基础。
-import type { AbstractAgent, Message, RunAgentParameters } from '@ag-ui/client';
+import type { AgentMessage, ChatAgentSurface, RunAgentParameters } from '@/schemas/agent';
 // Semi 原生组件 props 类型从 lib/es 深路径导入（包 exports 已声明，类型稳定）
 import type { AIChatDialogueProps } from '@douyinfe/semi-ui/lib/es/aiChatDialogue/interface';
 import type { AIChatInputProps } from '@douyinfe/semi-ui/lib/es/aiChatInput/interface';
@@ -91,8 +91,8 @@ interface AskUserCardProps {
  */
 interface FAiChatProps {
   // ── 最小必填 ──
-  /** ag-ui agent 实例，由 pages 构造注入 */
-  agent: AbstractAgent;
+  /** agent 实例（两段式传输表面，见 schemas/agent），由 pages 构造注入 */
+  agent: ChatAgentSurface;
 
   // ── 身份（内置默认）──
   /** 角色配置，内置 DEFAULT_ROLE_CONFIG */
@@ -115,8 +115,8 @@ interface FAiChatProps {
   initialMessages?: AIChatDialogueProps['chats'];
 
   // ── 发送前转换 ──
-  /** 发送前改写 ag-ui messages 数组（可加 system prompt / 附加上下文 / 改写文本），默认 identity */
-  transformInput?: (messages: Message[]) => Message[];
+  /** 发送前改写 agent.messages 数组（可加 system prompt / 附加上下文 / 改写文本），默认 identity */
+  transformInput?: (messages: AgentMessage[]) => AgentMessage[];
 
   // ── 运行参数 ──
   /** 透传 agent.runAgent(parameters) 的 tools/context/forwardedProps/resume */
@@ -129,6 +129,12 @@ interface FAiChatProps {
   onRunStateChange?: (state: AgUiChatRunState) => void;
   /** 错误回调 */
   onError?: (error: Error) => void;
+
+  // ── 终态历史刷新（补充决策 4）──
+  /** run 终态（success / error / cancelled）回调：pages 据此拉取该会话历史做权威刷新；waiting 不触发 */
+  onRunFinished?: () => void;
+  /** 外部历史同步：run 终态后 pages 适配的后端消息；引用变化时非受控模式整体替换内部 chats */
+  syncedMessages?: AIChatDialogueProps['chats'];
 
   // ── 渲染覆盖 ──
   /** 自定义渲染覆盖 */

@@ -39,6 +39,7 @@ spec/f-ai-chat.md                           [改造] agent 表面 / delta 语义
 |------|------|
 | runAgent 组装 POST body | `threadId` / `messages` / `resume` 透传；header 含 `Authorization: Bearer token` |
 | runAgent 先开通道再 POST | 通道未开时先发 GET /chat/stream，POST 在其后 |
+| 草稿挂载 connect 为 no-op | threadId=null 时 connect() 不发任何 GET（零网络请求）；runAgent 的 ensureThreadId 后才开通道 |
 | 草稿态（threadId=null）惰性建会话 | 先调注入的 createConversation → 通道 URL 用新 id → 回调 onConversationCreated |
 | POST 非 2xx | runAgent reject（Error） |
 | SSE 帧解析 | `data:` 行多行拼接；注释行（`: keepalive`）/空帧忽略；`id:`/`event:` 忽略 |
@@ -79,17 +80,17 @@ spec/f-ai-chat.md                           [改造] agent 表面 / delta 语义
 
 ## 契约同步（facai-contract 语义）
 
-- **spec/chat.md**：接口节改写为两段式（`POST /chat` 受理 JSON、`GET /chat/stream?conversation_id` SSE、`POST /chat/stop`）；services 节 `createAgent` 签名更新（threadId 可空 + onConversationCreated）；stores 节 `createConversation` 草稿语义 + `registerConversation` + `refreshMessages`；补 `ChatAcceptResponse` / `ChatStopInput` / `ChatStopResponse` 导出标识；关键行为补「run 终态（success/error/cancelled）后拉取一次历史刷新」（补充决策 4）。
-- **spec/f-ai-chat.md**：agent 表面改 `ChatAgentSurface`（来自 schemas/agent）；事件适配节改为防御式增量模型（CONTENT 给 delta、按 messageId 查找、孤儿事件静默丢弃、runId 守卫）；补 `onRunFinished` / `syncedMessages` props 与终态刷新行为；断线重连行为入边界条件。
-- **pipeline.config.yaml**：spec_mapping 补充（步骤 01 已列）；确认 `@ag-ui/client` 无残留 import。
-- 同步更新 [ADR-006](../../decisions/006-chat-transport-split.md) 状态 Proposed → Accepted 并追加修订记录（断线不补发 + 静默丢弃、决策 4 终态拉历史，均已建档）——状态翻转走 facai-decision 流程。
+- **spec/chat.md**：接口节改写为两段式（`POST /chat` 受理 JSON、`GET /chat/stream?conversation_id` SSE、`POST /chat/stop`）；services 节 `createAgent` 签名更新（threadId 可空 + onConversationCreated + 惰性建会话 + 草稿 connect no-op）；stores 节 `createConversation` 草稿语义 + `registerConversation` + `refreshMessages`；补 `ChatAcceptResponse` / `ChatStopInput` / `ChatStopResponse` 导出标识；关键行为补「run 终态（success/error/cancelled）后拉取一次历史刷新」（补充决策 4）。
+- **spec/f-ai-chat.md**：agent 表面改 `ChatAgentSurface`（来自 schemas/agent）；事件适配节改为防御式增量模型（CONTENT 给 delta、按 messageId 查找、孤儿事件静默丢弃、runId 守卫）；补 `onRunFinished` / `syncedMessages` props 与终态刷新行为；断线重连行为入边界条件；版本基线头部清除 `@ag-ui/core`（类型自建，ADR-006 §2 修订）。
+- **pipeline.config.yaml**：spec_mapping 补充（步骤 01 已列）；确认 `@ag-ui/client` 与 `@ag-ui/core` 无残留 import。
+- **ADR-006 修订（走 facai-decision）**：① 决策 2 改为「**类型自建**」——函数式 `RunAgentParameters` 等自建于 `schemas/agent.ts`，移除 `@ag-ui/core` 类型依赖（原「保留 @ag-ui/core 为类型来源」删除）；② 状态 Proposed → Accepted，追加修订记录（断线不补发 + 静默丢弃、决策 3 草稿 connect no-op / 通道惰性打开、决策 4 终态拉历史）。
 
 ---
 
 ## 验证命令
 
 ```bash
-# 1. 安装/更新依赖（@ag-ui/core 提升为直接依赖，@ag-ui/client 移除）
+# 1. 更新依赖（@ag-ui/client 与 @ag-ui/core 移除）
 yarn install
 
 # 2. 类型检查
@@ -104,6 +105,6 @@ python .agents/skills/facai-selfcheck/scripts/selfcheck.py
 
 验收口径：
 
-- `@ag-ui/client` 从 `package.json` 与 `src/` 全部 import 中消失（grep 确认）
+- `@ag-ui/client` 与 `@ag-ui/core` 从 `package.json` 与 `src/` 全部 import 中消失（grep 确认）
 - 孤儿 delta/end 静默丢弃的用例全绿
 - `npx tsc -b` 无类型错误、selfcheck 无 FAIL 项

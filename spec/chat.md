@@ -34,7 +34,7 @@
 - `ChatAcceptResponse`（interface：`conversationId` / `jobId` / `status`（恒 `'accepted'`）/ `jobType`（`'run' | 'resume'`））—— `POST /chat` 受理响应（两段式，ADR-006）
 - `ChatStopInput`（interface：`threadId`）—— `POST /chat/stop` 请求体
 - `ChatStopResponse`（interface：`status`（`'accepted' | 'waiting_hint' | 'noop'`）/ `message`）—— `POST /chat/stop` 响应（幂等恒 200）
-- 发送的请求体为 ag-ui `RunAgentInput`（含 `threadId`（= conversation_id）/ `messages` 等，由 `@ag-ui/core` 类型描述（ADR-006 保留类型依赖），非领域 DTO）；事件经 `GET /chat/stream` SSE 通道订阅；流结束后的助手消息复用 `ChatMessage`
+- 发送的请求体为**自建 `RunAgentInput`**（`schemas/agent` 描述结构与字段，ADR-006 §2 修订：类型自建、不依赖 `@ag-ui/core`）；含 `threadId`（= conversation_id）/ `messages` 等，非领域 DTO；事件经 `GET /chat/stream` SSE 通道订阅；流结束后的助手消息复用 `ChatMessage`
 
 ### common
 
@@ -101,7 +101,7 @@
 - **MUST NOT** services / stores 内重复 try-catch 网络错误（由 axios 层统一处理）。
 - **MUST** chat 传输走**两段式**（ADR-006 决策 1）：`POST /chat` **仅发送**（返回 `ChatAcceptResponse` 受理 JSON，不再 SSE 升级）；事件流经 **`GET /chat/stream?conversation_id=xxx`** SSE 通道订阅（`conversation_id` **必填**，不支持空值隐式建会话；建立订阅后首条为就绪 RAW 事件，随后透传 ag-ui 事件，收到 `RUN_FINISHED` / `RUN_ERROR` 后关闭）。
 - **MUST** 通道调用时机：① 切换历史聊天窗口时 attach 到该会话（含进行中 run）；② 新会话**首条消息**时按固定时序——`POST /conversation/create` 拿 `conversation_id` → 打开 `GET /chat/stream` → `POST /chat` 发送。点「新建会话」**不触发**任何后端调用（本地草稿态，ADR-006 决策 1）。
-- **MUST** `POST /chat` 请求体为 ag-ui `RunAgentInput`，支持两种 job 模式（由是否含 `resume` 区分）：**run 模式**（无 `resume`，`messages` 取末条 user 消息，发起正常对话）；**resume 模式**（带 `resume: ResumeEntry[]`，`messages` 可为空，恢复 ask_user 中断）。`Conversation.status` 为 `running` / `waiting` 时后端 422 拦截非法请求（`running` 拒绝任何请求，`waiting` 仅放行 resume）。
+- **MUST** `POST /chat` 请求体为**自建 `RunAgentInput`**（`schemas/agent` 定义，字段对齐 ag-ui 结构与后端契约，ADR-006 §2 修订：类型自建、不依赖 `@ag-ui/core`），支持两种 job 模式（由是否含 `resume` 区分）：**run 模式**（无 `resume`，`messages` 取末条 user 消息，发起正常对话）；**resume 模式**（带 `resume: ResumeEntry[]`，`messages` 可为空，恢复 ask_user 中断）。`Conversation.status` 为 `running` / `waiting` 时后端 422 拦截非法请求（`running` 拒绝任何请求，`waiting` 仅放行 resume）。
 - **MUST** 停止走 `POST /chat/stop`（协作式停止，ADR-025）：`FAiChat` 的 `stopGenerate` → `agent.abortRun()` → POST `ChatStopInput{threadId}`；幂等（`accepted` / `waiting_hint` / `noop` 均 200）。
 - **MUST** 传输请求（`ChatAgent` fetch）带 `Authorization: Bearer <token>` 鉴权（token 由 pages 从 auth-store 取，注入 `chatService.createAgent(conversationId | null, token)`）；`ChatAgent` 自行规范化 HTTP 错误（非 2xx → `throw new Error`）。
 - **MUST NOT** services 直接读 auth-store（保持 services 无状态、可单测）；token 由调用方（pages）注入。

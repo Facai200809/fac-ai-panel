@@ -1,6 +1,6 @@
 # 006-chat-transport-split
 
-- 状态：Proposed
+- 状态：Accepted
 - 日期：2026-08-14
 - 关联：取代 [ADR-003](./003-real-backend-contract-adaptation.md) 决策#8（流式端点形态）；影响 [ADR-002](./002-semi-agui-chat-wrapper.md) §3（agent 类型来源）、[ADR-005](./005-ask-user-interrupt-resume.md) 传输描述（resume 语义不变，仅承载通道变化）
 
@@ -25,16 +25,17 @@
 - **新会话首条消息的三步串联**（时序固定）：`POST /conversation/create`（title/model 由前端补默认，ADR-003 #7 契约不变）→ 拿到 `conversation_id` 后打开 `GET /chat/stream` 通道 → `POST /chat` 发送消息。
 - **`POST /chat`**：请求参数与现行 `RunAgentInput` **完全一致**（含 run/resume 两种模式，见 ADR-005），响应为普通 JSON（不再 SSE 升级）；前端只把它当「受理/失败」信号，事件一律走 GET 通道。
 
-### 2. 事件词汇表沿用 ag-ui，`@ag-ui/core` 保留为类型依赖
+### 2. 事件词汇表沿用 ag-ui，类型自建（不依赖 `@ag-ui/core`）
 
 - SSE `data:` 载荷仍为 ag-ui 标准事件（`TEXT_MESSAGE_*` / `REASONING_*` / `TOOL_CALL_*` / `STEP_*` / `RUN_*` / `STATE_*` / interrupts）。
-- `@ag-ui/core`（`RunAgentInput` / `Message` / `Interrupt` / 事件类型）继续作为类型来源，保持与后端契约、历史消息 `ContentBlock` 结构、ADR-005 interrupt 结构的类型对齐；新增直接依赖（当前经 `@ag-ui/client` 传递引入）。
+- **类型自建**（修订：原「保留 `@ag-ui/core` 为类型来源」删除）：`AgentMessage` / `RunAgentParameters`（函数式）/ `AgentInterrupt` / 事件 payload 统一自建于 `schemas/agent.ts`，结构对齐后端 `RunAgentInput` 契约、历史消息 `ContentBlock` 结构、ADR-005 interrupt 结构；`@ag-ui/core` 与 `@ag-ui/client` 一并彻底移除（无任何 import 残留）。
 
 ### 3. 移除 `@ag-ui/client` 运行时依赖，自建 ChatAgent 承载两段式通道
 
 - `services` 不再构造 `HttpAgent`；自建轻量 `ChatAgent`（fetch + SSE 解析 + 事件分发），**对外保持 FAiChat 已消费的 agent 表面**（`runAgent` / `abortRun` / `isRunning` / `messages` / `addMessage` / `setMessages` + per-event subscriber 回调），使 `FAiChat` 内部状态机改动收敛。
 - `runAgent` 语义改为：POST `/chat` 发送（body 同现行）；事件消费来自组件生命周期内已打开（或随首个 run 打开）的 GET 通道，直到终态事件。
 - 通道生命周期归组件内 agent 层管理（切会话经 `key` 重挂载即重建通道），pages 不直连 SSE；断线重连 / 刷新后重开通道由该层负责。
+- **草稿态（threadId=null）惰性开通道**（修订补充）：`connect()` 在草稿态为 **no-op**，不发起无效 GET（避免以 `conversation_id=null` 打请求导致后端 parse 失败）；通道在首个 `runAgent` 的 `ensureThreadId`（惰性建会话回填）之后才真正打开。
 - 从 `package.json` 移除 `@ag-ui/client`。
 
 ### 4. run 终态后拉取历史刷新（补充决策 2026-08-18）
@@ -48,9 +49,9 @@
 
 | 方案 | 优点 | 缺点 | 是否采纳 |
 |------|------|------|----------|
-| **A. 自建 ChatAgent，移除 `@ag-ui/client` 运行时（保留 `@ag-ui/core` 类型）** | 与两段式模型天然契合；重连/恢复自主可控；运行时依赖面最小（现状本就 type-only + 一个类）；顺带消除 client apply 层「buffer 滞后一个 delta」怪癖 | 需自写 SSE 解析 + 事件分发（约百行，边界清晰） | ✅ |
+| **A. 自建 ChatAgent，移除 `@ag-ui/client` 运行时，`@ag-ui/core` 类型彻底自建（schemas/agent，结构对齐后端契约）** | 与两段式模型天然契合；重连/恢复自主可控；运行时与类型依赖面均最小（现状本就 type-only + 一个类）；顺带消除 client apply 层「buffer 滞后一个 delta」怪癖 | 需自写 SSE 解析 + 事件分发（约百行，边界清晰）+ 自建类型需结构对齐 | ✅ |
 | B. 保留 `@ag-ui/client`，custom fetch 把共享 GET 通道桥接成 per-run Response | 表面不动 | 与库模型对抗：需自建通道管理器再包装成 HttpAgent 期望的形状，间接层零收益；重连仍要自己写；delta 滞后怪癖保留；绑死一个不适合的传输层 | ❌ |
-| C. 连 `@ag-ui/core` 类型也干掉，自定事件 schema | 依赖最少 | 违背「事件类型沿用 ag-ui」前提；丢掉与后端 / `MessageRecord` / ADR-005 的类型对齐，纯自虐 | ❌ |
+| C. 自定事件 schema（自创词汇，不沿用 ag-ui 事件名） | 依赖最少 | 丢 ag-ui 事件词汇表，与后端 / `MessageRecord` / interrupt 的类型对齐脱节，纯自虐 | ❌ |
 | D. 维持现状（单 POST SSE） | 零改动 | 后端已定案拆分，不可行 | ❌ |
 
 ## 理由
@@ -88,3 +89,4 @@
 |------|----------|
 | 2026-08-14 | 初次建档：后端定案两段式传输（GET SSE 通道 + POST 仅发送），事件词汇表沿用 ag-ui；决策移除 `@ag-ui/client` 运行时依赖、保留 `@ag-ui/core` 类型，自建 ChatAgent 承载（Proposed，待评审） |
 | 2026-08-18 | 补充决策：断线重连后端不补发任何消息，前端防御机制——收到 delta/end 而之前未收到对应 start 时静默丢弃（start 建消息 / delta/end 按 id 查 messages，有则更新、无则丢弃）；新增决策 4：run 终态（success / error / cancelled）后拉取一次历史整体替换展示（waiting 不触发） |
+| 2026-08-19 | 决策 2 修订：`@ag-ui/core` 类型依赖**彻底移除**，`RunAgentParameters` 等自建于 `schemas/agent.ts`（结构仍对齐后端契约与 ag-ui 词汇表）；决策 3 补充：草稿态（threadId=null）`connect()` no-op、通道惰性打开；状态 Proposed → Accepted |

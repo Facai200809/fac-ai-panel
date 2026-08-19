@@ -3,7 +3,7 @@
 > 本契约描述 `components/f-ai-chat/`（Semi-UI × ag-ui 协议深度封装组件）对外暴露的确定性行为。
 > 决策依据见 [decisions/002-semi-agui-chat-wrapper.md](../decisions/002-semi-agui-chat-wrapper.md)、[decisions/006-chat-transport-split.md](../decisions/006-chat-transport-split.md)。
 > 关联：细化 [decisions/001-chat-page-ai-components.md](../decisions/001-chat-page-ai-components.md) 决策#4 的流式落点；中断交互由 [decisions/005-ask-user-interrupt-resume.md](../decisions/005-ask-user-interrupt-resume.md) 落地；传输由两段式（GET SSE 通道 + POST 发送）承接，agent 表面自建（[ADR-006](../decisions/006-chat-transport-split.md)）。
-> 版本基线：`@ag-ui/core@0.0.57`（类型依赖）/ `@douyinfe/semi-ui@^2.102.0`；`@ag-ui/client` 已移除（ADR-006 决策 3）。
+> 版本基线：`@douyinfe/semi-ui@^2.102.0`；`@ag-ui/client` 与 `@ag-ui/core` 均已移除（ADR-006 决策 3 + §2 修订：类型自建，自 `schemas/agent`）。
 
 ## 模块职责
 
@@ -89,6 +89,7 @@
 - **MUST** 每次 run 进入终态（success / error / cancelled）后触发 `onRunFinished`，由 pages 拉取该会话历史做**权威刷新**（补齐断线丢失 delta、工具结果等后端落库内容）；`waiting`（ask_user 中断）是暂停态，**不触发**。
 - **MUST** 刷新数据经 `syncedMessages` 回灌：引用变化时，非受控模式**整体替换**内部 `chats`（受控模式由父组件自行回写 `chats`）；组件不直连 service（拉取编排在 pages/store，组件只发信号 + 收替换数据）。
 - **MUST** `syncedMessages` 仅按**引用变化**生效（pages 以 memo 稳定引用），避免无关状态更新误触发整体替换。
+- **MUST** 整体替换仅在**流式已停**（`generating=false`）时生效：`generating=true` 期间即使 `syncedMessages` 引用变化（如草稿惰性建会话经 `registerConversation` 重置 `messages` 引发的新引用）也**跳过**，保住正在流式的展示（ADR-006 不变量：流式过程中展示不被外部引用覆盖）；替换采用渲染期「prop 变化调 state」模式一次性生效，不级联渲染。
 
 ### Semi 原生 props 透传
 

@@ -4,7 +4,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, act } from '@testing-library/react';
 import type { ReactNode } from 'react';
-import type { AbstractAgent } from '@ag-ui/client';
+import type { ChatAgentSurface } from '@/schemas/agent';
 
 // 桩 Semi UI：被测组件 + renderers 依赖的导出全部提供最小实现
 vi.mock('@douyinfe/semi-ui', () => {
@@ -65,18 +65,18 @@ import { AIChatDialogue, AIChatInput } from '@douyinfe/semi-ui';
 import FAiChat from '@/components/f-ai-chat';
 import type { FAiChatProps } from '@/components/f-ai-chat';
 
-function createMockAgent(): AbstractAgent {
+function createMockAgent(): ChatAgentSurface {
   return {
     threadId: 'test-thread',
     messages: [],
-    state: {},
     isRunning: false,
-    runAgent: vi.fn().mockResolvedValue({ result: undefined, newMessages: [] }),
+    runAgent: vi.fn().mockResolvedValue({ thread: 'thread-1', accepted: true }),
     abortRun: vi.fn(),
-    subscribe: vi.fn(() => ({ unsubscribe: vi.fn() })),
+    connect: vi.fn(),
+    dispose: vi.fn(),
     addMessage: vi.fn(),
     setMessages: vi.fn(),
-  } as unknown as AbstractAgent;
+  } as unknown as ChatAgentSurface;
 }
 
 describe('FAiChat', () => {

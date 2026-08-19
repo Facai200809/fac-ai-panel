@@ -12,11 +12,10 @@ const LayoutPage: React.FC = () => {
     return (
         <div className={styles.container}>
             <div className={styles.sider}>
-                <Space vertical={true}>
+                <Space vertical={true} spacing={24}>
                     <img src={RectLogoSVG} alt="logo" />
                     <Divider />
-                </Space>
-                <Space vertical={true} spacing={16}>
+                    <Space vertical={true} spacing={16}>
                     {PAGE_ITEMS.map((item) => (
                         <Tooltip key={item.itemKey} content={item.text} position='right'>
                             <Button
@@ -26,7 +25,9 @@ const LayoutPage: React.FC = () => {
                             />
                         </Tooltip>
                     ))}
+                    </Space>
                 </Space>
+
                 <Space vertical={true}>
                     <Divider />
                     {OPERATION_ITEMS.map((item) => (
@@ -50,7 +51,7 @@ const LayoutPage: React.FC = () => {
                     <img src={FullLogoSVG} alt="logo" />
                     <Typography.Text >  ICP 黔备 xxxxxxxx </Typography.Text>
                     <Typography.Text > copyright @ 2026. Facai. </Typography.Text>
-                    
+
                 </div>
             </div>
         </div>

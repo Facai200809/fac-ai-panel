@@ -1,8 +1,9 @@
 // chat 页面：FAiChat 流式对话（左）+ 会话历史 List（右）。
-// pages 负责：从 auth-store 取 token → 经 service 构造含鉴权的 AbstractAgent → 注入 FAiChat；
-//            历史区用 Semi List 渲染会话切换；切换会话时从 store 读历史消息适配后注入 initialMessages。
-// 决策依据：ADR-003、ADR-004 §7、spec/chat.md。
-import React, { useEffect, useMemo } from 'react';
+// pages 负责：从 auth-store 取 token → 经 service 构造含鉴权的 ChatAgentSurface → 注入 FAiChat；
+//            历史区用 Semi List 渲染会话切换；切换/刷新会话时从 store 读历史消息适配后以 syncedMessages 注入。
+// 草稿态（ADR-006）：点「新建会话」零后端调用；首条消息时 agent 惰性建会话并回调 registerConversation。
+// 决策依据：ADR-003、ADR-004 §7、ADR-006、spec/chat.md。
+import React, { useEffect, useMemo, useCallback } from 'react';
 import { List, Empty, Spin, Typography, Toast } from '@douyinfe/semi-ui';
 import styles from './index.module.less';
 import FCard from '@/components/f-card';
@@ -18,12 +19,15 @@ const ChatPage: React.FC = () => {
     const {
         conversations,
         activeConversationId,
+        chatKey,
         loadingConversations,
         messages,
         loadingMessages,
         loadConversations,
         selectConversation,
         createConversation,
+        registerConversation,
+        refreshMessages,
     } = useChatStore();
 
     // ── auth store（取 token 注入 agent）──
@@ -34,22 +38,35 @@ const ChatPage: React.FC = () => {
         void loadConversations();
     }, [loadConversations]);
 
-    // agent 随会话切换重建（含鉴权 token；token 缺失时不构造，守卫保证进入页面前已登录）
-    const agent = useMemo(
-        () =>
-            activeConversationId && token
-                ? chatService.createAgent(activeConversationId, token)
-                : null,
-        [activeConversationId, token],
+    // 草稿惰性创建成功 → 挂进列表 + 高亮（chatKey 不变 → 对话区不重挂载，保住首轮流式）
+    const handleConversationCreated = useCallback(
+        (conv: Conversation) => registerConversation(conv),
+        [registerConversation],
     );
 
-    // 历史消息适配（loadingMessages 期间 FAiChat 不渲染，数据就绪后同步给到 initialMessages）
+    // run 终态 → 拉该会话历史做权威刷新（补充决策 4）。
+    // 目标会话取 store 实时值（getState 防闭包过期）：草稿首条消息创建会话后 activeConversationId 已指向新会话。
+    const handleRunFinished = useCallback(() => {
+        const id = useChatStore.getState().activeConversationId;
+        if (id) void refreshMessages(id);
+    }, [refreshMessages]);
+
+    // agent 由 chatKey 驱动（null = 草稿态）；token 存在即构造（草稿态也能直接输入发首条消息）
+    const agent = useMemo(
+        () =>
+            token
+                ? chatService.createAgent(chatKey, token, { onConversationCreated: handleConversationCreated })
+                : null,
+        [token, chatKey, handleConversationCreated],
+    );
+
+    // 历史消息适配（刷新后引用变化 → syncedMessages 触发 hook 整体替换）
     const initialMessages = useMemo(() => adaptMessages(messages), [messages]);
 
     // ── 当前活跃会话的状态（驱动 AskUserCard disable + 输入框锁定，ADR-005 §3）──
     const activeConversation = useMemo(
-        () => conversations.find((c) => c.id === activeConversationId),
-        [conversations, activeConversationId],
+        () => (chatKey ? conversations.find((c) => c.id === chatKey) : undefined),
+        [conversations, chatKey],
     );
     const conversationStatus: ConversationStatus = activeConversation?.status ?? 'active';
 
@@ -58,18 +75,20 @@ const ChatPage: React.FC = () => {
             {/* 左：对话 + 输入（FAiChat 一体承载，跨全高） */}
             <FCard className={styles.chatArea} title={activeConversation?.title ?? '新会话'}>
                 {agent && !loadingMessages ? (
-                    // key 随会话切换 → 重挂载组件 + 新 agent + 已加载的历史消息
+                    // key 随会话切换/草稿稳定（null → 'draft'）→ 草稿首轮流式不重挂载
                     <FAiChat
-                        key={activeConversationId}
+                        key={chatKey ?? 'draft'}
                         agent={agent}
                         initialMessages={initialMessages}
+                        syncedMessages={initialMessages}
+                        onRunFinished={handleRunFinished}
                         placeholder="输入消息，Enter 发送"
                         conversationStatus={conversationStatus}
                         onError={(error) => Toast.error(error.message)}
                     />
                 ) : (
                     <div className={styles.center}>
-                        {loadingMessages ? <Spin /> : <Empty description="选择或新建会话开始对话" />}
+                        {loadingMessages ? <Spin /> : <Empty description="开始对话" />}
                     </div>
                 )}
             </FCard>
@@ -98,7 +117,7 @@ const ChatPage: React.FC = () => {
                             />
                         )}
                         header={
-                            <a onClick={() => void createConversation()}>+ 新建会话</a>
+                            <a onClick={createConversation}>+ 新建会话</a>
                         }
                         emptyContent={<Empty description="暂无会话" />}
                     />

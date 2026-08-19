@@ -23,6 +23,7 @@ import type { PaginatedResult } from '@/schemas/common';
 const INITIAL_STATE = {
   conversations: [],
   activeConversationId: null,
+  chatKey: null,
   loadingConversations: false,
   messages: [],
   loadingMessages: false,
@@ -81,6 +82,7 @@ describe('useChatStore', () => {
     const state = useChatStore.getState();
     expect(state.conversations).toEqual(convs);
     expect(state.activeConversationId).toBe('c1');
+    expect(state.chatKey).toBe('c1');
     expect(state.loadingConversations).toBe(false);
     // 默认选中首个会话时加载了其历史消息
     expect(chatService.listMessages).toHaveBeenCalledWith('c1');
@@ -96,6 +98,7 @@ describe('useChatStore', () => {
     const state = useChatStore.getState();
     expect(state.conversations).toEqual([]);
     expect(state.activeConversationId).toBeNull();
+    expect(state.chatKey).toBeNull();
     expect(state.loadingConversations).toBe(false);
     expect(chatService.listMessages).not.toHaveBeenCalled();
   });
@@ -108,6 +111,7 @@ describe('useChatStore', () => {
 
     const state = useChatStore.getState();
     expect(state.activeConversationId).toBe('c2');
+    expect(state.chatKey).toBe('c2');
     expect(chatService.listMessages).toHaveBeenCalledWith('c2');
     expect(state.messages).toEqual(msgs);
     expect(state.loadingMessages).toBe(false);
@@ -120,25 +124,89 @@ describe('useChatStore', () => {
 
     const state = useChatStore.getState();
     expect(state.activeConversationId).toBe('c3');
+    expect(state.chatKey).toBe('c3');
     expect(state.messages).toEqual([]);
     expect(state.loadingMessages).toBe(false);
   });
 
-  it('createConversation 应前置新会话、置为激活且 messages 为空', async () => {
+  it('createConversation 应进入草稿态：本地置 chatKey=null，零后端调用', async () => {
+    const existing = makeConversation('c1');
+    useChatStore.setState({ conversations: [existing], chatKey: 'c1', activeConversationId: 'c1' });
+
+    useChatStore.getState().createConversation();
+
+    const state = useChatStore.getState();
+    expect(state.activeConversationId).toBeNull();
+    expect(state.chatKey).toBeNull();
+    expect(state.messages).toEqual([]);
+    expect(state.loadingMessages).toBe(false);
+    // 草稿态：真实创建推迟到首条消息（agent 惰性建会话），不触发后端调用
+    expect(chatService.createConversation).not.toHaveBeenCalled();
+    expect(chatService.listMessages).not.toHaveBeenCalled();
+  });
+
+  it('registerConversation 应前置新会话、列表高亮但 chatKey 保持草稿（不重挂载）', () => {
     const existing = makeConversation('c1');
     useChatStore.setState({ conversations: [existing] });
     const newConv = makeConversation('c2', '新会话');
-    vi.mocked(chatService.createConversation).mockResolvedValue(newConv);
 
-    await useChatStore.getState().createConversation();
+    useChatStore.getState().registerConversation(newConv);
 
     const state = useChatStore.getState();
-    expect(state.conversations).toHaveLength(2);
     expect(state.conversations[0]).toEqual(newConv);
     expect(state.activeConversationId).toBe('c2');
+    // 核心：chatKey 保持草稿（null）→ 对话区不重挂载，保住首轮流式
+    expect(state.chatKey).toBeNull();
     expect(state.messages).toEqual([]);
     expect(state.loadingMessages).toBe(false);
-    // 新建会话不触发历史消息加载
-    expect(chatService.listMessages).not.toHaveBeenCalled();
+  });
+
+  it('refreshMessages 应刷新该会话消息且不改 chatKey（终态刷新）', async () => {
+    const msgs = [makeMessage('m1', 'user', 'hi')];
+    vi.mocked(chatService.listMessages).mockResolvedValue(makePage(msgs));
+    useChatStore.setState({ activeConversationId: 'c1', chatKey: 'c1' });
+
+    await useChatStore.getState().refreshMessages('c1');
+
+    const state = useChatStore.getState();
+    expect(chatService.listMessages).toHaveBeenCalledWith('c1');
+    expect(state.messages).toEqual(msgs);
+    // 终态刷新不更新 chatKey（draft 首轮流式完成后保持挂载，仅以消息整体替换）
+    expect(state.chatKey).toBe('c1');
+    // 终态刷新不置 loadingMessages（避免闪烁）
+    expect(state.loadingMessages).toBe(false);
+  });
+
+  it('refreshMessages 在 draft 草稿态刷新成功也不改 chatKey（不重挂载）', async () => {
+    const msgs = [makeMessage('m1', 'user', 'hi')];
+    vi.mocked(chatService.listMessages).mockResolvedValue(makePage(msgs));
+    // draft 首条消息后：activeConversationId 已指向新会话，chatKey 仍为 null
+    useChatStore.setState({ activeConversationId: 'c1', chatKey: null });
+
+    await useChatStore.getState().refreshMessages('c1');
+
+    const state = useChatStore.getState();
+    expect(state.messages).toEqual(msgs);
+    // 核心：chatKey 保持 null → FAiChat key 不变，首轮流式展示不被重新挂载
+    expect(state.chatKey).toBeNull();
+  });
+
+  it('refreshMessages 在会话已切换（activeConversationId 变化）时应丢弃结果（防竞态）', async () => {
+    const msgs = [makeMessage('m1', 'user', 'hi')];
+    vi.mocked(chatService.listMessages).mockResolvedValue(makePage(msgs));
+    useChatStore.setState({ activeConversationId: 'c1' });
+
+    // 模拟刷新过程中用户切到 c9：listMessages 解析前 activeConversationId 已变
+    vi.mocked(chatService.listMessages).mockImplementation(async () => {
+      useChatStore.setState({ activeConversationId: 'c9', chatKey: 'c9' });
+      return makePage(msgs);
+    });
+
+    await useChatStore.getState().refreshMessages('c1');
+
+    const state = useChatStore.getState();
+    // 守卫：结果不污染新会话的 messages
+    expect(state.messages).toEqual([]);
+    expect(state.chatKey).toBe('c9');
   });
 });

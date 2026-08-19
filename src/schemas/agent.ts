@@ -1,0 +1,157 @@
+// agent 传输表面（两段式通道，ADR-006）
+// 纯类型文件：只放 interface / type，不放函数与副作用（对齐 schemas 约定）
+// 结构对齐 ag-ui / 后端契约（ADR-006 §2 修订：类型自建，不依赖 @ag-ui/core）
+// 依赖方向：叶子模块，仅引用同为叶子的 schemas/chat（取 ResumeEntry），不 import 任何上层。
+import type { ChatAcceptResponse, ResumeEntry } from './chat';
+
+/** agent.messages 元素（对齐 ag-ui Message 的最小结构，组件侧不依赖 ag-ui 包） */
+interface AgentMessage {
+  id: string;
+  role: 'user' | 'assistant' | 'system' | 'tool';
+  content?: string;
+  name?: string;
+  toolCallId?: string;
+}
+
+/** runAgent 运行参数（对齐 ag-ui RunAgentParameters 子集：tools/context/forwardedProps/resume/血缘） */
+interface RunAgentParameters {
+  tools?: unknown[];
+  context?: unknown[];
+  forwardedProps?: Record<string, unknown>;
+  runId?: string;
+  parentRunId?: string;
+  /** 来自 schemas/chat（ADR-005）；resume 时回填用户决策 */
+  resume?: ResumeEntry[];
+}
+
+/** 中断结构（对齐 ADR-005 interrupt；metadata 为后端透传的 tool_use 参数） */
+interface AgentInterrupt {
+  id: string;
+  reason?: string;
+  message?: string;
+  /** 后端透传的 tool_use 参数（ask_user 场景为 AskUserArgs 结构） */
+  metadata?: Record<string, unknown>;
+}
+
+/** run 终态 */
+type RunOutcome =
+  | { type: 'success' }
+  | { type: 'interrupt'; interrupts?: AgentInterrupt[] };
+
+// ── 事件 payload（ChatAgent 从 raw AG-UI 事件归一化后按此分发）──
+interface RunStartedPayload {
+  runId: string;
+}
+interface RunFinishedPayload {
+  runId: string;
+  outcome: RunOutcome;
+}
+interface RunErrorPayload {
+  runId: string;
+  message?: string;
+}
+interface TextMessageStartedPayload {
+  messageId: string;
+}
+interface TextMessageContentPayload {
+  messageId: string;
+  delta: string;
+}
+interface TextMessageEndPayload {
+  messageId: string;
+  /** 后端若携带则兜底替换 */
+  textMessageBuffer?: string;
+}
+interface ReasoningMessageStartedPayload {
+  messageId: string;
+}
+interface ReasoningMessageContentPayload {
+  messageId: string;
+  delta: string;
+}
+interface ReasoningMessageEndPayload {
+  messageId: string;
+  reasoningMessageBuffer?: string;
+}
+interface ToolCallStartedPayload {
+  toolCallId: string;
+  toolCallName?: string;
+}
+interface ToolCallEndPayload {
+  toolCallId: string;
+  toolCallName: string;
+  /** 工具入参（结构因工具而异） */
+  toolCallArgs: Record<string, unknown>;
+}
+interface ToolCallResultPayload {
+  toolCallId: string;
+  content: string;
+  isError?: boolean;
+}
+interface StepStartedPayload {
+  stepId: string;
+  stepName?: string;
+}
+interface StepFinishedPayload {
+  stepId: string;
+  stepName?: string;
+}
+
+/** per-event subscriber（组件 hook 实现，ChatAgent 分发；语义：CONTENT 给原始 delta，不再给滞后 buffer） */
+interface AgentSubscriber {
+  onRunStartedEvent?(p: RunStartedPayload): void;
+  onRunFinishedEvent?(p: RunFinishedPayload): void;
+  onRunErrorEvent?(p: RunErrorPayload): void;
+  onTextMessageStartedEvent?(p: TextMessageStartedPayload): void;
+  onTextMessageContentEvent?(p: TextMessageContentPayload): void;
+  onTextMessageEndEvent?(p: TextMessageEndPayload): void;
+  onReasoningMessageStartedEvent?(p: ReasoningMessageStartedPayload): void;
+  onReasoningMessageContentEvent?(p: ReasoningMessageContentPayload): void;
+  onReasoningMessageEndEvent?(p: ReasoningMessageEndPayload): void;
+  onToolCallStartedEvent?(p: ToolCallStartedPayload): void;
+  onToolCallEndEvent?(p: ToolCallEndPayload): void;
+  onToolCallResultEvent?(p: ToolCallResultPayload): void;
+  onStepStartedEvent?(p: StepStartedPayload): void;
+  onStepFinishedEvent?(p: StepFinishedPayload): void;
+}
+
+/** agent 表面（对外保持 FAiChat 已消费的形状，ADR-006 决策 3；connect/dispose 为通道生命周期补充） */
+interface ChatAgentSurface {
+  /** 会话线程 ID（空 = 草稿态，首条消息才建会话并回填） */
+  threadId: string | null;
+  messages: AgentMessage[];
+  isRunning: boolean;
+  /** 解析于 POST 受理（job 入队确认），发送失败 reject；终态改由事件驱动 */
+  runAgent(parameters: RunAgentParameters, subscriber: AgentSubscriber): Promise<ChatAcceptResponse>;
+  /** POST /chat/stop（协作式停止）+ 停止事件分发 */
+  abortRun(): void | Promise<void>;
+  /** 打开 GET 通道（挂载时 attach 该会话事件流；草稿态为 no-op） */
+  connect(): void;
+  /** 关闭通道 + 清 subscriber（卸载清理，不 POST stop） */
+  dispose(): void;
+  addMessage(message: AgentMessage): void;
+  setMessages(messages: AgentMessage[]): void;
+}
+
+export type {
+  AgentMessage,
+  RunAgentParameters,
+  AgentInterrupt,
+  RunOutcome,
+  RunStartedPayload,
+  RunFinishedPayload,
+  RunErrorPayload,
+  TextMessageStartedPayload,
+  TextMessageContentPayload,
+  TextMessageEndPayload,
+  ReasoningMessageStartedPayload,
+  ReasoningMessageContentPayload,
+  ReasoningMessageEndPayload,
+  ToolCallStartedPayload,
+  ToolCallEndPayload,
+  ToolCallResultPayload,
+  StepStartedPayload,
+  StepFinishedPayload,
+  AgentSubscriber,
+  ChatAgentSurface,
+};

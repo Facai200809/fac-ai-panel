@@ -218,6 +218,33 @@ interface CreateConversationRequest {
   system_prompt?: string | null;
 }
 
+// ════════════════════════════════════════════
+// 两段式传输 DTO（ADR-006 / ADR-026）
+// ════════════════════════════════════════════
+
+/** POST /chat 受理响应——job 入队确认（不再 SSE 升级） */
+interface ChatAcceptResponse {
+  conversationId: string;
+  jobId: string;
+  /** 恒 'accepted' */
+  status: string;
+  /** 'run' | 'resume' */
+  jobType: string;
+}
+
+/** POST /chat/stop 请求体 */
+interface ChatStopInput {
+  /** 会话线程 ID（= conversation_id 十进制字符串） */
+  threadId: string;
+}
+
+/** POST /chat/stop 响应（幂等，恒 200） */
+interface ChatStopResponse {
+  /** 'accepted' | 'waiting_hint' | 'noop' */
+  status: string;
+  message: string;
+}
+
 export type {
   ChatRole,
   ChatStatus,
@@ -236,4 +263,7 @@ export type {
   AskUserArgs,
   AskUserMessage,
   ResumeEntry,
+  ChatAcceptResponse,
+  ChatStopInput,
+  ChatStopResponse,
 };

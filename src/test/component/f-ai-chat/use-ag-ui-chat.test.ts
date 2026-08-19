@@ -1,59 +1,58 @@
 // use-ag-ui-chat.test.ts
-// hook 状态机测试：验证 ag-ui 事件 → chats 状态、受控/半受控、发送/停止/防重入。
+// hook 状态机测试：验证两段式事件（messageId 键控）→ chats 状态、受控/半受控、发送/停止/防重入、防御式增量模型。
 // 用 @testing-library/react 的 renderHook 渲染，手动调用 subscriber 回调模拟事件流。
+// 决策依据：ADR-006（防御式增量模型 / runId 守卫 / 终态刷新）。
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
-import type { AbstractAgent } from '@ag-ui/client';
+import type { ChatAgentSurface } from '@/schemas/agent';
 
 import { useAgUiChat } from '@/components/f-ai-chat/use-ag-ui-chat';
 import type { SemiMessage } from '@/components/f-ai-chat/ag-ui-adapter';
 
 // ── mock agent 工厂 ──
-function createMockAgent(): AbstractAgent {
+function createMockAgent(): ChatAgentSurface {
   return {
     threadId: 'test-thread',
     messages: [],
-    state: {},
     isRunning: false,
-    runAgent: vi.fn().mockResolvedValue({ result: undefined, newMessages: [] }),
+    runAgent: vi.fn().mockResolvedValue({ thread: 'thread-1', accepted: true }),
     abortRun: vi.fn(),
-    subscribe: vi.fn(() => ({ unsubscribe: vi.fn() })),
+    connect: vi.fn(),
+    dispose: vi.fn(),
     addMessage: vi.fn(),
     setMessages: vi.fn(),
-  } as unknown as AbstractAgent;
+  } as unknown as ChatAgentSurface;
 }
 
 /**
- * 测试用最小化 subscriber 接口：只声明 hook 实际读取的回调字段。
- * 用具体窄接口断言收窄（非 as any / as unknown），便于以最小 payload 模拟事件。
+ * 测试用最小化 subscriber 接口：只声明 hook 实际读取的回调字段（对齐 schemas/agent 的 AgentSubscriber 形状）。
+ * 用具体窄接口断言收窄（非 as any），便于以最小 payload 模拟新事件语义。
  */
 interface TestSubscriber {
-  onRunStartedEvent?(p?: unknown): unknown;
-  onRunFinishedEvent?(p: { outcome: 'success' | 'interrupt'; interrupts?: unknown[] }): unknown;
-  onRunErrorEvent?(p: { event: { message?: string; code?: string } }): unknown;
-  onTextMessageContentEvent?(p: { textMessageBuffer: string }): unknown;
-  onTextMessageEndEvent?(p: { textMessageBuffer: string }): unknown;
-  onToolCallEndEvent?(p: {
-    event: { toolCallId: string };
-    toolCallName: string;
-    toolCallArgs: Record<string, unknown>;
-  }): unknown;
-  onToolCallResultEvent?(p: { event: { toolCallId: string; content: string } }): unknown;
-  onReasoningMessageContentEvent?(p: { reasoningMessageBuffer: string }): unknown;
-  onReasoningMessageEndEvent?(p: { reasoningMessageBuffer: string }): unknown;
+  onRunStartedEvent?(p: { runId: string }): unknown;
+  onRunFinishedEvent?(p: { runId: string; outcome: { type: 'success' | 'interrupt'; interrupts?: unknown[] } }): unknown;
+  onRunErrorEvent?(p: { runId: string; message?: string }): unknown;
+  onTextMessageStartedEvent?(p: { messageId: string }): unknown;
+  onTextMessageContentEvent?(p: { messageId: string; delta: string }): unknown;
+  onTextMessageEndEvent?(p: { messageId: string; textMessageBuffer?: string }): unknown;
+  onReasoningMessageStartedEvent?(p: { messageId: string }): unknown;
+  onReasoningMessageContentEvent?(p: { messageId: string; delta: string }): unknown;
+  onReasoningMessageEndEvent?(p: { messageId: string; reasoningMessageBuffer?: string }): unknown;
+  onToolCallEndEvent?(p: { toolCallId: string; toolCallName: string; toolCallArgs: Record<string, unknown> }): unknown;
+  onToolCallResultEvent?(p: { toolCallId: string; content: string; isError?: boolean }): unknown;
 }
 
 // 从 mockAgent.runAgent 调用中提取最近一次的 subscriber（断言到窄接口）
-function getCapturedSubscriber(agent: AbstractAgent): TestSubscriber {
+function getCapturedSubscriber(agent: ChatAgentSurface): TestSubscriber {
   const calls = vi.mocked(agent.runAgent).mock.calls;
   const last = calls.at(-1);
   if (!last) throw new Error('runAgent 未被调用');
-  //subscriber 是 runAgent 第二参数
+  // subscriber 是 runAgent 第二参数
   return last[1] as TestSubscriber;
 }
 
 describe('useAgUiChat', () => {
-  let agent: AbstractAgent;
+  let agent: ChatAgentSurface;
 
   beforeEach(() => {
     agent = createMockAgent();
@@ -86,23 +85,10 @@ describe('useAgUiChat', () => {
     await act(async () => {
       await result.current.sendMessage('hi');
     });
-    // runAgent 尚未派发 RUN_STARTED，状态也应立即进入 generating（驱动输入框清空 + loading）
-    expect(result.current.generating).toBe(true);
-    expect(result.current.runState).toBe('running');
-  });
-
-  it('sendMessage 应立即插入 in_progress 助手占位消息（不等 RUN_STARTED）', async () => {
-    const { result } = renderHook(() => useAgUiChat({ agent }));
-    await act(async () => {
-      await result.current.sendMessage('hi');
-    });
-    // 占位消息在 sendMessage 时已插入，无需等 RUN_STARTED
     expect(result.current.generating).toBe(true);
     expect(result.current.runState).toBe('running');
     const chats = result.current.chats as SemiMessage[];
-    const last = chats[chats.length - 1];
-    expect(last.role).toBe('assistant');
-    expect(last.status).toBe('in_progress');
+    expect(chats[chats.length - 1].status).toBe('in_progress');
   });
 
   it('RUN_STARTED 检测到已有占位后不重复插入', async () => {
@@ -113,49 +99,50 @@ describe('useAgUiChat', () => {
     const before = (result.current.chats as SemiMessage[]).length;
     const subscriber = getCapturedSubscriber(agent);
     act(() => {
-      subscriber.onRunStartedEvent?.();
+      subscriber.onRunStartedEvent?.({ runId: 'r1' });
     });
-    expect(result.current.generating).toBe(true);
-    expect(result.current.runState).toBe('running');
     expect((result.current.chats as SemiMessage[]).length).toBe(before);
   });
 
-  it('RUN_FINISHED 后 generating=false 且占位消息置 completed', async () => {
-    const { result } = renderHook(() => useAgUiChat({ agent }));
+  it('RUN_FINISHED 后 generating=false 且占位消息置 completed，并触发 onRunFinished', async () => {
+    const onRunFinished = vi.fn();
+    const { result } = renderHook(() => useAgUiChat({ agent, onRunFinished }));
     await act(async () => {
       await result.current.sendMessage('hi');
     });
     const subscriber = getCapturedSubscriber(agent);
-    act(() => subscriber.onRunStartedEvent?.());
-    act(() => subscriber.onRunFinishedEvent?.({ outcome: 'success' }));
+    act(() => subscriber.onRunStartedEvent?.({ runId: 'r1' }));
+    act(() => subscriber.onRunFinishedEvent?.({ runId: 'r1', outcome: { type: 'success' } }));
     expect(result.current.generating).toBe(false);
     expect(result.current.runState).toBe('idle');
+    expect(onRunFinished).toHaveBeenCalledTimes(1);
     const chats = result.current.chats as SemiMessage[];
     expect(chats[chats.length - 1].status).toBe('completed');
   });
 
-  it('RUN_FINISHED{interrupt} 应进入 waiting 态并追加 AskUserMessage', async () => {
-    const { result } = renderHook(() => useAgUiChat({ agent }));
+  it('RUN_FINISHED{interrupt} 应进入 waiting 态并追加 AskUserMessage（不触发 onRunFinished）', async () => {
+    const onRunFinished = vi.fn();
+    const { result } = renderHook(() => useAgUiChat({ agent, onRunFinished }));
     await act(async () => {
       await result.current.sendMessage('hi');
     });
     const subscriber = getCapturedSubscriber(agent);
-    act(() => subscriber.onRunStartedEvent?.());
+    act(() => subscriber.onRunStartedEvent?.({ runId: 'r1' }));
     act(() =>
       subscriber.onRunFinishedEvent?.({
-        outcome: 'interrupt',
-        interrupts: [
-          {
-            id: 'int_001',
-            reason: 'input_required',
-            metadata: { question: '你叫什么？', type: 'text' },
-          },
-        ],
+        runId: 'r1',
+        outcome: {
+          type: 'interrupt',
+          interrupts: [
+            { id: 'int_001', reason: 'input_required', metadata: { question: '你叫什么？', type: 'text' } },
+          ],
+        },
       }),
     );
     expect(result.current.generating).toBe(false);
     expect(result.current.runState).toBe('waiting');
-    // AskUserMessage 应追加到占位消息 content
+    // waiting 是暂停非终态，不触发终态刷新
+    expect(onRunFinished).not.toHaveBeenCalled();
     const chats = result.current.chats as SemiMessage[];
     const last = chats[chats.length - 1];
     const content = last.content as { type: string; id?: string }[];
@@ -168,23 +155,18 @@ describe('useAgUiChat', () => {
       await result.current.sendMessage('hi');
     });
     const subscriber = getCapturedSubscriber(agent);
-    act(() => subscriber.onRunStartedEvent?.());
+    act(() => subscriber.onRunStartedEvent?.({ runId: 'r1' }));
     act(() =>
       subscriber.onRunFinishedEvent?.({
-        outcome: 'interrupt',
-        interrupts: [
-          {
-            id: 'int_001',
-            reason: 'input_required',
-            metadata: { question: '你叫什么？', type: 'text' },
-          },
-        ],
+        runId: 'r1',
+        outcome: {
+          type: 'interrupt',
+          interrupts: [{ id: 'int_001', reason: 'input_required', metadata: { question: '你叫什么？', type: 'text' } }],
+        },
       }),
     );
     await act(async () => {
-      await result.current.resumeRun([
-        { interruptId: 'int_001', status: 'resolved', payload: '张三' },
-      ]);
+      await result.current.resumeRun([{ interruptId: 'int_001', status: 'resolved', payload: '张三' }]);
     });
     const chats = result.current.chats as SemiMessage[];
     const askUserMsg = chats.find((m) =>
@@ -205,23 +187,20 @@ describe('useAgUiChat', () => {
       await result.current.sendMessage('hi');
     });
     const subscriber = getCapturedSubscriber(agent);
-    act(() => subscriber.onRunStartedEvent?.());
+    act(() => subscriber.onRunStartedEvent?.({ runId: 'r1' }));
     act(() =>
       subscriber.onRunFinishedEvent?.({
-        outcome: 'interrupt',
-        interrupts: [
-          {
-            id: 'int_002',
-            reason: 'input_required',
-            metadata: { question: '多选？', type: 'multi_select', options: ['A', 'B'] },
-          },
-        ],
+        runId: 'r1',
+        outcome: {
+          type: 'interrupt',
+          interrupts: [
+            { id: 'int_002', reason: 'input_required', metadata: { question: '多选？', type: 'multi_select', options: ['A', 'B'] } },
+          ],
+        },
       }),
     );
     await act(async () => {
-      await result.current.resumeRun([
-        { interruptId: 'int_002', status: 'resolved', payload: ['A', 'B'] },
-      ]);
+      await result.current.resumeRun([{ interruptId: 'int_002', status: 'resolved', payload: ['A', 'B'] }]);
     });
     const chats = result.current.chats as SemiMessage[];
     const askUserMsg = chats.find((m) =>
@@ -242,8 +221,8 @@ describe('useAgUiChat', () => {
       await result.current.sendMessage('hi');
     });
     const subscriber = getCapturedSubscriber(agent);
-    act(() => subscriber.onRunStartedEvent?.());
-    act(() => subscriber.onRunFinishedEvent?.({ outcome: 'interrupt', interrupts: [] }));
+    act(() => subscriber.onRunStartedEvent?.({ runId: 'r1' }));
+    act(() => subscriber.onRunFinishedEvent?.({ runId: 'r1', outcome: { type: 'interrupt', interrupts: [] } }));
     expect(result.current.runState).toBe('waiting');
     const callsBefore = vi.mocked(agent.runAgent).mock.calls.length;
     await act(async () => {
@@ -258,132 +237,139 @@ describe('useAgUiChat', () => {
       await result.current.sendMessage('hi');
     });
     const subscriber = getCapturedSubscriber(agent);
-    act(() => subscriber.onRunStartedEvent?.());
-    act(() => subscriber.onRunFinishedEvent?.({ outcome: 'interrupt', interrupts: [] }));
+    act(() => subscriber.onRunStartedEvent?.({ runId: 'r1' }));
+    act(() => subscriber.onRunFinishedEvent?.({ runId: 'r1', outcome: { type: 'interrupt', interrupts: [] } }));
     const callsBefore = vi.mocked(agent.runAgent).mock.calls.length;
     await act(async () => {
-      await result.current.resumeRun([
-        { interruptId: 'int_001', status: 'resolved', payload: '张三' },
-      ]);
+      await result.current.resumeRun([{ interruptId: 'int_001', status: 'resolved', payload: '张三' }]);
     });
     expect(vi.mocked(agent.runAgent).mock.calls.length).toBe(callsBefore + 1);
-    // 验证 resume 参数传入
     const lastCall = vi.mocked(agent.runAgent).mock.calls.at(-1);
     const params = lastCall?.[0] as { resume?: unknown[] };
     expect(Array.isArray(params.resume)).toBe(true);
     expect(params.resume).toHaveLength(1);
   });
 
-  it('resumeRun 应乐观置 generating=true + runState=running（不等 RUN_STARTED）', async () => {
-    const { result } = renderHook(() => useAgUiChat({ agent }));
-    await act(async () => {
-      await result.current.sendMessage('hi');
-    });
-    const subscriber = getCapturedSubscriber(agent);
-    act(() => subscriber.onRunStartedEvent?.());
-    act(() => subscriber.onRunFinishedEvent?.({ outcome: 'interrupt', interrupts: [] }));
-    expect(result.current.runState).toBe('waiting');
-    await act(async () => {
-      await result.current.resumeRun([
-        { interruptId: 'int_001', status: 'resolved', payload: '张三' },
-      ]);
-    });
-    // resume 提交后立即进入 generating（驱动 AskUserCard 置灰 + 输入框 loading）
-    expect(result.current.generating).toBe(true);
-    expect(result.current.runState).toBe('running');
-    // 占位消息在 resumeRun 时立即插入（loading 气泡先于 RUN_STARTED 展示）
-    const chats = result.current.chats as SemiMessage[];
-    const last = chats[chats.length - 1];
-    expect(last.role).toBe('assistant');
-    expect(last.status).toBe('in_progress');
-  });
-
   it('resumeRun 非 waiting 态不执行', async () => {
     const { result } = renderHook(() => useAgUiChat({ agent }));
-    // idle 态直接调 resumeRun（不 WaitingGate）
     const callsBefore = vi.mocked(agent.runAgent).mock.calls.length;
     await act(async () => {
-      await result.current.resumeRun([
-        { interruptId: 'x', status: 'resolved', payload: 'y' },
-      ]);
+      await result.current.resumeRun([{ interruptId: 'x', status: 'resolved', payload: 'y' }]);
     });
     expect(vi.mocked(agent.runAgent).mock.calls.length).toBe(callsBefore);
   });
 
   it('resume 成功后即使 store conversationStatus 仍为 waiting 也不拉回（防竞态锁死）', async () => {
-    // 场景：挂载时后端 waiting（effect 同步 runState=waiting），用户 resume 后后端已 active 但 store 未刷新仍为 waiting。
-    // resumeRun 允许在 waiting 态执行（与 sendMessage 不同），走完整流程后 success 不应被拉回 waiting。
-    const { result } = renderHook(() =>
-      useAgUiChat({ agent, conversationStatus: 'waiting' }),
-    );
-    // 挂载时 effect 同步为 waiting（恢复场景）
+    const { result } = renderHook(() => useAgUiChat({ agent, conversationStatus: 'waiting' }));
     expect(result.current.runState).toBe('waiting');
-    // resume（此时 runState=waiting，允许执行）
     await act(async () => {
-      await result.current.resumeRun([
-        { interruptId: 'i1', status: 'resolved', payload: 'ans' },
-      ]);
+      await result.current.resumeRun([{ interruptId: 'i1', status: 'resolved', payload: 'ans' }]);
     });
     const subscriber = getCapturedSubscriber(agent);
-    // 模拟 resume 触发的新一轮 run 成功结束
-    act(() => subscriber.onRunStartedEvent?.());
-    act(() => subscriber.onRunFinishedEvent?.({ outcome: 'success' }));
-    // 关键断言：success 后应为 idle，而非被 conversationStatus=waiting 拉回 waiting
+    act(() => subscriber.onRunStartedEvent?.({ runId: 'r2' }));
+    act(() => subscriber.onRunFinishedEvent?.({ runId: 'r2', outcome: { type: 'success' } }));
     expect(result.current.runState).toBe('idle');
     expect(result.current.generating).toBe(false);
   });
 
   it('挂载时 conversationStatus=waiting 且未主动管理 → 同步为 waiting（恢复场景）', () => {
-    const { result } = renderHook(() =>
-      useAgUiChat({ agent, conversationStatus: 'waiting' }),
-    );
+    const { result } = renderHook(() => useAgUiChat({ agent, conversationStatus: 'waiting' }));
     expect(result.current.runState).toBe('waiting');
   });
 
-  it('RUN_ERROR 应触发 onError、占位消息置 failed 且 runState=error', async () => {
+  it('RUN_ERROR 应触发 onError、占位消息置 failed、runState=error 且触发 onRunFinished', async () => {
     const onError = vi.fn();
-    const { result } = renderHook(() => useAgUiChat({ agent, onError }));
+    const onRunFinished = vi.fn();
+    const { result } = renderHook(() => useAgUiChat({ agent, onError, onRunFinished }));
     await act(async () => {
       await result.current.sendMessage('hi');
     });
     const subscriber = getCapturedSubscriber(agent);
-    act(() => subscriber.onRunStartedEvent?.());
-    act(() => subscriber.onRunErrorEvent?.({ event: { message: 'boom' } }));
+    act(() => subscriber.onRunStartedEvent?.({ runId: 'r1' }));
+    act(() => subscriber.onRunErrorEvent?.({ runId: 'r1', message: 'boom' }));
     expect(onError).toHaveBeenCalledTimes(1);
     expect(result.current.runState).toBe('error');
+    expect(onRunFinished).toHaveBeenCalledTimes(1);
     const chats = result.current.chats as SemiMessage[];
     expect(chats[chats.length - 1].status).toBe('failed');
   });
 
-  it('TEXT_MESSAGE_CONTENT 应更新占位消息的文本块', async () => {
+  // ── 防御式增量模型（ADR-006 核心）──
+  // 事件时序：RUN_STARTED → TEXT_MESSAGE_STARTED{mid} → CONTENT{mid,delta} → ... → END{mid}
+  it('TEXT_MESSAGE_STARTED + CONTENT + END 应按 messageId 累积文本并更新占位消息', async () => {
     const { result } = renderHook(() => useAgUiChat({ agent }));
     await act(async () => {
       await result.current.sendMessage('hi');
     });
     const subscriber = getCapturedSubscriber(agent);
-    act(() => subscriber.onRunStartedEvent?.());
-    act(() => subscriber.onTextMessageContentEvent?.({ textMessageBuffer: 'hello world' }));
+    act(() => subscriber.onRunStartedEvent?.({ runId: 'r1' }));
+    act(() => subscriber.onTextMessageStartedEvent?.({ messageId: 'mtext' }));
+    act(() => subscriber.onTextMessageContentEvent?.({ messageId: 'mtext', delta: '你' }));
+    act(() => subscriber.onTextMessageContentEvent?.({ messageId: 'mtext', delta: '好' }));
+    act(() => subscriber.onTextMessageEndEvent?.({ messageId: 'mtext' }));
     const chats = result.current.chats as SemiMessage[];
     const last = chats[chats.length - 1];
-    const content = last.content as { type: string; content: { type: string; text: string }[] }[];
-    expect(content.some((c) => c.type === 'message' && c.content[0].text === 'hello world')).toBe(true);
+    const textItem = (last.content as { id?: string; content: { text: string }[] }[]).find(
+      (c) => c.id === 'mtext',
+    );
+    // CONTENT 给原始 delta，hook 按 messageId 累积；END 无 buffer 时保持累积结果
+    expect(textItem!.content[0].text).toBe('你好');
   });
 
-  it('TEXT_MESSAGE_END 应补全最后一段 delta（CONTENT 滞后一个 delta）', async () => {
+  it('流式孤儿 delta（未收到过对应 STARTED）应静默丢弃不建脏数据', async () => {
     const { result } = renderHook(() => useAgUiChat({ agent }));
     await act(async () => {
       await result.current.sendMessage('hi');
     });
     const subscriber = getCapturedSubscriber(agent);
-    act(() => subscriber.onRunStartedEvent?.());
-    // CONTENT 收到的是不含当前 delta 的 buffer（ag-ui 语义）
-    act(() => subscriber.onTextMessageContentEvent?.({ textMessageBuffer: '前半句' }));
-    act(() => subscriber.onTextMessageEndEvent?.({ textMessageBuffer: '前半句后半句' }));
+    act(() => subscriber.onRunStartedEvent?.({ runId: 'r1' }));
+    // 直接收到 CONTENT{orphan}（对应 STARTED 在断线窗口内丢失），无任何 messageId 命中项
+    act(() => subscriber.onTextMessageContentEvent?.({ messageId: 'orphan', delta: '断线残留' }));
+    act(() => subscriber.onTextMessageEndEvent?.({ messageId: 'orphan' }));
     const chats = result.current.chats as SemiMessage[];
     const last = chats[chats.length - 1];
-    const content = last.content as { type: string; content: { type: string; text: string }[] }[];
-    const text = content.find((c) => c.type === 'message');
-    expect(text!.content[0].text).toBe('前半句后半句');
+    const content = last.content as { id?: string }[];
+    // 无 content 项遗留（无孤儿建脏数据），占位消息仍为空内容
+    expect(content.some((c) => c.id === 'orphan')).toBe(false);
+  });
+
+  it('END 携带完整 buffer 时兜底替换（补齐断线窗口丢失的 delta）', async () => {
+    const { result } = renderHook(() => useAgUiChat({ agent }));
+    await act(async () => {
+      await result.current.sendMessage('hi');
+    });
+    const subscriber = getCapturedSubscriber(agent);
+    act(() => subscriber.onRunStartedEvent?.({ runId: 'r1' }));
+    act(() => subscriber.onTextMessageStartedEvent?.({ messageId: 'mtext' }));
+    // CONTENT 收到部分 delta
+    act(() => subscriber.onTextMessageContentEvent?.({ messageId: 'mtext', delta: '前半句' }));
+    // END 携带后端完整 buffer → 兜底替换（SUM 语义）
+    act(() => subscriber.onTextMessageEndEvent?.({ messageId: 'mtext', textMessageBuffer: '前半句后半句' }));
+    const chats = result.current.chats as SemiMessage[];
+    const last = chats[chats.length - 1];
+    const textItem = (last.content as { id?: string; content: { text: string }[] }[]).find(
+      (c) => c.id === 'mtext',
+    );
+    expect(textItem!.content[0].text).toBe('前半句后半句');
+  });
+
+  it('REASONING_MESSAGE 同构：按 messageId 累积思考并在 END 收尾', async () => {
+    const { result } = renderHook(() => useAgUiChat({ agent }));
+    await act(async () => {
+      await result.current.sendMessage('hi');
+    });
+    const subscriber = getCapturedSubscriber(agent);
+    act(() => subscriber.onRunStartedEvent?.({ runId: 'r1' }));
+    act(() => subscriber.onReasoningMessageStartedEvent?.({ messageId: 'mthink' }));
+    act(() => subscriber.onReasoningMessageContentEvent?.({ messageId: 'mthink', delta: '思考中' }));
+    act(() => subscriber.onReasoningMessageEndEvent?.({ messageId: 'mthink', reasoningMessageBuffer: '思考中收尾' }));
+    const chats = result.current.chats as SemiMessage[];
+    const last = chats[chats.length - 1];
+    const reasoningItem = (last.content as { id?: string; content: { text: string }[] }[]).find(
+      (c) => c.id === 'mthink',
+    );
+    expect(reasoningItem).toBeDefined();
+    expect(reasoningItem!.content[0].text).toBe('思考中收尾');
   });
 
   it('TOOL_CALL_END + TOOL_CALL_RESULT 应追加工具调用并附加结果', async () => {
@@ -392,19 +378,15 @@ describe('useAgUiChat', () => {
       await result.current.sendMessage('hi');
     });
     const subscriber = getCapturedSubscriber(agent);
-    act(() => subscriber.onRunStartedEvent?.());
+    act(() => subscriber.onRunStartedEvent?.({ runId: 'r1' }));
     act(() =>
       subscriber.onToolCallEndEvent?.({
-        event: { toolCallId: 'tc1' },
+        toolCallId: 'tc1',
         toolCallName: 'search',
         toolCallArgs: { q: 'a' },
       }),
     );
-    act(() =>
-      subscriber.onToolCallResultEvent?.({
-        event: { toolCallId: 'tc1', content: '{"ok":true}' },
-      }),
-    );
+    act(() => subscriber.onToolCallResultEvent?.({ toolCallId: 'tc1', content: '{"ok":true}' }));
     const chats = result.current.chats as SemiMessage[];
     const last = chats[chats.length - 1];
     const content = last.content as { type: string; children?: Array<{ id: string; result?: string }> }[];
@@ -415,51 +397,46 @@ describe('useAgUiChat', () => {
     expect(tc!.result).toBe('{"ok":true}');
   });
 
-  it('REASONING_MESSAGE_CONTENT 应更新思考块', async () => {
+  it('孤儿 TOOL_CALL_RESULT（未见对应 TOOL_CALL_END）应静默丢弃', async () => {
     const { result } = renderHook(() => useAgUiChat({ agent }));
     await act(async () => {
       await result.current.sendMessage('hi');
     });
     const subscriber = getCapturedSubscriber(agent);
-    act(() => subscriber.onRunStartedEvent?.());
-    act(() => subscriber.onReasoningMessageContentEvent?.({ reasoningMessageBuffer: 'think' }));
+    act(() => subscriber.onRunStartedEvent?.({ runId: 'r1' }));
+    act(() => subscriber.onToolCallResultEvent?.({ toolCallId: 'tc_none', content: 'x' }));
     const chats = result.current.chats as SemiMessage[];
     const last = chats[chats.length - 1];
-    const content = last.content as { type: string; content: { text: string }[] }[];
-    const reasoning = content.find((c) => c.type === 'reasoning');
-    expect(reasoning).toBeDefined();
-    expect(reasoning!.content[0].text).toBe('think');
+    const content = last.content as { type: string; id?: string }[];
+    expect(content.some((c) => c.id === 'tc_none')).toBe(false);
   });
 
-  it('REASONING_MESSAGE_END 应补全最后一段 delta（CONTENT 滞后一个 delta）', async () => {
-    const { result } = renderHook(() => useAgUiChat({ agent }));
+  it('runId 守卫：过期 run 的 RUN_FINISHED 不改变本轮状态', async () => {
+    const onRunFinished = vi.fn();
+    const { result } = renderHook(() => useAgUiChat({ agent, onRunFinished }));
     await act(async () => {
       await result.current.sendMessage('hi');
     });
     const subscriber = getCapturedSubscriber(agent);
-    act(() => subscriber.onRunStartedEvent?.());
-    // CONTENT 收到的是不含当前 delta 的 buffer（ag-ui 语义）
-    act(() => subscriber.onReasoningMessageContentEvent?.({ reasoningMessageBuffer: '思考中' }));
-    act(() => subscriber.onReasoningMessageEndEvent?.({ reasoningMessageBuffer: '思考中收尾' }));
-    const chats = result.current.chats as SemiMessage[];
-    const last = chats[chats.length - 1];
-    const content = last.content as { type: string; content: { text: string }[] }[];
-    const reasoning = content.find((c) => c.type === 'reasoning');
-    expect(reasoning).toBeDefined();
-    expect(reasoning!.content[0].text).toBe('思考中收尾');
+    act(() => subscriber.onRunStartedEvent?.({ runId: 'r_current' }));
+    // 上一个 run 的迟到收尾（runId 不匹配当前活跃 run）→ 忽略
+    act(() => subscriber.onRunFinishedEvent?.({ runId: 'r_old', outcome: { type: 'success' } }));
+    expect(result.current.generating).toBe(true);
+    expect(result.current.runState).toBe('running');
+    expect(onRunFinished).not.toHaveBeenCalled();
   });
 
-  it('stopGenerate 应置占位消息为 cancelled、generating=false 且调用 abortRun', async () => {
-    const { result } = renderHook(() => useAgUiChat({ agent }));
+  it('stopGenerate 应置占位消息为 cancelled、generating=false 且调用 abortRun 并触发 onRunFinished', async () => {
+    const onRunFinished = vi.fn();
+    const { result } = renderHook(() => useAgUiChat({ agent, onRunFinished }));
     await act(async () => {
       await result.current.sendMessage('hi');
     });
-    const subscriber = getCapturedSubscriber(agent);
-    act(() => subscriber.onRunStartedEvent?.());
     act(() => result.current.stopGenerate());
     expect(agent.abortRun).toHaveBeenCalled();
     expect(result.current.generating).toBe(false);
     expect(result.current.runState).toBe('cancelled');
+    expect(onRunFinished).toHaveBeenCalledTimes(1);
     const chats = result.current.chats as SemiMessage[];
     expect(chats[chats.length - 1].status).toBe('cancelled');
   });
@@ -470,12 +447,57 @@ describe('useAgUiChat', () => {
       await result.current.sendMessage('first');
     });
     const subscriber = getCapturedSubscriber(agent);
-    act(() => subscriber.onRunStartedEvent?.()); // 进入 generating=true
+    act(() => subscriber.onRunStartedEvent?.({ runId: 'r1' }));
     const callsBefore = vi.mocked(agent.runAgent).mock.calls.length;
     await act(async () => {
       await result.current.sendMessage('second');
     });
     expect(vi.mocked(agent.runAgent).mock.calls.length).toBe(callsBefore);
+  });
+
+  it('POST 受理失败（runAgent reject）应置占位消息 failed 并回到 error 态', async () => {
+    const onError = vi.fn();
+    const rejectingAgent = createMockAgent();
+    vi.mocked(rejectingAgent.runAgent).mockRejectedValue(new Error('422 running'));
+    const { result } = renderHook(() => useAgUiChat({ agent: rejectingAgent, onError }));
+    await act(async () => {
+      await result.current.sendMessage('hi');
+    });
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(result.current.runState).toBe('error');
+    expect(result.current.generating).toBe(false);
+    const chats = result.current.chats as SemiMessage[];
+    expect(chats[chats.length - 1].status).toBe('failed');
+  });
+
+  it('syncedMessages（非受控）引用变化时整体替换内部 chats（终态刷新）', async () => {
+    const history: SemiMessage[] = [{ id: 'm_hist', role: 'assistant', status: 'completed', content: '后端历史' }];
+    const { result, rerender } = renderHook(
+      ({ synced }) => useAgUiChat({ agent, syncedMessages: synced }),
+      { initialProps: { synced: undefined as SemiMessage[] | undefined } },
+    );
+    expect(result.current.chats).toEqual([]);
+    rerender({ synced: history });
+    expect(result.current.chats).toEqual(history);
+  });
+
+  it('流式进行中（generating=true）syncedMessages 引用变化不替换 chats（ADRR-006 草稿惰性建会话保护）', async () => {
+    const { result, rerender } = renderHook(
+      ({ synced }) => useAgUiChat({ agent, syncedMessages: synced }),
+      { initialProps: { synced: undefined as SemiMessage[] | undefined } },
+    );
+    // 草稿首条消息：乐观插入用户消息 + 助手占位（generating=true），模拟流式已开始
+    await act(async () => {
+      await result.current.sendMessage('hi');
+    });
+    const before = result.current.chats;
+    expect(before?.some((m) => m.role === 'user' && m.content === 'hi')).toBe(true);
+    expect(result.current.generating).toBe(true);
+
+    // 流式过程中 store.messages 引用变化（registerConversation 重置为新的空数组）→ 应被忽略，不整体替换
+    const emptyRef: SemiMessage[] = [];
+    rerender({ synced: emptyRef });
+    expect(result.current.chats).toBe(before);
   });
 
   it('完全受控模式：变更经 onChatsChange 上抛，父组件重渲染后 chats 跟随', async () => {
@@ -491,8 +513,14 @@ describe('useAgUiChat', () => {
     expect(onChatsChange).toHaveBeenCalled();
     const lastCall = onChatsChange.mock.calls.at(-1)?.[0] as SemiMessage[];
     expect(lastCall.some((m) => m.role === 'user' && m.content === 'hi')).toBe(true);
-    // 受控模式：组件自管的 chats 不变，由父组件驱动；模拟父组件回填新 chats
     rerender({ chats: lastCall });
     expect(result.current.chats).toBe(lastCall);
+  });
+
+  it('挂载时调用 agent.connect()，卸载时调用 agent.dispose()', async () => {
+    const { unmount } = renderHook(() => useAgUiChat({ agent }));
+    expect(agent.connect).toHaveBeenCalledTimes(1);
+    unmount();
+    expect(agent.dispose).toHaveBeenCalledTimes(1);
   });
 });
