@@ -4,7 +4,7 @@
 import React from 'react';
 import { Tag, Collapse, Space } from '@douyinfe/semi-ui';
 import type { ToolCallMessageGroup, ToolCallMessage } from '@/schemas/chat';
-import { IconClose, IconLoading, IconTick, IconWrench } from '@douyinfe/semi-icons';
+import { IconClose,  IconSpin, IconTick, IconWrench } from '@douyinfe/semi-icons';
 import type { TagColor } from '@douyinfe/semi-ui/lib/es/tag';
 
 /** 单个工具调用状态标签 */
@@ -13,7 +13,7 @@ const ToolCallStatus: React.FC<{ toolCall: ToolCallMessage }> = ({ toolCall }) =
   const hasResult = typeof toolCall.result === 'string' && toolCall.result.length > 0;
 
   const renderConfig = (): { icon: React.ReactNode, color: TagColor } => {
-    if (!hasResult) return { icon: <IconLoading size='small' spin />, color: 'light-blue' }
+    if (!hasResult) return { icon: <IconSpin size='small' spin />, color: 'light-blue' }
     if (toolCall.is_error) return { icon: <IconClose size='small' />, color: 'red' }
     return { icon: <IconTick size='small' />, color: 'green' }
   }

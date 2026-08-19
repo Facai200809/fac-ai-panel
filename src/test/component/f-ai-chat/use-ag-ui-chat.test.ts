@@ -38,6 +38,7 @@ interface TestSubscriber {
   onReasoningMessageStartedEvent?(p: { messageId: string }): unknown;
   onReasoningMessageContentEvent?(p: { messageId: string; delta: string }): unknown;
   onReasoningMessageEndEvent?(p: { messageId: string; reasoningMessageBuffer?: string }): unknown;
+  onToolCallStartedEvent?(p: { toolCallId: string; toolCallName?: string }): unknown;
   onToolCallEndEvent?(p: { toolCallId: string; toolCallName: string; toolCallArgs: Record<string, unknown> }): unknown;
   onToolCallResultEvent?(p: { toolCallId: string; content: string; isError?: boolean }): unknown;
 }
@@ -353,7 +354,7 @@ describe('useAgUiChat', () => {
     expect(textItem!.content[0].text).toBe('前半句后半句');
   });
 
-  it('REASONING_MESSAGE 同构：按 messageId 累积思考并在 END 收尾', async () => {
+  it('REASONING_MESSAGE 同构：按 messageId 累积思考并在 END 收尾（聚合为单条带 count）', async () => {
     const { result } = renderHook(() => useAgUiChat({ agent }));
     await act(async () => {
       await result.current.sendMessage('hi');
@@ -365,11 +366,39 @@ describe('useAgUiChat', () => {
     act(() => subscriber.onReasoningMessageEndEvent?.({ messageId: 'mthink', reasoningMessageBuffer: '思考中收尾' }));
     const chats = result.current.chats as SemiMessage[];
     const last = chats[chats.length - 1];
-    const reasoningItem = (last.content as { id?: string; content: { text: string }[] }[]).find(
-      (c) => c.id === 'mthink',
-    );
-    expect(reasoningItem).toBeDefined();
-    expect(reasoningItem!.content[0].text).toBe('思考中收尾');
+    // 单轮思考 → 仍聚合为单条 type:'reasoning' 项（count=1），而非独立项
+    const content = last.content as { type?: string; count?: number; content: { text: string }[] }[];
+    const reasoningItems = content.filter((c) => c.type === 'reasoning');
+    expect(reasoningItems).toHaveLength(1);
+    expect(reasoningItems[0].count).toBe(1);
+    expect(reasoningItems[0].content[0].text).toBe('思考中收尾');
+  });
+
+  it('多轮思考（不同 reasoningMessageId）应聚合为单条思考项并标注轮数（实测 bug 回归）', async () => {
+    const { result } = renderHook(() => useAgUiChat({ agent }));
+    await act(async () => {
+      await result.current.sendMessage('hi');
+    });
+    const subscriber = getCapturedSubscriber(agent);
+    act(() => subscriber.onRunStartedEvent?.({ runId: 'r1' }));
+    // 第一轮思考
+    act(() => subscriber.onReasoningMessageStartedEvent?.({ messageId: 'rnd1' }));
+    act(() => subscriber.onReasoningMessageContentEvent?.({ messageId: 'rnd1', delta: '第一轮' }));
+    act(() => subscriber.onReasoningMessageEndEvent?.({ messageId: 'rnd1', reasoningMessageBuffer: '第一轮' }));
+    // 第二轮思考（多轮推理之间穿插工具调用）
+    act(() => subscriber.onToolCallEndEvent?.({ toolCallId: 'tc1', toolCallName: 'search', toolCallArgs: { q: 'a' } }));
+    act(() => subscriber.onReasoningMessageStartedEvent?.({ messageId: 'rnd2' }));
+    act(() => subscriber.onReasoningMessageContentEvent?.({ messageId: 'rnd2', delta: '第二轮' }));
+    act(() => subscriber.onReasoningMessageEndEvent?.({ messageId: 'rnd2', reasoningMessageBuffer: '第二轮' }));
+    const chats = result.current.chats as SemiMessage[];
+    const last = chats[chats.length - 1];
+    const content = last.content as { type?: string; count?: number; content: { text: string }[] }[];
+    // 只应有单条 reasoning 项（多轮聚合，非两条独立项）
+    const reasoningItems = content.filter((c) => c.type === 'reasoning');
+    expect(reasoningItems).toHaveLength(1);
+    expect(reasoningItems[0].count).toBe(2);
+    // 各轮文本按起始顺序保留
+    expect(reasoningItems[0].content.map((c) => c.text)).toEqual(['第一轮', '第二轮']);
   });
 
   it('TOOL_CALL_END + TOOL_CALL_RESULT 应追加工具调用并附加结果', async () => {
@@ -394,6 +423,45 @@ describe('useAgUiChat', () => {
     expect(group).toBeDefined();
     const tc = group!.children!.find((c) => c.id === 'tc1');
     expect(tc).toBeDefined();
+    expect(tc!.result).toBe('{"ok":true}');
+  });
+
+  it('TOOL_CALL_START 即建项（尚无 result → loading），迟到 END 不带 name/args 不覆盖已建名称', async () => {
+    const { result } = renderHook(() => useAgUiChat({ agent }));
+    await act(async () => {
+      await result.current.sendMessage('hi');
+    });
+    const subscriber = getCapturedSubscriber(agent);
+    act(() => subscriber.onRunStartedEvent?.({ runId: 'r1' }));
+    // START 建项：工具名来自 START，暂无 result（hasResult=false → loading）
+    act(() => subscriber.onToolCallStartedEvent?.({ toolCallId: 'tc_live', toolCallName: 'web_search' }));
+    let chats = result.current.chats as SemiMessage[];
+    let last = chats[chats.length - 1];
+    let group = (last.content as { type: string; children?: Array<{ id: string; name?: string; result?: string }> }[]).find(
+      (c) => c.type === 'tool_call_group',
+    );
+    expect(group).toBeDefined();
+    let tc = group!.children!.find((c) => c.id === 'tc_live');
+    expect(tc).toBeDefined();
+    expect(tc!.name).toBe('web_search');
+    expect(tc!.result).toBeUndefined(); // 无 result → loading
+    // 迟到 END 只带 toolCallId（后端兜底 name='' / args={}）→ 不应覆盖已建名称
+    act(() => subscriber.onToolCallEndEvent?.({ toolCallId: 'tc_live', toolCallName: '', toolCallArgs: {} }));
+    chats = result.current.chats as SemiMessage[];
+    last = chats[chats.length - 1];
+    group = (last.content as { type: string; children?: Array<{ id: string; name?: string; result?: string }> }[]).find(
+      (c) => c.type === 'tool_call_group',
+    );
+    tc = group!.children!.find((c) => c.id === 'tc_live');
+    expect(tc!.name).toBe('web_search'); // 保留 START 名称，未被空 END 覆盖
+    // RESULT 回填后 hasResult=true（渲染为完成态）
+    act(() => subscriber.onToolCallResultEvent?.({ toolCallId: 'tc_live', content: '{"ok":true}' }));
+    chats = result.current.chats as SemiMessage[];
+    last = chats[chats.length - 1];
+    group = (last.content as { type: string; children?: Array<{ id: string; result?: string }> }[]).find(
+      (c) => c.type === 'tool_call_group',
+    );
+    tc = group!.children!.find((c) => c.id === 'tc_live');
     expect(tc!.result).toBe('{"ok":true}');
   });
 

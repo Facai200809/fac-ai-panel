@@ -16,6 +16,7 @@ import {
   generateMessageId,
   findMessageWithContentItem,
   replaceContentItemById,
+  mergeSyncedChats,
 } from '@/components/f-ai-chat/ag-ui-adapter';
 
 // ContentItem 是联合类型，测试中按需断言为具体结构（非 as any，为具体窄形状断言）
@@ -247,6 +248,65 @@ describe('ag-ui-adapter', () => {
       const msg = createAssistantPlaceholder();
       const next = replaceContentItemById(msg, 'msg-new', buildTextContentItem('first', 'msg-new'));
       expect((next.content as unknown[]).length).toBe(1);
+    });
+  });
+
+  describe('mergeSyncedChats（终态历史刷新增量合并，key 稳定防闪烁）', () => {
+    it('按同语义（role+文本签名）复用 prev 中消息的 id，而非整体替换成 synced 的 id', () => {
+      // 流式阶段 id 是 msg-* 随机值（用户问 + 助手答）
+      const prev = [
+        createUserMessage('你好'),
+        { ...createAssistantPlaceholder(), id: 'msg-stream-assistant', status: 'completed', content: '收到' },
+      ] as unknown as { role: string; content: string; id: string; status: string }[];
+      const prevUserId = (prev[0] as { id: string }).id;
+
+      // 终态拉回权威历史：语义相同，但 id 是后端 record.id（batch-*）
+      const synced = [
+        { id: 'batch-1', role: 'user', status: 'completed', content: '你好' },
+        { id: 'batch-1', role: 'assistant', status: 'completed', content: '收到' },
+      ] as unknown as { role: string; content: string; id: string; status: string }[];
+
+      const merged = mergeSyncedChats(
+        prev as unknown as Parameters<typeof mergeSyncedChats>[0],
+        synced as unknown as Parameters<typeof mergeSyncedChats>[1],
+      ) as unknown as { role: string; id: string }[];
+
+      // AIChatDialogue 的 key 复用 prev 的 id → list 增量更新而非全量重建
+      expect(merged.map((m) => m.id)).toEqual([prevUserId, 'msg-stream-assistant']);
+    });
+
+    it('synced 中新增的语义（无 prev 命中）使用 synced 自身 id', () => {
+      const prev = undefined;
+      const synced = [
+        { id: 'batch-user', role: 'user', status: 'completed', content: 'hi' },
+        { id: 'batch-answer', role: 'assistant', status: 'completed', content: 'answer' },
+      ] as unknown as Parameters<typeof mergeSyncedChats>[1];
+      const merged = mergeSyncedChats(prev, synced) as unknown as { id: string }[];
+      expect(merged.map((m) => m.id)).toEqual(['batch-user', 'batch-answer']);
+    });
+
+    it('prev 中存在但 synced 中已不存在的消息应被丢弃', () => {
+      const prev = [
+        { id: 'msg-stream-stale', role: 'assistant', status: 'in_progress', content: '' },
+      ] as unknown as Parameters<typeof mergeSyncedChats>[0];
+      const synced = [
+        { id: 'batch-1', role: 'user', status: 'completed', content: '你好' },
+      ] as unknown as Parameters<typeof mergeSyncedChats>[1];
+      const merged = mergeSyncedChats(prev, synced) as unknown as { id: string }[];
+      expect(merged.map((m) => m.id)).toEqual(['batch-1']);
+    });
+
+    it('同一 role+同一文本出现多次时按出现顺序复用 id（重复签名）', () => {
+      const prev = [
+        { id: 'msg-user-1', role: 'user', status: 'completed', content: '再来一次' },
+        { id: 'msg-user-2', role: 'user', status: 'completed', content: '再来一次' },
+      ] as unknown as Parameters<typeof mergeSyncedChats>[0];
+      const synced = [
+        { id: 'batch-a', role: 'user', status: 'completed', content: '再来一次' },
+        { id: 'batch-b', role: 'user', status: 'completed', content: '再来一次' },
+      ] as unknown as Parameters<typeof mergeSyncedChats>[1];
+      const merged = mergeSyncedChats(prev, synced) as unknown as { id: string }[];
+      expect(merged.map((m) => m.id)).toEqual(['msg-user-1', 'msg-user-2']);
     });
   });
 });

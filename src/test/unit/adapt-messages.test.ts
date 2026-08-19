@@ -8,7 +8,7 @@ function makeRecord(
   id: string,
   role: string,
   content: ContentBlock[],
-  opts: Partial<Pick<MessageRecord, 'batch'>> = {},
+  opts: Partial<Pick<MessageRecord, 'batch' | 'created_at' | 'turn'>> = {},
 ): MessageRecord {
   return {
     id,
@@ -18,6 +18,7 @@ function makeRecord(
     content,
     created_at: 1723334400000,
     updated_at: 1723334400000,
+    turn: 0,
     ...opts,
   };
 }
@@ -259,5 +260,41 @@ describe('adaptMessages', () => {
     const items = result[0].content as Array<{ type: string; children?: Array<{ args?: Record<string, unknown> }> }>;
     expect(items[0].type).toBe('tool_call_group');
     expect(items[0].children![0].args).toEqual({ query: 'test', limit: 5 });
+  });
+
+  it('后端乱序返回（同 batch 终稿 text 排最前）应按 created_at 归并为正确对话次序', () => {
+    // 实测：/api/message/list 返回顺序可能与真实时序不一致——
+    // assistant 终稿 text（问候）是 created_at 最新的一条却被排最前，若信任数组序会先 flush 成独立消息。
+    const records = [
+      makeRecord('A', 'assistant', [{ type: 'text', text: '已向用户致以问候…' }], {
+        batch: 1,
+        created_at: 1787120501011,
+      }),
+      makeRecord('U', 'user', [{ type: 'text', text: '你好' }], {
+        created_at: 1787120500818,
+        turn: null,
+      }),
+      makeRecord(
+        'B',
+        'assistant',
+        [
+          { type: 'reasoning', reasoning: '用户只是说你好，直接回复即可。' },
+          { type: 'tool_use', id: 'call_00', name: 'finish', input: { summary: '已向用户致以问候…' } },
+        ],
+        { batch: 1, created_at: 1787120500918 },
+      ),
+      makeRecord('T', 'tool', [{ type: 'tool_result', tool_use_id: 'call_00', content: '已向用户致以问候…', is_error: false }], {
+        batch: 1,
+        created_at: 1787120500965,
+      }),
+    ];
+    const result = adaptMessages(records);
+    // 正确时序：用户提问在前，AI 回复（reasoning+tool+text）聚合为一条在后
+    expect(result).toHaveLength(2);
+    expect(result[0].role).toBe('user');
+    expect(result[0].content).toBe('你好');
+    // 第二条是聚合的 assistant 消息，内容顺序：reasoning → tool_call_group → message
+    const items = result[1].content as Array<{ type: string; count?: number }>;
+    expect(items.map((i) => i.type)).toEqual(['reasoning', 'tool_call_group', 'message']);
   });
 });

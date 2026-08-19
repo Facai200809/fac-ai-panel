@@ -150,6 +150,25 @@ paths:
       security:
       - bearer_jwt: []
       x-auth: admin
+  /auth/current:
+    get:
+      tags:
+      - auth
+      description: 查询当前登录信息
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '422':
+          description: 参数反序列化失败
+        '500':
+          description: 内部错误
+      security:
+      - bearer_jwt: []
+      x-auth: jwt
   /auth/login:
     post:
       tags:

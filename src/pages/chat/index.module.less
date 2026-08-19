@@ -6,6 +6,9 @@
     .grid-box(1fr, minmax(0, 4fr) minmax(350px, 1fr), var(--spacing-medium), 0);
 }
 
+
+
+
 .chat-area {
     .grid-child-row(1, 2);
     .grid-child-column(1, 2);
@@ -21,6 +24,35 @@
     .flex-center();
 }
 
+.conversation-item {
+    margin: 16px 0;
+    border-radius: var(--semi-border-radius-medium);
+    border-bottom: none !important;
+    transition: background-color 0.3s ease-in-out;
+    cursor: pointer;
+}
+
+.conversation-item:hover {
+    background-color: var(--semi-color-primary-light-default);
+}
+
 .active-item {
     background-color: var(--semi-color-primary-light-default);
+}
+
+
+.error-item {
+    background-color: var(--semi-color-danger-light-default);
+}
+
+.warn-item {
+    background-color: var(--semi-color-warning-light-default);
+}
+
+.idle-item {
+    background-color: var(--semi-color-fill-0);
+}
+
+.running-item {
+    background-color: var(--semi-color-info-light-default);
 }

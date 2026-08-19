@@ -10,7 +10,7 @@
 - **`components/f-ai-chat/`**：把 Semi Ai 组件（`AIChatDialogue` / `AIChatInput`）与 ag-ui 协议桥接的通用、配置驱动的开箱即用对话组件。
   - `index.tsx`：`FAiChat` 主组件，对外唯一入口。
   - `use-ag-ui-chat.ts`：内部 hook，消费 `AgentSubscriber`（自 `schemas/agent`）维护消息 / 生成状态，落地防御式增量模型与终态刷新。
-  - `ag-ui-adapter.ts`：内部纯函数，ag-ui 事件 → Semi `Message` / `ContentItem`（文本/思考内容项携带 `messageId` 供查找）。
+  - `ag-ui-adapter.ts`：内部纯函数，ag-ui 事件 → Semi `Message` / `ContentItem`（文本内容项携带 `messageId` 供查找；思考内容项流式聚合为单条带 `count`）。
   - `types.ts`：组件 props / 配置类型（仅依赖 `@/schemas` 与 Semi 类型，agent 表面来自 `schemas/agent`）。
   - `renderers/*`：自定义渲染子组件（简陋版：工具调用 / 思考块 / 步骤）。
 
@@ -59,6 +59,7 @@
 - **MUST** 通过 `agent.runAgent(parameters, subscriber)` 传入 `AgentSubscriber`（自 `schemas/agent`），经其 per-event 回调消费事件；subscriber 的 CONTENT 回调收到**原始 `delta`**（`@ag-ui/client` 已移除，不再有「滞后一个 delta」的 buffer 语义，ADR-006）。
 - **MUST** 事件→Semi 结构的映射遵循 ADR-002 映射表：`TEXT_MESSAGE_*` → `OutputMessage`/`OutputText`（内容项携带 `messageId`）；`TOOL_CALL_*` → `CustomToolCall`（`TOOL_CALL_RESULT` 写入 `result`）；`REASONING_MESSAGE_*` → `Reasoning`（内容项携带 `messageId`）；`STEP_*` → `AIChatDialogue.Step`；`RUN_*` → 占位消息 `status` 流转；`CUSTOM`/`RAW`（含订阅就绪事件）→ 忽略。
 - **MUST** 防御式增量模型（补充决策 3：断线重连后端**不补发**错过事件）：
+  - `TOOL_CALL_START`：**立即建项**——在**当前回合助手消息**的 `content` 中按 `toolCallId` 建立 `tool_call` 项（工具名取自 START；尚无 result → 渲染 loading 状态）；重复 START **幂等**，不重复建项；无活跃回合 → 静默丢弃（孤儿 TOOL_CALL_START）。
   - `TEXT_MESSAGE_STARTED` / `REASONING_MESSAGE_STARTED`：在**当前回合助手消息**的 content 上**建立**带 `messageId` 的内容项（`RUN_STARTED` 可能已丢时先兜底建助手消息；重复 STARTED **幂等**，不重复建项）。
   - `TEXT_MESSAGE_CONTENT` / `REASONING_MESSAGE_CONTENT`（`delta`）：**去 `chats` 找含该 `messageId` 内容项的消息** → 有则按 `messageId` 累积 delta 并更新对应内容项；**没有（未收到过对应 STARTED）→ 静默丢弃**，不报错、不建脏数据。
   - `TEXT_MESSAGE_END` / `REASONING_MESSAGE_END`：同上查找；找到则收尾（后端若携带完整 `textMessageBuffer` 则兜底替换，否则保持已累积文本），清累积；找不到 → 静默丢弃。
@@ -66,7 +67,7 @@
 - **MUST** `RUN_STARTED` 触发 `generating=true` + 追加助手占位消息（`status=in_progress`）；`sendMessage` / `resumeRun` 时**乐观**提前插入占位消息 + 置 `generating=true` + `runState='running'`（不等 `RUN_STARTED`），`RUN_STARTED` 检测到已有占位则不重复插入；`RUN_FINISHED`（`outcome.type=success`） → `status=completed`、`generating=false`、`runState=idle`，并触发 `onRunFinished`；`RUN_FINISHED`（`outcome.type=interrupt`） → `status=completed`、`generating=false`、`runState=waiting`，并解析 `interrupts[]` 驱动 ask_user 卡片（见「中断交互」），**不触发** `onRunFinished`；`RUN_ERROR` → `status=failed` 且 `generating=false` 并上抛 `onError` + 触发 `onRunFinished`。
 - **MUST** `RUN_FINISHED` / `RUN_ERROR` 做 **runId 守卫**：只处理与当前活跃 run 匹配的事件，防止重连后上一个 run 的迟到收尾错误复位本轮状态。
 - **MUST** 助手消息 `content` 的展示顺序固定为：`reasoning`（思考）→ `tool_call_group`（工具调用组）→ `ask_user`（问答卡片）→ `message`（文本），与事件到达顺序无关；每次 content 增量更新后按此顺序稳定排序（同类型保持相对顺序，经 `ag-ui-adapter` 的 `sortContentItems` / `withSortedContent` 统一实现，历史适配通道复用）。
-- **MUST** reasoning（思考）内容项的轮数标注：历史适配通道将同一 batch 的多条 `reasoning` 块**聚合为一条**内容项并携带 `count`（轮数）；运行时流式通道的 `REASONING_MESSAGE_END` 单轮思考不带 `count`。Reasoning 渲染器读取 `count`，当 `count > 1` 时标题后缀「（N轮）」标识多轮思考。
+- **MUST** reasoning（思考）内容项的轮数标注：历史适配通道将同一 batch 的多条 `reasoning` 块**聚合为一条**内容项并携带 `count`（轮数）；运行时流式通道同样将当前回合所有思考块（按不同 `reasoningMessageId` 区分轮次）**聚合为一条**思考项并携带 `count`（各轮文本按起始顺序保存在 `content` 数组）。Reasoning 渲染器读取 `count`，当 `count > 1` 时标题后缀「（N轮）」标识多轮思考。两条通道的聚合结构一致（`{ type:'reasoning', count, content: output_text[] }`），确保终态历史回落与流式展示对齐。
 - **MUST NOT** 组件内部向 `@/schemas/chat.ts` 的业务 `ChatMessage` 做反向耦合；业务↔组件消息同步由 pages 经 `onMessagesChange` 负责。
 
 ### 受控与生命周期

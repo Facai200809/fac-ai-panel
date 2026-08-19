@@ -11,6 +11,7 @@ import { useAgUiChat } from './use-ag-ui-chat';
 import { DEFAULT_ROLE_CONFIG } from './types';
 import type { FAiChatProps, AgUiRendererOverrides } from './types';
 import type { ConversationStatus, ResumeEntry, AskUserArgs } from '@/schemas/chat';
+import { useAuthStore } from '@/stores/auth';
 
 import ToolCallRenderer from './renderers/tool-call-renderer';
 import ReasoningRenderer from './renderers/reasoning-renderer';
@@ -45,12 +46,12 @@ function extractTextFromContent(content: MessageContent): string {
 }
 
 /** 从 Reasoning ContentItem 中拼接思考文本 */
-function extractReasoningText(item: unknown): string {
+function extractReasoningText(item: unknown): string[] {
   const reasoning = item as { content?: { text?: string }[] };
   if (Array.isArray(reasoning?.content)) {
-    return reasoning.content.map((c) => c?.text ?? '').join('');
+    return reasoning.content.map((c) => c?.text ?? '');
   }
-  return '';
+  return [];
 }
 
 /** 从 Reasoning ContentItem 中提取聚合轮数（缺省 1） */
@@ -82,7 +83,7 @@ function buildContentItemRenderer(
   if (renderers.reasoning) {
     map['reasoning'] = (item, message) =>
       renderers.reasoning!({
-        content: extractReasoningText(item),
+        contents: extractReasoningText(item),
         isStreaming: message?.status === 'in_progress',
         count: extractReasoningCount(item),
       });
@@ -117,7 +118,7 @@ function buildContentItemRenderer(
 const FAiChat: React.FC<FAiChatProps> = (props) => {
   const {
     agent,
-    roleConfig = DEFAULT_ROLE_CONFIG,
+    roleConfig: roleConfigProp,
     dialogueProps,
     inputProps,
     // 受控
@@ -145,6 +146,13 @@ const FAiChat: React.FC<FAiChatProps> = (props) => {
     // 中断交互
     conversationStatus = 'active',
   } = props;
+
+  // ── 默认角色配置：user 角色名取当前登录用户的登录名（未登录回退 '我'），自定义 roleConfig 时优先 ──
+  const currentUser = useAuthStore((s) => s.user);
+  const roleConfig = useMemo(
+    () => roleConfigProp ?? { ...DEFAULT_ROLE_CONFIG, user: { name: currentUser?.display_name ?? '我' } },
+    [roleConfigProp, currentUser],
+  );
 
   // ── hook：状态机 ──
   const { chats, generating, runState, sendMessage, stopGenerate, resumeRun } = useAgUiChat({
@@ -197,7 +205,7 @@ const FAiChat: React.FC<FAiChatProps> = (props) => {
   return (
     <div
       className={className}
-      style={{ display: 'flex', flexDirection: 'column', height: '100%', gap: 32, ...style }}
+      style={{ display: 'flex', flexDirection: 'column', height: '100%', gap: 16, ...style }}
     >
       {/* 对话区 */}
       <div style={{ flex: 1, overflow: 'hidden' }}>
@@ -205,12 +213,12 @@ const FAiChat: React.FC<FAiChatProps> = (props) => {
           // 展开顺序：先 {...dialogueProps} 再写组件自管字段，保证自管字段优先（spec §Semi 原生 props 透传 MUST）
           <AIChatDialogue
             {...dialogueProps}
-            style={{
-              backgroundColor: 'var(--semi-color-fill-0)',
-              borderRadius: 12,
-              padding: 8,
-              boxShadow: 'var(--inset-shadow)',
-            }}
+            // style={{
+            //   backgroundColor: 'var(--semi-color-fill-0)',
+            //   borderRadius: 12,
+            //   boxShadow: 'var(--inset-shadow)',
+            //   padding: 8,
+            // }}
             chats={chats}
             roleConfig={roleConfig}
             onChatsChange={onChatsChange}
@@ -234,15 +242,10 @@ const FAiChat: React.FC<FAiChatProps> = (props) => {
       )} */}
 
       {/* 输入区（generating 时显示 loading 卡片替代输入框） */}
-      <div style={{ flexGrow: 0.1, minHeight: 100 }}>
-        {/* {inputLocked ? (
-          <GenerationIndicator />
-        ) : (
-          
-        )} */}
-        <AIChatInput
+      <AIChatInput
+          style={{ maxHeight: '15vh',border: 'none', borderRadius: 12 }}
+          className="f-card-box"
           generating={inputLocked}
-          style={{ height: '100%' }}
           placeholder={placeholder}
           onMessageSend={(content) => {
             const text = extractTextFromContent(content);
@@ -253,7 +256,6 @@ const FAiChat: React.FC<FAiChatProps> = (props) => {
           onStopGenerate={stopGenerate}
           {...inputProps}
         />
-      </div>
     </div>
   );
 };

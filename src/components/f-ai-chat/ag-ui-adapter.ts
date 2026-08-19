@@ -110,7 +110,16 @@ function appendToolCallToGroup(
   const existingIndex = group.children.findIndex((tc) => tc.id === toolCallId);
   if (existingIndex !== -1) {
     const nextChildren = group.children.slice();
-    nextChildren[existingIndex] = newToolCall;
+    // 合并保留已回填的 result / is_error，且仅在传入有值时更新 name/args：
+    // 防御「START 已建项 → 迟到 END 只带 toolCallId（name/args 兜底为空）覆盖把名称冲掉」。
+    const prev = nextChildren[existingIndex];
+    nextChildren[existingIndex] = {
+      ...prev,
+      ...(toolCallName ? { name: toolCallName } : {}),
+      ...(Object.keys(args ?? {}).length > 0 ? { args } : {}),
+      ...(prev.result !== undefined ? { result: prev.result } : {}),
+      ...(prev.is_error !== undefined ? { is_error: prev.is_error } : {}),
+    };
     nextContent[groupIndex] = asContentItem({ type: 'tool_call_group', children: nextChildren });
     return { ...message, content: nextContent };
   }
@@ -154,6 +163,30 @@ function buildReasoningContentItem(reasoningBuffer: string, messageId?: string):
     content: [{ type: 'output_text', text: reasoningBuffer }],
     ...(messageId ? { id: messageId } : {}),
   };
+}
+
+/**
+ * 聚合思考块：把助手消息内多轮 reasoning 块合并为**单条** type:'reasoning' 内容项，
+ * 标注轮数 count，content 为各轮 output_text 数组（与历史适配 adapt-messages 的聚合结构一致）。
+ *
+ * 流式多轮思考（各自独立 reasoningMessageId）时据此展示为「思考过程（N轮）」单组，
+ * 而非多条独立思考块（实测 bug：流式拆成不同思考过程组）。message 中其他内容项原位保留。
+ */
+function withAggregatedReasoningRounds(
+  message: SemiMessage,
+  rounds: { text: string }[],
+): SemiMessage {
+  const prevContent = Array.isArray(message.content) ? (message.content as SemiContentItem[]) : [];
+  // 剔除既有 reasoning 项，其余项原位保留（再经 withSortedContent 保持展示顺序）
+  const nextContent = prevContent.filter((item) => (item as { type?: string }).type !== 'reasoning');
+  if (rounds.length > 0) {
+    nextContent.push({
+      type: 'reasoning',
+      count: rounds.length,
+      content: rounds.map((r) => ({ type: 'output_text', text: r.text })),
+    });
+  }
+  return withSortedContent({ ...message, content: nextContent });
 }
 
 // ════════════════════════════════════════════
@@ -299,6 +332,62 @@ function findMessageWithContentItem(
 }
 
 /**
+ * 提取消息的可比较签名（role + content 的扁平化文本）。
+ * 用于终态历史刷新时按「语义」对齐新旧消息，从而复用 id、稳定 AIChatDialogue 的列表 key。
+ */
+function messageSignature(m: SemiMessage): string {
+  const role = m.role ?? '';
+  if (typeof m.content === 'string') {
+    return `${role}|${m.content}`;
+  }
+  const items = (Array.isArray(m.content) ? m.content : []) as SemiContentItem[];
+  const flat = items
+    .map((it) => {
+      if (!it) return '';
+      const inner = Array.isArray(it.content)
+        ? (it.content as SemiContentItem[])
+            .map((c) => (c && typeof c.text === 'string' ? c.text : ''))
+            .join('')
+        : '';
+      return `${it.type}:${inner}`;
+    })
+    .join(' ');
+  return `${role}|${flat}`;
+}
+
+/**
+ * 增量合并历史刷新：把新的权威消息列表（synced）与当前展示列表（prev）按语义对齐，
+ * **尽量复用 prev 中已存在的消息 id**（key 稳定 → AIChatDialogue 增量更新而非整棵重建），
+ * 新出现的消息用 synced 自身 id；prev 中存在但 synced 中已不存在的消息丢弃。
+ *
+ * 背景（ADR-006 决策 4）：RN 终态后 pages 拉历史经 syncedMessages 回灌。流式阶段 id 是
+ * `msg-*` 随机值，历史适配是 `batch-${key}` / 后端 `record.id`，直接整体替换会让全部 key 变化
+ * → 列表全量重建 + 滚动重置（视觉「像全页面刷新」）。此函数以 role+文本签名对齐，保留 id。
+ */
+export function mergeSyncedChats(prev: SemiMessage[] | undefined, synced: SemiMessage[]): SemiMessage[] {
+  const prevList = Array.isArray(prev) ? prev : [];
+  const result: SemiMessage[] = [];
+  // prev 中按签名分组，保留同签名下的消息 id 队列（同一 role+文本可能多次出现）
+  const candidatesBySignature = new Map<string, string[]>();
+  for (const m of prevList) {
+    const sig = messageSignature(m);
+    const arr = candidatesBySignature.get(sig) ?? [];
+    arr.push(m.id);
+    candidatesBySignature.set(sig, arr);
+  }
+  const takeId = (sig: string): string | undefined => {
+    const arr = candidatesBySignature.get(sig);
+    if (!arr || arr.length === 0) return undefined;
+    return arr.shift();
+  };
+  for (const s of synced) {
+    // 尽量复用 prev 中同语义消息的 id（若没有则保持 synced 自身 id）
+    result.push({ ...s, id: takeId(messageSignature(s)) ?? s.id });
+  }
+  return result;
+}
+
+/**
  * 在助手消息 content 中按 messageId 替换内容项（文本/思考增量更新）。
  * 未找到则追加新项（STARTED 幂等兜底）；随后调用方经 withSortedContent 保持展示顺序。
  */
@@ -330,6 +419,7 @@ export {
   appendToolCallToGroup,
   withToolCallResultInGroup,
   buildReasoningContentItem,
+  withAggregatedReasoningRounds,
   appendContentItem,
   replaceLastContentItemOfType,
   withStatus,

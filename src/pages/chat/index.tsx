@@ -70,6 +70,50 @@ const ChatPage: React.FC = () => {
     );
     const conversationStatus: ConversationStatus = activeConversation?.status ?? 'active';
 
+    const renderConversationItem = (item: Conversation) => {
+
+        let className = styles.idleItem;
+        
+        // budget_exhausted,failed,error 为错误状态
+        if (item.status in ['budget_exhausted', 'failed', 'error']) {
+            className = styles.errorItem;   
+        } 
+        // active,running,waiting 为运行状态
+        if (item.status in ['active', 'running', 'waiting']) {
+            className = styles.runningItem;
+        } 
+        // stopped 为警告状态
+        if (item.status === 'stopped') {
+            className = styles.warnItem;
+        }
+        // 选中状态
+        if (item.id === activeConversationId) {
+            className = styles.activeItem;
+        }
+
+        return (
+            <List.Item
+            className={`${styles.conversationItem} ${className}`}
+            onClick={() => void selectConversation(item.id)}
+            main={
+                <div>
+                    <Typography.Text strong>{item.title}</Typography.Text>
+                    <br />
+                    <Typography.Text type="tertiary" size="small">
+                        {/* 后端 updated_at 是 int64 时间戳（ms），snake_case 字段 */}
+                        {new Date(item.updated_at).toLocaleString()}
+                    </Typography.Text>
+                </div>
+            }
+        />
+        )
+    }
+
+        
+
+
+        
+
     return (
         <div className={styles.container}>
             {/* 左：对话 + 输入（FAiChat 一体承载，跨全高） */}
@@ -100,22 +144,7 @@ const ChatPage: React.FC = () => {
                 ) : (
                     <List<Conversation>
                         dataSource={conversations}
-                        renderItem={(item) => (
-                            <List.Item
-                                className={item.id === activeConversationId ? styles.activeItem : undefined}
-                                onClick={() => void selectConversation(item.id)}
-                                main={
-                                    <div>
-                                        <Typography.Text strong>{item.title}</Typography.Text>
-                                        <br />
-                                        <Typography.Text type="tertiary" size="small">
-                                            {/* 后端 updated_at 是 int64 时间戳（ms），snake_case 字段 */}
-                                            {new Date(item.updated_at).toLocaleString()}
-                                        </Typography.Text>
-                                    </div>
-                                }
-                            />
-                        )}
+                        renderItem={renderConversationItem}
                         header={
                             <a onClick={createConversation}>+ 新建会话</a>
                         }
@@ -126,5 +155,8 @@ const ChatPage: React.FC = () => {
         </div>
     );
 };
+
+
+
 
 export default ChatPage;

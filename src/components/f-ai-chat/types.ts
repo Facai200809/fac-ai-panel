@@ -6,6 +6,8 @@ import type { AgentMessage, ChatAgentSurface, RunAgentParameters } from '@/schem
 import type { AIChatDialogueProps } from '@douyinfe/semi-ui/lib/es/aiChatDialogue/interface';
 import type { AIChatInputProps } from '@douyinfe/semi-ui/lib/es/aiChatInput/interface';
 import type { AskUserArgs, ConversationStatus, ToolCallMessageGroup } from '@/schemas/chat';
+// 本地 svg 资源：Vite 编译为 URL 字符串（avatar 字段接受 url）
+import AssistantAvatar from '@/assets/svgs/black-rect-logo.svg';
 
 // ════════════════════════════════════════════
 // 运行状态
@@ -36,7 +38,7 @@ type InputPassthroughProps = Omit<
 
 /** 思考块渲染 props */
 interface ReasoningRenderProps {
-  content: string;
+  contents: string[];
   isStreaming?: boolean;
   /** 聚合的思考轮数（历史回放同一 batch 多条 reasoning 块聚合后标注；流式单轮为 1） */
   count?: number;
@@ -161,10 +163,11 @@ interface FAiChatProps {
 // 内置默认常量
 // ════════════════════════════════════════════
 
-/** 内置默认角色配置，允许 pages 引用或扩展后覆盖 */
+/** 内置默认角色配置（未登录回退值），允许 pages 引用或扩展后覆盖；
+ *  user 角色名由 FAiChat 在组件内从 auth store 取登录名注入覆盖（见 index.tsx） */
 const DEFAULT_ROLE_CONFIG = {
   user: { name: '我' },
-  assistant: { name: 'AI 助手' },
+  assistant: { name: 'Facai', avatar: AssistantAvatar },
   system: { name: '系统' },
 } as const;
 

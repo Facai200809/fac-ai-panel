@@ -18,9 +18,10 @@ import {
   buildTextContentItem,
   appendToolCallToGroup,
   withToolCallResultInGroup,
-  buildReasoningContentItem,
+  withAggregatedReasoningRounds,
   withStatus,
   withSortedContent,
+  mergeSyncedChats,
   interruptToAskUserMessage,
   isAskUserInterrupt,
   findMessageWithContentItem,
@@ -121,6 +122,8 @@ function useAgUiChat(params: UseAgUiChatParams): UseAgUiChatReturn {
   // text / reasoning 增量 buffer（messageId → 累计文本；CONTENT 给原始 delta，累积职责在此）
   const textBuffersRef = useRef<Map<string, string>>(new Map());
   const reasoningBuffersRef = useRef<Map<string, string>>(new Map());
+  // reasoning 块出现顺序（messageId 列表）：聚合时保证各轮按起始顺序渲染（count 轮数 = 长度）
+  const reasoningOrderRef = useRef<string[]>([]);
 
   // 步骤列表（STEP_STARTED 推入，STEP_FINISHED 标记完成）
   const [steps, setSteps] = useState<StepRenderProps[]>([]);
@@ -173,6 +176,7 @@ function useAgUiChat(params: UseAgUiChatParams): UseAgUiChatReturn {
     assistantMessageIdRef.current = null;
     textBuffersRef.current.clear();
     reasoningBuffersRef.current.clear();
+    reasoningOrderRef.current = [];
   }, []);
 
   // ── AgentSubscriber 构建 ──
@@ -282,52 +286,63 @@ function useAgUiChat(params: UseAgUiChatParams): UseAgUiChatReturn {
         );
       },
 
-      // 思考 STARTED：同文本 STARTED（reasoningBuffersRef + buildReasoningContentItem）
+      // 思考 STARTED：登记本轮 buffer + 顺序；将消息内所有轮次聚合为单条思考项（标注 count）
       onReasoningMessageStartedEvent({ messageId }) {
         ensureAssistantMessage();
         const msgId = assistantMessageIdRef.current;
         if (!msgId) return;
-        if (!reasoningBuffersRef.current.has(messageId)) reasoningBuffersRef.current.set(messageId, '');
+        if (!reasoningBuffersRef.current.has(messageId)) {
+          reasoningBuffersRef.current.set(messageId, '');
+          reasoningOrderRef.current.push(messageId);
+        }
+        const rounds = reasoningOrderRef.current.map((id) => ({ text: reasoningBuffersRef.current.get(id) ?? '' }));
+        updateChats((prev) =>
+          prev.map((m) => (m.id === msgId ? withAggregatedReasoningRounds(m, rounds) : m)),
+        );
+      },
+
+      // 思考 delta：累计到对应轮次 buffer，再整体重写聚合思考项
+      onReasoningMessageContentEvent({ messageId, delta }) {
+        const msgId = assistantMessageIdRef.current;
+        if (!msgId) return; // 无活跃回合 → 丢弃（含孤儿 REASONING_CONTENT）
+        const next = (reasoningBuffersRef.current.get(messageId) ?? '') + delta;
+        reasoningBuffersRef.current.set(messageId, next);
+        const rounds = reasoningOrderRef.current.map((id) => ({ text: reasoningBuffersRef.current.get(id) ?? '' }));
+        updateChats((prev) =>
+          prev.map((m) => (m.id === msgId ? withAggregatedReasoningRounds(m, rounds) : m)),
+        );
+      },
+
+      // 思考 END：缓冲兜底替换（断线丢失的 delta 由后端携带的完整 buffer 部分补救）
+      onReasoningMessageEndEvent({ messageId, reasoningMessageBuffer }) {
+        const msgId = assistantMessageIdRef.current;
+        if (!msgId) return;
+        const final = reasoningMessageBuffer ?? reasoningBuffersRef.current.get(messageId) ?? '';
+        // 保留 buffer（勿 delete）：聚合项需持续引用该轮文本直到 run 终态清空
+        reasoningBuffersRef.current.set(messageId, final);
+        const rounds = reasoningOrderRef.current.map((id) => ({ text: reasoningBuffersRef.current.get(id) ?? '' }));
+        updateChats((prev) =>
+          prev.map((m) => (m.id === msgId ? withAggregatedReasoningRounds(m, rounds) : m)),
+        );
+      },
+
+      // 工具调用开始：立即建项（尚无 result → loading 状态）。name 用 START 携带名；
+      // args 由后续 TOOL_CALL_END 合并更新（START 帧通常不携带完整 args）。
+      onToolCallStartedEvent({ toolCallId, toolCallName }) {
+        const msgId = assistantMessageIdRef.current;
+        if (!msgId) return; // 无活跃回合 → 丢弃（含孤儿 TOOL_CALL_START）
         updateChats((prev) =>
           prev.map((m) =>
             m.id === msgId
-              ? withSortedContent(replaceContentItemById(m, messageId, buildReasoningContentItem('', messageId)))
+              ? withSortedContent(
+                  appendToolCallToGroup(m, toolCallId, toolCallName ?? '', {}),
+                )
               : m,
           ),
         );
       },
 
-      // 思考 delta：同文本 delta
-      onReasoningMessageContentEvent({ messageId, delta }) {
-        const holder = findMessageWithContentItem(chatsRef.current ?? [], messageId);
-        if (!holder) return;
-        const next = (reasoningBuffersRef.current.get(messageId) ?? '') + delta;
-        reasoningBuffersRef.current.set(messageId, next);
-        updateChats((prev) =>
-          prev.map((m) =>
-            m.id === holder.id
-              ? withSortedContent(replaceContentItemById(m, messageId, buildReasoningContentItem(next, messageId)))
-              : m,
-          ),
-        );
-      },
-
-      // 思考 END：同文本 END
-      onReasoningMessageEndEvent({ messageId, reasoningMessageBuffer }) {
-        const holder = findMessageWithContentItem(chatsRef.current ?? [], messageId);
-        if (!holder) return;
-        const final = reasoningMessageBuffer ?? reasoningBuffersRef.current.get(messageId) ?? '';
-        reasoningBuffersRef.current.delete(messageId);
-        updateChats((prev) =>
-          prev.map((m) =>
-            m.id === holder.id
-              ? withSortedContent(replaceContentItemById(m, messageId, buildReasoningContentItem(final, messageId)))
-              : m,
-          ),
-        );
-      },
-
-      // 工具调用结束：追加到当前回合的 tool_call_group（appendToolCallToGroup 已按 toolCallId 幂等化）
+      // 工具调用结束：追加/原位更新到当前回合的 tool_call_group（appendToolCallToGroup 已按 toolCallId 幂等化）
       onToolCallEndEvent({ toolCallId, toolCallName, toolCallArgs }) {
         const msgId = assistantMessageIdRef.current;
         if (!msgId) return; // 无活跃回合 → 丢弃（含孤儿 TOOL_CALL_END）
@@ -412,7 +427,9 @@ function useAgUiChat(params: UseAgUiChatParams): UseAgUiChatReturn {
     syncedMessages && !isControlled && !generating && syncedMessages !== prevSyncedMessages;
   if (syncedJustChanged) {
     setPrevSyncedMessages(syncedMessages);
-    setInternalChats(syncedMessages);
+    // 增量合并，保留既有消息 id：按语义（role+文本签名）对齐，复用 prev 中对应消息的 id，
+    // 使 AIChatDialogue 列表 key 稳定、只做增量更新，避免整棵列表重建 + 滚动重置造成的「全页面刷新」闪烁。
+    setInternalChats(mergeSyncedChats(internalChats, syncedMessages));
   }
 
   // 同步替换的观测回调（外部副作用 → 放 effect，不在渲染期调用父组件回调；由 syncedJustChanged 一次性触发）

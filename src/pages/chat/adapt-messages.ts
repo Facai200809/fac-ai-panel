@@ -104,6 +104,15 @@ function parseAskUserArgs(input: unknown): AskUserArgs {
  * - system 消息跳过（不展示在对话区）
  */
 export function adaptMessages(records: MessageRecord[]): AdaptedMessage[] {
+  // ── 先按 created_at 升序稳定排序，再聚合 ──
+  // 后端返回顺序不保证与时序一致（实测同 batch 内 assistant 终稿 text 可能排在最前，为 `created_at` 最新的最后一条）。
+  // 若不排序，会先按错序 flush 出「AI 先回复 → 用户才问」的割裂展示。
+  // 稳定排序（created_at 相同时保持原相对顺序，不影响既有夹具）。
+  const ordered = records
+    .map((rec, idx) => ({ rec, idx }))
+    .sort((a, b) => a.rec.created_at - b.rec.created_at || a.idx - b.idx)
+    .map((x) => x.rec);
+
   const messages: AdaptedMessage[] = [];
   let currentBatch: {
     key: string | number;
@@ -154,7 +163,7 @@ export function adaptMessages(records: MessageRecord[]): AdaptedMessage[] {
     currentBatch = null;
   };
 
-  for (const record of records) {
+  for (const record of ordered) {
     const role = adaptRole(record.role);
 
     // system 消息不展示
