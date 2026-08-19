@@ -286,4 +286,20 @@ describe('ChatAgent 传输层', () => {
       vi.useRealTimers();
     }
   });
+
+  it('SSE 断连(EOF dead)后 runAgent 发送前兜底立即重连（fresh GET 先于 POST）', async () => {
+    const agent = new ChatAgent({ threadId: 'c1', token: 'tok' });
+    frames.push(''); // 首个 GET 立即 EOF → 通道变 dead（不再伪装为健康）
+    agent.connect();
+    await flush();
+    expect(getCalls()).toBe(1); // 初始通道已断
+
+    // 再次发送：发送前兜底应立即重开入站流（不等退避到点），再 POST
+    frames.push('data: {"type":"RUN_STARTED","runId":"r1"}\n\n');
+    const sub = makeSubscriber();
+    await agent.runAgent({}, sub);
+    expect(order).toEqual(['GET', 'GET', 'POST']); // 兜底重开 fresh GET 后才发送
+    expect(sub.onRunStartedEvent).toHaveBeenCalledWith({ runId: 'r1' });
+    agent.dispose();
+  });
 });

@@ -24,10 +24,16 @@ interface ChatAgentOptions {
 }
 
 /** SSE 通道内部状态（对应当前一条 GET 流；断开后由重连替换） */
+type ChannelState = 'connecting' | 'live' | 'dead';
+
 interface StreamChannel {
   controller: AbortController;
   /** 当前重连定时器句柄（dispose/重开前清除，避免重连打开已废弃通道） */
   retryTimer: ReturnType<typeof setTimeout> | null;
+  /** 通道健康状态：connecting=fetch 进行中；live=已建立连接；dead=流已结束/异常待重连 */
+  state: ChannelState;
+  /** 等待通道就绪的协程（runAgent 发送前兜底检查，见 ensureChannelLive） */
+  liveWaiters: Array<() => void>;
 }
 
 /** SSE 解析结果：data 载荷（raw AG-UI 事件对象）；字段未收窄，分发时再用类型守卫 */
@@ -36,6 +42,8 @@ type RawAgUiEvent = { type: string; [k: string]: unknown };
 /** 重连指数退避参数（1s / 2s / 4s / … 上限 15s） */
 const RECONNECT_BASE_MS = 1000;
 const RECONNECT_MAX_MS = 15000;
+/** 发送前等通道就绪的兜底超时：约定时间仍未就绪也放行（POST 照发，错过事件由终态刷新兜底） */
+const STREAM_READY_TIMEOUT_MS = 3000;
 
 class ChatAgent implements ChatAgentSurface {
   threadId: string | null;
@@ -65,7 +73,10 @@ class ChatAgent implements ChatAgentSurface {
     this.subscriber = subscriber;
     this.isRunning = true;
     await this.ensureThreadId();
-    this.ensureChannel();
+    // 发送前兜底：检查 SSE 通道健康，无通道 / 已断连则立即重连并等就绪再 POST。
+    // 修复「SSE 断连后消息发出但页面无响应」：原 ensureChannel 用 !aborted 判健康伪装了断流状态，
+    // 导致 POST 时通道未存活、run 事件全丢。此处确保 POST 前有一条已建立的 GET 流。
+    await this.ensureChannelLive();
     // ! 确保函数后 threadId 必非空（草稿态建会话成功回填；失败已在上一步 throw 提前返回）
     const input = this.buildRunAgentInput(this.threadId!, this.messages, parameters);
     const resp = await fetch(chatApi.chatRunUrl(), {
@@ -141,15 +152,56 @@ class ChatAgent implements ChatAgentSurface {
   }
 
   /**
-   * 打开 SSE 通道（幂等：已开且未断 → return；已断 → 先关旧再开新）。
+   * 发送前兜底：确保存在一条「已建立」的 SSE 通道。
+   * - 已 live → 直接复用；connecting → 等它就绪；
+   * - 无通道 / 已 dead → 清退避后立即重开并等待就绪（不等指数退避到点，兜底尽快建立入站流）。
+   * 仅在约定超时内仍不就绪才放行（POST 照发，事件错过由终态历史刷新兜底，spec/f-ai-chat.md 补充决策 4）。
+   */
+  private async ensureChannelLive(): Promise<void> {
+    if (!this.threadId) return;
+    const cur = this.channel;
+    if (cur?.state === 'live') return;
+    if (cur?.state === 'connecting') {
+      await this.awaitLive(cur);
+      return;
+    }
+    // 无通道 / dead：清掉 pending 重连定时器，退避归零立即重开
+    this.closeChannel();
+    this.reconnectAttempt = 0;
+    this.ensureChannel();
+    const opened = this.channel;
+    if (opened) await this.awaitLive(opened);
+  }
+
+  /** 等通道就绪：live 即 resolve；就绪前挂起，超时 STREAM_READY_TIMEOUT_MS 兜底放行 */
+  private awaitLive(ch: StreamChannel): Promise<void> {
+    if (ch.state === 'live') return Promise.resolve();
+    return new Promise<void>((resolve) => {
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        resolve();
+      };
+      ch.liveWaiters.push(finish);
+      // 兜底超时：就绪信号未到也放行（运行事件可能错过，由终态刷新兜底）
+      setTimeout(finish, STREAM_READY_TIMEOUT_MS);
+    });
+  }
+
+  /**
+   * 打开 SSE 通道（幂等：connecting 中 / 已 live → return；无通道 / dead → 先关旧再开新）。
    * fetch GET chatStreamUrl(threadId)，headers { Authorization: Bearer token, Accept: text/event-stream }。
    */
   private ensureChannel(): void {
     if (!this.threadId) return; // 草稿态守卫：通道惰性打开
-    if (this.channel && !this.channel.controller.signal.aborted) return;
+    const cur = this.channel;
+    if (cur && cur.state === 'connecting') return; // 正在建立，勿重复开流
+    if (cur && cur.state === 'live') return; // 已存活，勿动
     this.closeChannel();
     const controller = new AbortController();
-    this.channel = { controller, retryTimer: null };
+    const ch: StreamChannel = { controller, retryTimer: null, state: 'connecting', liveWaiters: [] };
+    this.channel = ch;
     void this.openStream(controller);
   }
 
@@ -184,6 +236,13 @@ class ChatAgent implements ChatAgentSurface {
       const reader = resp.body.getReader();
       const decoder = new TextDecoder();
       let buffer = '';
+      // 连接已建立（GET 被接受且有 body）→ 标记 live 并唤醒发送前等待者（确保 POST 前有入站流）
+      if (this.channel?.controller === controller) {
+        this.channel.state = 'live';
+        const waiters = this.channel.liveWaiters;
+        this.channel.liveWaiters = [];
+        for (const fn of waiters) fn();
+      }
       for (;;) {
         const { done, value } = await reader.read();
         if (done) break;
@@ -202,10 +261,12 @@ class ChatAgent implements ChatAgentSurface {
           sepIdx = buffer.indexOf('\n\n');
         }
       }
-      // 正常 EOF（后端关闭流）视为可重连场景
+      // 正常 EOF（后端关闭流）→ 标记 dead 视为可重连场景
+      if (this.channel?.controller === controller) this.channel.state = 'dead';
       this.scheduleReconnect();
     } catch (e) {
       if (this.disposed || controller.signal.aborted) return; // 正常关闭，不再重连
+      if (this.channel?.controller === controller) this.channel.state = 'dead';
       this.scheduleReconnect();
       void e; // 重连场景不打扰用户（ADR-006 决策 3：重连自主可控）
     }

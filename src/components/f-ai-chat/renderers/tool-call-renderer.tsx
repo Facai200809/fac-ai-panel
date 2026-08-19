@@ -2,38 +2,27 @@
 // 工具调用组渲染：可折叠面板，每个 ToolCallMessage 渲染为状态标签。
 // 无结果 → loading（蓝色 + loading 图标）；有结果 → 成功（绿色）/ 失败（红色）。
 import React from 'react';
-import { Tag, Collapse, Spin, Space } from '@douyinfe/semi-ui';
+import { Tag, Collapse, Space } from '@douyinfe/semi-ui';
 import type { ToolCallMessageGroup, ToolCallMessage } from '@/schemas/chat';
-import { IconWrench } from '@douyinfe/semi-icons';
+import { IconClose, IconLoading, IconTick, IconWrench } from '@douyinfe/semi-icons';
+import type { TagColor } from '@douyinfe/semi-ui/lib/es/tag';
 
 /** 单个工具调用状态标签 */
 const ToolCallStatus: React.FC<{ toolCall: ToolCallMessage }> = ({ toolCall }) => {
 
   const hasResult = typeof toolCall.result === 'string' && toolCall.result.length > 0;
 
-
-  if (!hasResult) {
-    // loading：蓝色 + loading 图标
-    return (
-      <Tag color="light-blue" size="large" shape="circle" style={{ marginTop: 4, marginBottom: 4 }}>
-        <Spin size="small" wrapperStyle={{ display: 'inline-flex', verticalAlign: 'middle', marginRight: 4 }} />
-        {toolCall.name}
-      </Tag>
-    );
+  const renderConfig = (): { icon: React.ReactNode, color: TagColor } => {
+    if (!hasResult) return { icon: <IconLoading size='small' spin />, color: 'light-blue' }
+    if (toolCall.is_error) return { icon: <IconClose size='small' />, color: 'red' }
+    return { icon: <IconTick size='small' />, color: 'green' }
   }
 
-  if (toolCall.is_error) {
-    // 失败：红色
-    return (
-      <Tag color="red" size="large" shape="circle" style={{ marginTop: 4, marginBottom: 4 }}>
-        {toolCall.name}
-      </Tag>
-    );
-  }
+  const { icon, color } = renderConfig();
 
-  // 成功：绿色
+
   return (
-    <Tag color="green" size="large" shape="circle" style={{ marginTop: 4, marginBottom: 4 }}>
+    <Tag color={color} suffixIcon={icon} size='large' style={{borderRadius: 4}}>
       {toolCall.name}
     </Tag>
   );
@@ -46,18 +35,26 @@ const ToolCallStatus: React.FC<{ toolCall: ToolCallMessage }> = ({ toolCall }) =
 const ToolCallRenderer: React.FC<ToolCallMessageGroup> = ({ children }) => {
   if (!children || children.length === 0) return null;
 
+  // 三列，无限行， gap 4px 间距
+  const toolTagGridStyle = {
+    margin: 16,
+    display: 'grid',
+    gridTemplateColumns: 'repeat(4, 1fr)',
+    gap: 16,
+  };
+
   return (
     <div style={{ width: '100%', marginTop: 12, marginBottom: 12 }}>
       <Collapse defaultActiveKey={[]}>
         <Collapse.Panel
           className="tool-collapse"
-          header={<Space spacing={'loose'} style={{marginLeft: 8}}>
+          header={<Space spacing={'loose'} style={{ marginLeft: 8 }}>
             <IconWrench />
             工具调用 ({children.length})
           </Space>}
           itemKey="tool_calls" style={{ width: '100%' }}
         >
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+          <div style={toolTagGridStyle}>
             {children.map((tc) => (
               <ToolCallStatus key={tc.id} toolCall={tc} />
             ))}

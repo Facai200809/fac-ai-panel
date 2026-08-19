@@ -121,6 +121,7 @@
 ### 自定义渲染
 
 - **MUST** 工具调用 / 思考块 / 步骤提供简陋默认渲染（基于 Semi 组件 + 设计 token，不追求美观）。
+- **MUST** 工具调用组默认渲染（`renderers/tool-call-renderer.tsx`）：栅格布局每行 4 列；每个工具调用渲染为**状态标签**——无结果=loading（`IconLoading` + `light-blue`）、失败（`is_error`）=`IconClose` + `red`、成功=`IconTick` + `green`；折叠头显示工具名与调用数。
 - **MUST** 支持 `renderers`（`AgUiRendererOverrides`）覆盖上述三类渲染，pages 可注入精装版而不改核心。
 - **SHOULD** 样式使用 Semi 设计 token（`var(--semi-color-*)`），不散落硬编码颜色。
 
