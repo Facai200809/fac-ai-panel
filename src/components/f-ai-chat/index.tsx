@@ -53,6 +53,12 @@ function extractReasoningText(item: unknown): string {
   return '';
 }
 
+/** 从 Reasoning ContentItem 中提取聚合轮数（缺省 1） */
+function extractReasoningCount(item: unknown): number {
+  const reasoning = item as { count?: number };
+  return typeof reasoning?.count === 'number' && reasoning.count > 0 ? reasoning.count : 1;
+}
+
 /**
  * 构建 Semi ContentItem 渲染器 map。
  * 新增 ask_user 注册项——渲染 AskUserCard 并闭包注入 conversationStatus / generating（submitting）/ onAskUserSubmit（ADR-005 §5）。
@@ -78,6 +84,7 @@ function buildContentItemRenderer(
       renderers.reasoning!({
         content: extractReasoningText(item),
         isStreaming: message?.status === 'in_progress',
+        count: extractReasoningCount(item),
       });
   }
   // ── ask_user → AskUserCard（ADR-005 §5）──

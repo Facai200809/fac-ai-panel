@@ -8,10 +8,11 @@ import { IconAIStrokedLevel1 } from '@douyinfe/semi-icons';
 /**
  * 思考块简陋渲染。
  * 用 Collapse 折叠展示思考内容，标题显示「思考过程」。
- * 流式中（isStreaming）标题追加省略号指示。
+ * 流式中（isStreaming）标题追加省略号指示；聚合多轮（count > 1）标题标注括号轮数。
  */
-const ReasoningRenderer: React.FC<ReasoningRenderProps> = ({ content, isStreaming }) => {
-  const header = isStreaming ? '思考过程…' : '思考过程';
+const ReasoningRenderer: React.FC<ReasoningRenderProps> = ({ content, isStreaming, count }) => {
+  const base = isStreaming ? '思考过程…' : '思考过程';
+  const header = count && count > 1 ? `${base}（${count}轮）` : base;
   return (
     <div style={{ margin: '8px 0' }}>
       <Collapse defaultActiveKey={isStreaming ? ['reasoning'] : []} style={{ width: '100%' }}>

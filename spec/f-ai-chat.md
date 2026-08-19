@@ -66,6 +66,7 @@
 - **MUST** `RUN_STARTED` 触发 `generating=true` + 追加助手占位消息（`status=in_progress`）；`sendMessage` / `resumeRun` 时**乐观**提前插入占位消息 + 置 `generating=true` + `runState='running'`（不等 `RUN_STARTED`），`RUN_STARTED` 检测到已有占位则不重复插入；`RUN_FINISHED`（`outcome.type=success`） → `status=completed`、`generating=false`、`runState=idle`，并触发 `onRunFinished`；`RUN_FINISHED`（`outcome.type=interrupt`） → `status=completed`、`generating=false`、`runState=waiting`，并解析 `interrupts[]` 驱动 ask_user 卡片（见「中断交互」），**不触发** `onRunFinished`；`RUN_ERROR` → `status=failed` 且 `generating=false` 并上抛 `onError` + 触发 `onRunFinished`。
 - **MUST** `RUN_FINISHED` / `RUN_ERROR` 做 **runId 守卫**：只处理与当前活跃 run 匹配的事件，防止重连后上一个 run 的迟到收尾错误复位本轮状态。
 - **MUST** 助手消息 `content` 的展示顺序固定为：`reasoning`（思考）→ `tool_call_group`（工具调用组）→ `ask_user`（问答卡片）→ `message`（文本），与事件到达顺序无关；每次 content 增量更新后按此顺序稳定排序（同类型保持相对顺序，经 `ag-ui-adapter` 的 `sortContentItems` / `withSortedContent` 统一实现，历史适配通道复用）。
+- **MUST** reasoning（思考）内容项的轮数标注：历史适配通道将同一 batch 的多条 `reasoning` 块**聚合为一条**内容项并携带 `count`（轮数）；运行时流式通道的 `REASONING_MESSAGE_END` 单轮思考不带 `count`。Reasoning 渲染器读取 `count`，当 `count > 1` 时标题后缀「（N轮）」标识多轮思考。
 - **MUST NOT** 组件内部向 `@/schemas/chat.ts` 的业务 `ChatMessage` 做反向耦合；业务↔组件消息同步由 pages 经 `onMessagesChange` 负责。
 
 ### 受控与生命周期

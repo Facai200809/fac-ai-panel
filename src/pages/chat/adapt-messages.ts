@@ -30,6 +30,8 @@ export type AdaptedContentItem = {
   name?: string;
   input?: string;
   result?: string;
+  /** reasoning 聚合时的轮数标记 */
+  count?: number;
   // ── ask_user 专用（ADR-005）──
   /** = tool_use_id = call_id（AskUserMessage.id） */
   id?: string;
@@ -95,6 +97,7 @@ function parseAskUserArgs(input: unknown): AskUserArgs {
  * - assistant + tool 消息 → 同一 batch 合并为一条 Semi Message（content 为 ContentItem[]），
  *   使每个 batch（= 一次 user_input 轮次）的 AI 头像 / 名字只出现一次
  * - tool_use 块 → 收集到 toolCalls（flush 时聚合为 type:'tool_call_group' ContentItem）
+ * - reasoning 块 → 收集到 reasonings（flush 时聚合为一条 type:'reasoning' ContentItem，标注 count 轮数）
  * - tool_result 块 → 跨 batch 匹配全局索引中 call_id 对应的 tool_use，附加 result 字段
  * - text 块 → type:'message' ContentItem
  * - content 展示顺序（flush 时排序）：reasoning → tool_call_group → ask_user → message
@@ -106,6 +109,7 @@ export function adaptMessages(records: MessageRecord[]): AdaptedMessage[] {
     key: string | number;
     items: AdaptedContentItem[];
     toolCalls: AdaptedContentItem[];
+    reasonings: AdaptedContentItem[];
     createdAt: number;
   } | null = null;
 
@@ -116,6 +120,20 @@ export function adaptMessages(records: MessageRecord[]): AdaptedMessage[] {
   const flushBatch = () => {
     if (currentBatch) {
       const allItems = [...currentBatch.items];
+      // ── reasoning：同一 batch 聚合为一条，标注轮数（count）──
+      if (currentBatch.reasonings.length > 0) {
+        allItems.push({
+          type: 'reasoning',
+          count: currentBatch.reasonings.length,
+          content: currentBatch.reasonings.map((r) => {
+            // 每轮的 content 为 output_text 数组，提取文本重组为聚合内容
+            const texts = (Array.isArray(r.content) ? r.content : [])
+              .map((c) => (c && typeof c.text === 'string' ? c.text : ''))
+              .join('');
+            return { type: 'output_text', text: texts };
+          }),
+        });
+      }
       if (currentBatch.toolCalls.length > 0) {
         allItems.push({
           type: 'tool_call_group',
@@ -157,7 +175,7 @@ export function adaptMessages(records: MessageRecord[]): AdaptedMessage[] {
       const batchKey = record.batch ?? `nobatch-${record.id}`;
       if (!currentBatch || currentBatch.key !== batchKey) {
         flushBatch();
-        currentBatch = { key: batchKey, items: [], toolCalls: [], createdAt: record.created_at };
+        currentBatch = { key: batchKey, items: [], toolCalls: [], reasonings: [], createdAt: record.created_at };
       }
 
       for (const block of record.content) {
@@ -168,8 +186,8 @@ export function adaptMessages(records: MessageRecord[]): AdaptedMessage[] {
             content: [{ type: 'output_text', text: block.text }],
           });
         } else if (block.type === 'reasoning') {
-          // ── 推理内容块：与运行时 REASONING_MESSAGE_* 通道保持一致（sortContentItems 置顶展示）──
-          currentBatch.items.push({
+          // ── 推理内容块：收集到 reasonings，flush 时聚合为一条（标注轮数 count）──
+          currentBatch.reasonings.push({
             type: 'reasoning',
             content: [{ type: 'output_text', text: block.reasoning }],
           });

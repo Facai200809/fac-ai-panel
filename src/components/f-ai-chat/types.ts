@@ -38,6 +38,8 @@ type InputPassthroughProps = Omit<
 interface ReasoningRenderProps {
   content: string;
   isStreaming?: boolean;
+  /** 聚合的思考轮数（历史回放同一 batch 多条 reasoning 块聚合后标注；流式单轮为 1） */
+  count?: number;
 }
 
 /** 步骤渲染 props */

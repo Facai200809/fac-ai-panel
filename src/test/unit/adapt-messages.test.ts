@@ -99,11 +99,37 @@ describe('adaptMessages', () => {
     const items = result[0].content as Array<{
       type: string;
       content?: Array<{ type: string; text?: string }>;
-      text?: string;
+      count?: number;
     }>;
     // 不丢失 reasoning 块，且按展示顺序置顶
     expect(items.map((i) => i.type)).toEqual(['reasoning', 'message']);
+    expect(items[0].count).toBe(1);
     expect(items[0].content![0]).toEqual({ type: 'output_text', text: '我先分析用户意图。' });
+  });
+
+  it('同一 batch 多条 reasoning 块聚合为一条（count 标注轮数）', () => {
+    const records = [
+      makeRecord(
+        'm1',
+        'assistant',
+        [
+          { type: 'reasoning', reasoning: '第一轮思考。' },
+          { type: 'reasoning', reasoning: '第二轮思考。' },
+          { type: 'text', text: '最终回复' },
+        ],
+        { batch: 1 },
+      ),
+    ];
+    const result = adaptMessages(records);
+    const items = result[0].content as Array<{
+      type: string;
+      content?: Array<{ type: string; text?: string }>;
+      count?: number;
+    }>;
+    // 多条 reasoning 只聚合为一条，count = 轮数
+    expect(items.map((i) => i.type)).toEqual(['reasoning', 'message']);
+    expect(items[0].count).toBe(2);
+    expect(items[0].content!.map((c) => c.text)).toEqual(['第一轮思考。', '第二轮思考。']);
   });
 
   it('同一 batch 的 assistant + tool 合并为一条 Message', () => {
