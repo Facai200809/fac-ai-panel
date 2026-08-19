@@ -60,8 +60,15 @@ interface ToolResultBlock {
   is_error: boolean;
 }
 
+/** 推理内容块（如 DeepSeek thinking mode 的 reasoning_content） */
+interface ReasoningBlock {
+  type: 'reasoning';
+  /** 推理/思考过程文本 */
+  reasoning: string;
+}
+
 /** 消息内容块（判别联合，type 为判别字段） */
-type ContentBlock = TextBlock | ToolUseBlock | ToolResultBlock;
+type ContentBlock = TextBlock | ToolUseBlock | ToolResultBlock | ReasoningBlock;
 
 // ════════════════════════════════════════════
 // 历史消息记录（对应 openapi MessageRecord，后端 /message/list 返回）
@@ -252,6 +259,7 @@ export type {
   TextBlock,
   ToolUseBlock,
   ToolResultBlock,
+  ReasoningBlock,
   ContentBlock,
   MessageRecord,
   Conversation,

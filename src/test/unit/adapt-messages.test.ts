@@ -83,6 +83,29 @@ describe('adaptMessages', () => {
     expect(items[0].type).toBe('message');
   });
 
+  it('reasoning 块 → type=reasoning ContentItem（展示置顶）', () => {
+    const records = [
+      makeRecord(
+        'm1',
+        'assistant',
+        [
+          { type: 'reasoning', reasoning: '我先分析用户意图。' },
+          { type: 'text', text: '最终回复' },
+        ],
+        { batch: 1 },
+      ),
+    ];
+    const result = adaptMessages(records);
+    const items = result[0].content as Array<{
+      type: string;
+      content?: Array<{ type: string; text?: string }>;
+      text?: string;
+    }>;
+    // 不丢失 reasoning 块，且按展示顺序置顶
+    expect(items.map((i) => i.type)).toEqual(['reasoning', 'message']);
+    expect(items[0].content![0]).toEqual({ type: 'output_text', text: '我先分析用户意图。' });
+  });
+
   it('同一 batch 的 assistant + tool 合并为一条 Message', () => {
     const records = [
       makeRecord(

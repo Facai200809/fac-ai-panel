@@ -167,6 +167,12 @@ export function adaptMessages(records: MessageRecord[]): AdaptedMessage[] {
             role: 'assistant',
             content: [{ type: 'output_text', text: block.text }],
           });
+        } else if (block.type === 'reasoning') {
+          // ── 推理内容块：与运行时 REASONING_MESSAGE_* 通道保持一致（sortContentItems 置顶展示）──
+          currentBatch.items.push({
+            type: 'reasoning',
+            content: [{ type: 'output_text', text: block.reasoning }],
+          });
         } else if (block.type === 'tool_use') {
           if (block.name === 'ask_user') {
             // ── ask_user：映射为 type:'ask_user' ContentItem（ADR-005 §1）──
