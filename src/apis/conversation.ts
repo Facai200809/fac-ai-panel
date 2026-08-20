@@ -1,8 +1,9 @@
-// 会话接口路径声明：列表（分页）/ 创建 / 查单条。经 axios，后端裸返回（无 ApiResponse 包装）。
+// 会话接口路径声明：列表（分页）/ 创建 / 查单条 / 更新 / 删除。经 axios，后端裸返回（无 ApiResponse 包装）。
 // 决策依据：ADR-003 §4/§5/§7。
 import type {
   Conversation,
   CreateConversationRequest,
+  UpdateConversationRequest,
 } from '@/schemas/chat';
 import type { PaginatedResult } from '@/schemas/common';
 import { http } from './base';
@@ -52,6 +53,16 @@ const conversationApi = {
   /** 创建会话（title + model 必填） */
   create(req: CreateConversationRequest): Promise<Conversation> {
     return http.post<Conversation>(CONVERSATION_PATHS.create, req).then((r) => r.data);
+  },
+
+  /** 更新会话（所有字段可选，未提供的不更新） */
+  update(id: string, req: UpdateConversationRequest): Promise<Conversation> {
+    return http.put<Conversation>(CONVERSATION_PATHS.one(id), req).then((r) => r.data);
+  },
+
+  /** 删除会话 */
+  remove(id: string): Promise<Conversation> {
+    return http.delete<Conversation>(CONVERSATION_PATHS.one(id)).then((r) => r.data);
   },
 };
 

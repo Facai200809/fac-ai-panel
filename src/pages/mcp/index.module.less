@@ -2,22 +2,18 @@
 
 .container {
     .full();
-    .grid-box(auto 1fr, 1fr 300px, var(--spacing-medium), 0);
+    .grid-box(auto 1fr, 1fr, var(--spacing-medium), 0);
 }
 
 .header {
     .f-card();
-    .grid-child-column(1, 3);
     .grid-child-row(1, 2);
     width: 100%;
     .flex-row-space();
-    padding: 8px 24px;
+    padding: 8px 16px;
 }
 
-.sider {
-    .f-card();
-    .grid-child-column(2, 3);
-    .grid-child-row(2, 3);
-}
 
-.content {}
+.content-grid {}
+
+.content-list {}

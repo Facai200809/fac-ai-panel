@@ -97,11 +97,13 @@ interface MessageRecord {
 // ════════════════════════════════════════════
 
 /**
- * 会话生命周期状态（后端 source of truth）。
- * - active / completed / budget_exhausted / failed：可发起新消息
- * - running：agent 执行中，禁止发起新请求（后端 422）
- * - waiting：ask_user 中断待决策，必须先 resume 才能继续
- * - stopped / error：后端预留态
+ * 会话生命周期状态（后端 source of truth，对齐后端 Conversation.status）。
+ * - active：初始状态（会话创建时默认）
+ * - running：agent 正在执行（禁止发起新请求，后端 422）
+ * - waiting：挂起等待外部决策（ask_user / Hook Suspend，必须 resume 才能继续）
+ * - completed：正常完成（EndTurn / 终止工具 / MaxTokens）
+ * - budget_exhausted：预算耗尽（轮次或成本超限，终态）
+ * - stopped：协作式停止（ADR-025，run 在安全点收口，终态）
  */
 type ConversationStatus =
   | 'active'
@@ -109,9 +111,7 @@ type ConversationStatus =
   | 'completed'
   | 'budget_exhausted'
   | 'waiting'
-  | 'failed'
-  | 'stopped'
-  | 'error';
+  | 'stopped';
 
 // ════════════════════════════════════════════
 // 工具调用消息类型
@@ -225,6 +225,13 @@ interface CreateConversationRequest {
   system_prompt?: string | null;
 }
 
+/** 更新会话请求（对应 openapi UpdateConversationRequest，所有字段可选，未提供的不更新） */
+interface UpdateConversationRequest {
+  title?: string;
+  model?: string;
+  system_prompt?: string | null;
+}
+
 // ════════════════════════════════════════════
 // 两段式传输 DTO（ADR-006 / ADR-026）
 // ════════════════════════════════════════════
@@ -264,6 +271,7 @@ export type {
   MessageRecord,
   Conversation,
   CreateConversationRequest,
+  UpdateConversationRequest,
   ConversationStatus,
   ToolCallMessage,
   ToolCallMessageGroup,

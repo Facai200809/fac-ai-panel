@@ -5,6 +5,7 @@ import { ChatAgent } from './chat-agent';
 import type {
   Conversation,
   CreateConversationRequest,
+  UpdateConversationRequest,
   MessageRecord,
 } from '@/schemas/chat';
 import type { ChatAgentSurface } from '@/schemas/agent';
@@ -42,6 +43,16 @@ const chatService = {
   /** 查询单条会话 */
   async getConversation(id: string): Promise<Conversation> {
     return conversationApi.fetchOne(id);
+  },
+
+  /** 更新会话（仅传需要变更的字段，title 用于重命名） */
+  async updateConversation(id: string, req: UpdateConversationRequest): Promise<Conversation> {
+    return conversationApi.update(id, req);
+  },
+
+  /** 删除会话 */
+  async deleteConversation(id: string): Promise<Conversation> {
+    return conversationApi.remove(id);
   },
 
   /**

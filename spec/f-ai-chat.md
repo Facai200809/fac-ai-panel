@@ -41,6 +41,7 @@
 | 钩子 | `onRunStateChange` | 否 | 运行状态变更（`AgUiChatRunState`） |
 | 钩子 | `onError` | 否 | 错误回调（`RUN_ERROR` / 订阅异常 / POST 受理失败） |
 | 钩子 | `onRunFinished` | 否 | run 终态（success / error / cancelled）回调；pages 据此拉取该会话历史做权威刷新（补充决策 4）；`waiting` 不触发 |
+| 钩子 | `onRunStarted` | 否 | run 开始（`RUN_STARTED`）回调；pages 据此同步会话列表 status（发起 / resume 后置 `running`） |
 | 历史同步 | `syncedMessages` | 否 | 外部适配的后端历史消息；引用变化时非受控模式**整体替换**内部 chats（终态刷新数据通道） |
 | 渲染覆盖 | `renderers` | 否 | `AgUiRendererOverrides`，覆盖工具/思考/步骤的简陋默认渲染 |
 | 渲染覆盖 | `emptyState` | 否 | 无消息空态节点，默认 Semi `Empty` |
@@ -92,6 +93,10 @@
 - **MUST** 刷新数据经 `syncedMessages` 回灌：引用变化时，非受控模式**整体替换**内部 `chats`（受控模式由父组件自行回写 `chats`）；组件不直连 service（拉取编排在 pages/store，组件只发信号 + 收替换数据）。
 - **MUST** `syncedMessages` 仅按**引用变化**生效（pages 以 memo 稳定引用），避免无关状态更新误触发整体替换。
 - **MUST** 整体替换仅在**流式已停**（`generating=false`）时生效：`generating=true` 期间即使 `syncedMessages` 引用变化（如草稿惰性建会话经 `registerConversation` 重置 `messages` 引发的新引用）也**跳过**，保住正在流式的展示（ADR-006 不变量：流式过程中展示不被外部引用覆盖）；替换采用渲染期「prop 变化调 state」模式一次性生效，不级联渲染。
+
+### 会话列表状态同步
+
+- **MUST** 每次 run 开始（`RUN_STARTED`）触发 `onRunStarted`；每次 run 进终态触发 `onRunFinished`；每次真正 run 失败（`RUN_ERROR` / POST 受理失败）触发 `onError`——由 pages 据此调用 store 的 `refreshConversation(id)`（单条拉取并合并进会话列表），同步后端 `status`（`running` / `waiting` / `stopped` / `completed` / `error`）到列表，驱动列表状态图标更新。此同步覆盖「发起 run / ask_user 回答 resume / 停止 stop」等接口调用经后端状态变更回流的事件时刻，后端为状态权威来源。
 
 ### Semi 原生 props 透传
 

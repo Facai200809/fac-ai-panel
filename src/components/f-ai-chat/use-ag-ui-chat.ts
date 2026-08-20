@@ -65,6 +65,10 @@ interface UseAgUiChatParams {
   onMessagesChange?: (messages: SemiChats) => void;
   onRunStateChange?: (state: AgUiChatRunState) => void;
   onError?: (error: Error) => void;
+  /**
+   * run 开始（RUN_STARTED 事件）回调：pages 据此同步会话列表 status（发起 / resume 后其 status 置 running）。
+   */
+  onRunStarted?: () => void;
 }
 
 interface UseAgUiChatReturn {
@@ -75,7 +79,7 @@ interface UseAgUiChatReturn {
   runState: AgUiChatRunState;
   // 动作
   sendMessage: (text: string) => Promise<void>;
-  stopGenerate: () => void;
+  stopGenerate: () => Promise<void>;
   /** resume 恢复中断 run（仅 waiting 态有效） */
   resumeRun: (entries: ResumeEntry[]) => Promise<void>;
 }
@@ -102,16 +106,19 @@ function useAgUiChat(params: UseAgUiChatParams): UseAgUiChatReturn {
     onMessagesChange,
     onRunStateChange,
     onError,
+    onRunStarted,
   } = params;
 
   // ── 状态 ──
   const isControlled = controlledChats !== undefined;
   const [internalChats, setInternalChats] = useState<SemiChats>(initialMessages ?? []);
-  const [generating, setGenerating] = useState(false);
   // lazy initializer：会话切换时组件经 key={conversationId} 重挂载，conversationStatus 在生命周期内稳定。
-  // 挂载时若后端 status='waiting'（刷新恢复场景），直接初始化为 waiting，无需 effect 同步（避免 effect-setState 竞态）。
+  // 后端状态语义：waiting 与 running 均视为「会话未处于可自由发送态」（generating=true，锁定输入框）；
+  // active 只是初始状态，不锁定。据此在挂载时直接初始化 generating 与 runState，无需 effect 同步（避免 effect-setState 竞态）。
+  const generatingInitial = conversationStatus === 'waiting' || conversationStatus === 'running';
+  const [generating, setGenerating] = useState(generatingInitial);
   const [runState, setRunState] = useState<AgUiChatRunState>(() =>
-    conversationStatus === 'waiting' ? 'waiting' : 'idle',
+    conversationStatus === 'waiting' ? 'waiting' : generatingInitial ? 'running' : 'idle',
   );
 
   // ── 内部运行上下文 refs（run 级，POST 受理 / 终态时重置）──
@@ -193,6 +200,7 @@ function useAgUiChat(params: UseAgUiChatParams): UseAgUiChatReturn {
         ensureAssistantMessage();
         setGenerating(true);
         updateRunState('running');
+        onRunStarted?.(); // 通知 pages 同步会话列表 status（发起 / resume 后置 running）
       },
 
       // 运行完成：占位消息置 completed，按 outcome 分支（interrupt → waiting；success → idle + onRunFinished）
@@ -571,8 +579,7 @@ function useAgUiChat(params: UseAgUiChatParams): UseAgUiChatReturn {
    * 触发 onRunFinished（终态 cancelled → pages 拉历史刷新）前已清空 assistantMessageIdRef，
    * 让整体替换以后端为准，避免与本地 cancelled 态竞争。
    */
-  const stopGenerate = useCallback(() => {
-    void agent.abortRun();
+  const stopGenerate = useCallback(async () => {
     const msgId = assistantMessageIdRef.current;
     if (msgId) {
       updateChats((prev) => prev.map((m) => (m.id === msgId ? withStatus(m, 'cancelled') : m)));
@@ -580,6 +587,9 @@ function useAgUiChat(params: UseAgUiChatParams): UseAgUiChatReturn {
     setGenerating(false);
     updateRunState('cancelled');
     resetRunContext();
+    // 等待 /chat/stop 真正收口（后端置 stopped 终态）后再触发刷新，确保会话列表 status 同步，
+    // 避免在收口前立即拉取读到旧值 running 后不再更新。
+    await agent.abortRun();
     onRunFinished?.();
   }, [agent, updateChats, updateRunState, resetRunContext, onRunFinished]);
 

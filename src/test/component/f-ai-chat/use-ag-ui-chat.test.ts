@@ -105,6 +105,17 @@ describe('useAgUiChat', () => {
     expect((result.current.chats as SemiMessage[]).length).toBe(before);
   });
 
+  it('RUN_STARTED 应触发 onRunStarted 回调（pages 同步会话列表 status）', async () => {
+    const onRunStarted = vi.fn();
+    const { result } = renderHook(() => useAgUiChat({ agent, onRunStarted }));
+    await act(async () => {
+      await result.current.sendMessage('hi');
+    });
+    const subscriber = getCapturedSubscriber(agent);
+    act(() => subscriber.onRunStartedEvent?.({ runId: 'r1' }));
+    expect(onRunStarted).toHaveBeenCalledTimes(1);
+  });
+
   it('RUN_FINISHED 后 generating=false 且占位消息置 completed，并触发 onRunFinished', async () => {
     const onRunFinished = vi.fn();
     const { result } = renderHook(() => useAgUiChat({ agent, onRunFinished }));
@@ -273,9 +284,28 @@ describe('useAgUiChat', () => {
     expect(result.current.generating).toBe(false);
   });
 
-  it('挂载时 conversationStatus=waiting 且未主动管理 → 同步为 waiting（恢复场景）', () => {
+  it('挂载时 conversationStatus=waiting 且未主动管理 → 同步为 waiting + generating=true（恢复场景，锁定输入）', () => {
     const { result } = renderHook(() => useAgUiChat({ agent, conversationStatus: 'waiting' }));
     expect(result.current.runState).toBe('waiting');
+    expect(result.current.generating).toBe(true);
+  });
+
+  it('挂载时 conversationStatus=running → generating=true 且 runState=running（锁定输入框，切换会话恢复场景）', () => {
+    const { result } = renderHook(() => useAgUiChat({ agent, conversationStatus: 'running' }));
+    expect(result.current.generating).toBe(true);
+    expect(result.current.runState).toBe('running');
+  });
+
+  it('挂载时 conversationStatus=active（初始状态，不执行）→ 不锁定（generating=false, runState=idle）', () => {
+    const { result } = renderHook(() => useAgUiChat({ agent, conversationStatus: 'active' }));
+    expect(result.current.generating).toBe(false);
+    expect(result.current.runState).toBe('idle');
+  });
+
+  it('挂载时 conversationStatus=completed（草稿虚拟态）→ 不锁定（generating=false）', () => {
+    const { result } = renderHook(() => useAgUiChat({ agent, conversationStatus: 'completed' }));
+    expect(result.current.generating).toBe(false);
+    expect(result.current.runState).toBe('idle');
   });
 
   it('RUN_ERROR 应触发 onError、占位消息置 failed、runState=error 且触发 onRunFinished', async () => {
@@ -500,7 +530,9 @@ describe('useAgUiChat', () => {
     await act(async () => {
       await result.current.sendMessage('hi');
     });
-    act(() => result.current.stopGenerate());
+    await act(async () => {
+      await result.current.stopGenerate();
+    });
     expect(agent.abortRun).toHaveBeenCalled();
     expect(result.current.generating).toBe(false);
     expect(result.current.runState).toBe('cancelled');

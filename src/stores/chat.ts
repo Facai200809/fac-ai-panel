@@ -2,7 +2,7 @@
 // 不持有运行中流式状态（归 FAiChat 组件）。
 // 决策依据：ADR-003 §6、ADR-006（草稿态）、spec/chat.md。
 import { create } from 'zustand';
-import type { Conversation, MessageRecord } from '@/schemas/chat';
+import type { Conversation, ConversationStatus, MessageRecord } from '@/schemas/chat';
 import type { PaginatedResult } from '@/schemas/common';
 import { chatService } from '@/services/chat';
 
@@ -30,6 +30,20 @@ interface ChatState {
   registerConversation: (conv: Conversation) => void;
   /** run 终态后拉取该会话历史（补充决策 4）；防竞态守卫同 selectConversation */
   refreshMessages: (conversationId: string) => Promise<void>;
+  /**
+   * 拉取单条会话并合并进列表（status 等字段可能因触发 run / 停止 / 回答与 run_finished / error 事件而变化，
+   * 作为会话状态权威来源同步到列表）。已在列表中则原位替换；不在则前置追加（草稿建会话兜底）。
+   */
+  refreshConversation: (conversationId: string) => Promise<void>;
+  /**
+   * 本地乐观更新列表内某会话的 status（run_finished 后若后端尚未收口、权威刷新仍读到 running，
+   * 前端以已知终态兜底回落，避免列表一直停在 running 转圈；不产生后端调用）。
+   */
+  syncConversationStatus: (conversationId: string, status: ConversationStatus) => void;
+  /** 重命名会话（改列表内对应项 title） */
+  renameConversation: (id: string, title: string) => Promise<void>;
+  /** 删除会话：成功后移除列表；若删除的是当前会话则切到剩余首个，无则回草稿态 */
+  deleteConversation: (id: string) => Promise<void>;
 }
 
 const useChatStore = create<ChatState>()((set, get) => ({
@@ -100,6 +114,51 @@ const useChatStore = create<ChatState>()((set, get) => ({
       }
     } catch {
       // 刷新失败保持现状（流式展示仍在），不阻塞
+    }
+  },
+
+  // 拉取单条会话同步到列表（status 权威来源）。失败保持旧状态不阻塞。
+  async refreshConversation(conversationId) {
+    try {
+      const conv = await chatService.getConversation(conversationId);
+      set((s) => ({
+        conversations: s.conversations.some((c) => c.id === conv.id)
+          ? s.conversations.map((c) => (c.id === conv.id ? { ...c, ...conv } : c))
+          : [conv, ...s.conversations],
+      }));
+    } catch {
+      // 单条刷新失败保持现状（列表仍显示旧 status），不阻塞
+    }
+  },
+
+  // 本地乐观更新列表内某会话下 status（不做后端调用）
+  syncConversationStatus(conversationId, status) {
+    set((s) => ({
+      conversations: s.conversations.map((c) => (c.id === conversationId ? { ...c, status } : c)),
+    }));
+  },
+
+  // 重命名会话：后端更新成功后在列表原位替换 title
+  async renameConversation(id, title) {
+    const conv = await chatService.updateConversation(id, { title });
+    set((s) => ({
+      conversations: s.conversations.map((c) => (c.id === id ? { ...c, ...conv } : c)),
+    }));
+  },
+
+  // 删除会话：后端删除成功后移除列表；若删的是当前会话则切到剩余首个，无则回草稿态（复用 createConversation 清空态）
+  async deleteConversation(id) {
+    await chatService.deleteConversation(id);
+    const { conversations, activeConversationId } = get();
+    const next = conversations.filter((c) => c.id !== id);
+    set({ conversations: next });
+    if (activeConversationId === id) {
+      const first = next[0];
+      if (first) {
+        await get().selectConversation(first.id);
+      } else {
+        get().createConversation();
+      }
     }
   },
 }));

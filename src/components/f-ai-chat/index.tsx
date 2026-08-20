@@ -135,6 +135,7 @@ const FAiChat: React.FC<FAiChatProps> = (props) => {
     onError,
     // 终态历史刷新
     onRunFinished,
+    onRunStarted,
     syncedMessages,
     // 渲染
     renderers,
@@ -167,6 +168,7 @@ const FAiChat: React.FC<FAiChatProps> = (props) => {
     onRunStateChange,
     onError,
     onRunFinished,
+    onRunStarted,
     syncedMessages,
   });
 

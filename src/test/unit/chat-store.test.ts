@@ -209,4 +209,18 @@ describe('useChatStore', () => {
     expect(state.messages).toEqual([]);
     expect(state.chatKey).toBe('c9');
   });
+
+  it('syncConversationStatus 应本地乐观更新列表中指定会话的 status（不产生后端调用）', () => {
+    const c1 = makeConversation('c1');
+    c1.status = 'running';
+    const convs = [c1, makeConversation('c2')];
+    useChatStore.setState({ conversations: convs });
+
+    useChatStore.getState().syncConversationStatus('c1', 'completed');
+
+    const state = useChatStore.getState();
+    expect(state.conversations[0].status).toBe('completed');
+    expect(state.conversations[1].status).toBe('active');
+    expect(chatService.getConversation).not.toHaveBeenCalled();
+  });
 });

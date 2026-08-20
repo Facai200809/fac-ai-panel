@@ -137,6 +137,8 @@ interface FAiChatProps {
   // ── 终态历史刷新（补充决策 4）──
   /** run 终态（success / error / cancelled）回调：pages 据此拉取该会话历史做权威刷新；waiting 不触发 */
   onRunFinished?: () => void;
+  /** run 开始（RUN_STARTED）回调：pages 据此同步会话列表 status（发起 / resume 后置 running） */
+  onRunStarted?: () => void;
   /** 外部历史同步：run 终态后 pages 适配的后端消息；引用变化时非受控模式整体替换内部 chats */
   syncedMessages?: AIChatDialogueProps['chats'];
 

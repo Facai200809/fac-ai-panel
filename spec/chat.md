@@ -29,7 +29,7 @@
 - `ContentBlock`（type：判别联合 `TextBlock`（`{ type: 'text'; text }`）/ `ToolUseBlock`（`{ type: 'tool_use'; id; name; input }`）/ `ToolResultBlock`（`{ type: 'tool_result'; tool_use_id; content; is_error }`））—— ag-ui / Claude content block 结构
 - `MessageRecord`（interface：`id` / `tenant_id` / `conversation_id` / `role` / `content: ContentBlock[]` / `created_at` / `updated_at` / `batch?` / `token_count?` / `turn?`）—— 后端历史消息（`content` 为结构化数组，区别于流式 `ChatMessage`）
 - `Conversation`（interface：`id` / `tenant_id` / `user_id` / `title` / `model` / `status: ConversationStatus` / `max_turns` / `max_cost_usd` / `total_turns` / `total_cost_usd` / `created_at` / `updated_at` / `system_prompt?`）—— 对齐后端 openapi `Conversation` schema
-- `ConversationStatus`（type：`'active' | 'running' | 'completed' | 'budget_exhausted' | 'waiting' | 'failed' | 'stopped' | 'error'`）—— 会话生命周期状态（`waiting` = ask_user 中断待决策；`running` = agent 执行中；后端 source of truth，前端用于锁定输入框）
+- `ConversationStatus`（type：`'active' | 'running' | 'completed' | 'budget_exhausted' | 'waiting' | 'stopped'`）—— 会话生命周期状态（`active`=初始；`running`=agent 执行中；`waiting`=ask_user 待决策；`stopped`=协作式停止终态；后端 source of truth，前端用于锁定输入框与列表状态图标）
 - `CreateConversationRequest`（interface：`title` / `model`（均必填）/ `system_prompt?`）
 - `ChatAcceptResponse`（interface：`conversationId` / `jobId` / `status`（恒 `'accepted'`）/ `jobType`（`'run' | 'resume'`））—— `POST /chat` 受理响应（两段式，ADR-006）
 - `ChatStopInput`（interface：`threadId`）—— `POST /chat/stop` 请求体

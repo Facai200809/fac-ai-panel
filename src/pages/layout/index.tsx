@@ -7,6 +7,7 @@ import RectLogoSVG from '@/assets/svgs/black-rect-logo.svg';
 import FullLogoSVG from '@/assets/svgs/white-full-logo.svg';
 
 const LayoutPage: React.FC = () => {
+
     const navigate = useNavigate();
 
     return (
@@ -27,7 +28,6 @@ const LayoutPage: React.FC = () => {
                     ))}
                     </Space>
                 </Space>
-
                 <Space vertical={true}>
                     <Divider />
                     {OPERATION_ITEMS.map((item) => (
@@ -47,11 +47,9 @@ const LayoutPage: React.FC = () => {
                     <Outlet />
                 </div>
                 <div className={styles.footer}>
-
                     <img src={FullLogoSVG} alt="logo" />
                     <Typography.Text >  ICP 黔备 xxxxxxxx </Typography.Text>
                     <Typography.Text > copyright @ 2026. Facai. </Typography.Text>
-
                 </div>
             </div>
         </div>
