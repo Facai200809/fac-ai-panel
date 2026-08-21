@@ -2,6 +2,7 @@
 // 思考块简陋渲染：用 Collapse 折叠展示思考内容，标题显示「思考过程」。
 import React from 'react';
 import { Typography, Collapse, Space, Tag } from '@douyinfe/semi-ui';
+
 import type { ReasoningRenderProps } from '../types';
 import { IconAIStrokedLevel1 } from '@douyinfe/semi-icons';
 
@@ -33,14 +34,16 @@ const ReasoningRenderer: React.FC<ReasoningRenderProps> = ({ contents, isStreami
           </Space>}
           itemKey="reasoning"
         >
-          {contents.map((content, index) => (
-            <div key={index} style={childContentStyle}>
-              <Tag color='blue'>第{index + 1}轮</Tag>
-              <Typography.Paragraph type='tertiary'>
-                {content || '（空）'}
-              </Typography.Paragraph>
-            </div>
-          ))}
+          <div style={{ maxHeight: '20vh', overflowY: 'auto', padding: 0 }}>
+            {contents.map((content, index) => (
+              <div key={index} style={childContentStyle}>
+                <Tag color='blue'>第{index + 1}轮</Tag>
+                <Typography.Paragraph type='tertiary'>
+                  {content || '（空）'}
+                </Typography.Paragraph>
+              </div>
+            ))}
+          </div>
         </Collapse.Panel>
       </Collapse>
     </div>

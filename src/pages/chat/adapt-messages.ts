@@ -32,6 +32,8 @@ export type AdaptedContentItem = {
   result?: string;
   /** reasoning 聚合时的轮数标记 */
   count?: number;
+  /** artifact（产物）专用：产物路径列表（同 batch 聚合，对齐 tool_call_group） */
+  paths?: string[];
   // ── ask_user 专用（ADR-005）──
   /** = tool_use_id = call_id（AskUserMessage.id） */
   id?: string;
@@ -100,7 +102,8 @@ function parseAskUserArgs(input: unknown): AskUserArgs {
  * - reasoning 块 → 收集到 reasonings（flush 时聚合为一条 type:'reasoning' ContentItem，标注 count 轮数）
  * - tool_result 块 → 跨 batch 匹配全局索引中 call_id 对应的 tool_use，附加 result 字段
  * - text 块 → type:'message' ContentItem
- * - content 展示顺序（flush 时排序）：reasoning → tool_call_group → ask_user → message
+ * - artifact 块 → 收集到 artifacts（flush 时聚合为一个 type:'artifact' ContentItem，携带 paths 数组）
+ * - content 展示顺序（flush 时排序）：reasoning → tool_call_group → ask_user → message → artifact
  * - system 消息跳过（不展示在对话区）
  */
 export function adaptMessages(records: MessageRecord[]): AdaptedMessage[] {
@@ -119,6 +122,7 @@ export function adaptMessages(records: MessageRecord[]): AdaptedMessage[] {
     items: AdaptedContentItem[];
     toolCalls: AdaptedContentItem[];
     reasonings: AdaptedContentItem[];
+    artifacts: string[];
     createdAt: number;
   } | null = null;
 
@@ -149,11 +153,18 @@ export function adaptMessages(records: MessageRecord[]): AdaptedMessage[] {
           children: currentBatch.toolCalls,
         });
       }
+      // ── artifact：同一 batch 聚合为一个，携带 paths 数组（对齐 tool_call_group 分组展示）──
+      if (currentBatch.artifacts.length > 0) {
+        allItems.push({
+          type: 'artifact',
+          paths: currentBatch.artifacts,
+        });
+      }
       if (allItems.length > 0) {
         messages.push({
           id: `batch-${currentBatch.key}`,
           role: 'assistant',
-          // 展示顺序统一：reasoning → tool_call_group → ask_user → message
+          // 展示顺序统一：reasoning → tool_call_group → ask_user → message → artifact
           content: sortContentItems(allItems),
           status: 'completed',
           createdAt: currentBatch.createdAt,
@@ -184,7 +195,7 @@ export function adaptMessages(records: MessageRecord[]): AdaptedMessage[] {
       const batchKey = record.batch ?? `nobatch-${record.id}`;
       if (!currentBatch || currentBatch.key !== batchKey) {
         flushBatch();
-        currentBatch = { key: batchKey, items: [], toolCalls: [], reasonings: [], createdAt: record.created_at };
+        currentBatch = { key: batchKey, items: [], toolCalls: [], reasonings: [], artifacts: [], createdAt: record.created_at };
       }
 
       for (const block of record.content) {
@@ -246,6 +257,9 @@ export function adaptMessages(records: MessageRecord[]): AdaptedMessage[] {
             };
             currentBatch.items.push(orphanGroup);
           }
+        } else if (block.type === 'artifact') {
+          // ── 产物块：收集到 artifacts（flush 时聚合为一个 type:'artifact' ContentItem，携带 paths）──
+          currentBatch.artifacts.push(block.path);
         }
       }
     }

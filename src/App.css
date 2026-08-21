@@ -83,9 +83,11 @@ body {
 
 .semi-typography-paragraph {
   white-space: pre-wrap;
+  word-break: break-all;
 }
 
-.semi-ai-chat-dialogue-content-bubble, .semi-ai-chat-dialogue-content-userBubble {
+.semi-ai-chat-dialogue-content-bubble,
+.semi-ai-chat-dialogue-content-userBubble {
   width: 100%;
 }
 
@@ -101,37 +103,52 @@ body {
 
 
 .f-card-box {
-    box-shadow: var(--semi-shadow-elevated);
-    background: var(--semi-color-bg-0);
+  box-shadow: var(--semi-shadow-elevated);
+  background: var(--semi-color-bg-0);
 }
 
 
-.semi-markdownRender{
-  h1{
+.semi-ai-chat-dialogue-wrapper .semi-ai-chat-dialogue-container {
+  max-width: 100%;
+}
+
+.semi-ai-chat-dialogue-inner {
+  max-width: calc(100% - 48px);
+}
+
+
+.semi-markdownRender {
+  h1 {
     font-size: 24px !important;
     color: rgba(var(--semi-pink-3), 1);
   }
-  h2{
+
+  h2 {
     font-size: 22px !important;
     color: rgba(var(--semi-indigo-3), 1);
   }
-  h3{
+
+  h3 {
     font-size: 18px !important;
     color: rgba(var(--semi-purple-3), 1);
   }
-  h4{
+
+  h4 {
     font-size: 16px !important;
     color: rgba(var(--semi-cyan-3), 1);
   }
-  h5{
+
+  h5 {
     font-size: 16px !important;
     color: rgba(var(--semi-amber-3), 1);
   }
-  h6{
+
+  h6 {
     font-size: 16px !important;
     color: rgba(var(--semi-light-green-3), 1);
   }
-  strong{
+
+  strong {
     padding: 0 4px;
     border-radius: 4px;
     background-color: rgba(var(--semi-blue-0), 1);

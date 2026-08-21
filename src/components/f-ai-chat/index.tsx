@@ -3,7 +3,7 @@
 // 组装 useAgUiChat hook + Semi AIChatDialogue/AIChatInput + 默认 renderers + props 透传，
 // 输出一个配置即用的完整对话组件。
 import React, { useMemo, useCallback } from 'react';
-import { AIChatDialogue, AIChatInput, Empty } from '@douyinfe/semi-ui';
+import { AIChatDialogue, AIChatInput } from '@douyinfe/semi-ui';
 import type { DialogueContentItemRendererMap } from '@douyinfe/semi-ui/lib/es/aiChatDialogue/interface';
 import type { MessageContent } from '@douyinfe/semi-ui/lib/es/aiChatInput/interface';
 
@@ -16,7 +16,9 @@ import { useAuthStore } from '@/stores/auth';
 import ToolCallRenderer from './renderers/tool-call-renderer';
 import ReasoningRenderer from './renderers/reasoning-renderer';
 import StepRenderer from './renderers/step-renderer';
+import ArtifactRenderer from './renderers/artifact-renderer';
 import AskUserCard from './renderers/ask-user-card';
+import { NewConversationEmpty } from '../f-empty';
 
 // ════════════════════════════════════════════
 // 默认 renderers（简陋版，包装为 (props) => ReactNode）
@@ -25,6 +27,7 @@ import AskUserCard from './renderers/ask-user-card';
 const DEFAULT_RENDERERS: AgUiRendererOverrides = {
   toolCall: (props) => <ToolCallRenderer {...props} />,
   reasoning: (props) => <ReasoningRenderer {...props} />,
+  artifact: (props) => <ArtifactRenderer {...props} />,
   step: (props) => <StepRenderer {...props} />,
 };
 
@@ -87,6 +90,16 @@ function buildContentItemRenderer(
         isStreaming: message?.status === 'in_progress',
         count: extractReasoningCount(item),
       });
+  }
+  // ── artifact → ArtifactRenderer（产物文件展示，同 batch 聚合为 paths 列表）──
+  if (renderers.artifact) {
+    map['artifact'] = (item) => {
+      const artifact = item as { type?: string; paths?: unknown };
+      const paths = Array.isArray(artifact.paths)
+        ? artifact.paths.filter((p): p is string => typeof p === 'string')
+        : [];
+      return renderers.artifact!({ paths });
+    };
   }
   // ── ask_user → AskUserCard（ADR-005 §5）──
   map['ask_user'] = (item) => {
@@ -227,7 +240,7 @@ const FAiChat: React.FC<FAiChatProps> = (props) => {
             renderDialogueContentItem={dialogueContentItemRenderer}
           />
         ) : (
-          emptyState ?? <Empty description="开始对话" />
+          emptyState ?? <NewConversationEmpty />
         )}
       </div>
 
@@ -245,19 +258,19 @@ const FAiChat: React.FC<FAiChatProps> = (props) => {
 
       {/* 输入区（generating 时显示 loading 卡片替代输入框） */}
       <AIChatInput
-          style={{ maxHeight: '15vh',border: 'none', borderRadius: 12 }}
-          className="f-card-box"
-          generating={inputLocked}
-          placeholder={placeholder}
-          onMessageSend={(content) => {
-            const text = extractTextFromContent(content);
-            if (text) {
-              void sendMessage(text);
-            }
-          }}
-          onStopGenerate={stopGenerate}
-          {...inputProps}
-        />
+        style={{ maxHeight: '15vh', border: 'none', borderRadius: 12 }}
+        className="f-card-box"
+        generating={inputLocked}
+        placeholder={placeholder}
+        onMessageSend={(content) => {
+          const text = extractTextFromContent(content);
+          if (text) {
+            void sendMessage(text);
+          }
+        }}
+        onStopGenerate={stopGenerate}
+        {...inputProps}
+      />
     </div>
   );
 };

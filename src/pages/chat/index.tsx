@@ -16,6 +16,7 @@ import { adaptMessages } from './adapt-messages';
 import {
     IconComment, IconDelete, IconEdit, IconHistory, IconMinusCircle, IconPlus, IconSpin, IconUploadError,
 } from '@douyinfe/semi-icons';
+import { NewConversationEmpty } from '@/components/f-empty';
 
 const ChatPage: React.FC = () => {
     // ── chat store ──
@@ -281,7 +282,7 @@ const ChatPage: React.FC = () => {
                     />
                 ) : (
                     <div className={styles.center}>
-                        {loadingMessages ? <Spin /> : <Empty description="开始对话" />}
+                        {loadingMessages ? <Spin /> : <NewConversationEmpty />}
                     </div>
                 )}
             </FCard>

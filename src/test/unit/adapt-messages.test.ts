@@ -297,4 +297,25 @@ describe('adaptMessages', () => {
     const items = result[1].content as Array<{ type: string; count?: number }>;
     expect(items.map((i) => i.type)).toEqual(['reasoning', 'tool_call_group', 'message']);
   });
+
+  it('artifact 块 → 同 batch 聚合为一个 type=artifact ContentItem（paths 数组，展示在 message 之后）', () => {
+    const records = [
+      makeRecord(
+        'm1',
+        'assistant',
+        [
+          { type: 'text', text: '以下是生成的教程。' },
+          { type: 'artifact', path: 'bubble-sort-tutorial.html' },
+          { type: 'artifact', path: 'bubble-sort.css' },
+        ],
+        { batch: 1 },
+      ),
+    ];
+    const result = adaptMessages(records);
+    expect(result).toHaveLength(1);
+    const items = result[0].content as Array<{ type: string; paths?: string[] }>;
+    // 多个 artifact 聚合为一条，paths 收集全部
+    expect(items.map((i) => i.type)).toEqual(['message', 'artifact']);
+    expect(items[1].paths).toEqual(['bubble-sort-tutorial.html', 'bubble-sort.css']);
+  });
 });

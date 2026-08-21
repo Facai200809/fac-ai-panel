@@ -57,14 +57,15 @@ const useChatStore = create<ChatState>()((set, get) => ({
   async loadConversations() {
     set({ loadingConversations: true });
     try {
+      // 2026-08-21: 进入页面默认开启新会话，不再默认选中首个会话
       const result: PaginatedResult<Conversation> = await chatService.listConversations();
       const conversations = result.items;
-      const firstId = conversations[0]?.id ?? null;
-      set({ conversations, activeConversationId: firstId, chatKey: firstId, messages: [] });
+      // const firstId = conversations[0]?.id ?? null;
+      set({ conversations, messages: [] });
       // 默认选中首个会话时加载其历史消息
-      if (firstId) {
-        await get().selectConversation(firstId);
-      }
+      // if (firstId) {
+      //   await get().selectConversation(firstId);
+      // }
     } finally {
       set({ loadingConversations: false });
     }

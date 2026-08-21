@@ -44,6 +44,12 @@ interface ReasoningRenderProps {
   count?: number;
 }
 
+/** 产物渲染 props */
+interface ArtifactRenderProps {
+  /** 产物路径列表（同 batch 聚合） */
+  paths: string[];
+}
+
 /** 步骤渲染 props */
 interface StepRenderProps {
   stepName: string;
@@ -56,6 +62,8 @@ interface AgUiRendererOverrides {
   toolCall?: (props: ToolCallMessageGroup) => React.ReactNode;
   /** 思考块渲染（默认用 ReasoningRenderer） */
   reasoning?: (props: ReasoningRenderProps) => React.ReactNode;
+  /** 产物渲染（默认用 ArtifactRenderer） */
+  artifact?: (props: ArtifactRenderProps) => React.ReactNode;
   /** 步骤渲染（默认用 StepRenderer） */
   step?: (props: StepRenderProps) => React.ReactNode;
 }
@@ -182,6 +190,7 @@ export type {
   DialoguePassthroughProps,
   InputPassthroughProps,
   ReasoningRenderProps,
+  ArtifactRenderProps,
   StepRenderProps,
   AgUiRendererOverrides,
   AskUserCardProps,

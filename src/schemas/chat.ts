@@ -67,8 +67,15 @@ interface ReasoningBlock {
   reasoning: string;
 }
 
+/** 产物内容块（后端落库的记录载体，如生成的教程/文件） */
+interface ArtifactBlock {
+  type: 'artifact';
+  /** 产物路径（如 "bubble-sort-tutorial.html"） */
+  path: string;
+}
+
 /** 消息内容块（判别联合，type 为判别字段） */
-type ContentBlock = TextBlock | ToolUseBlock | ToolResultBlock | ReasoningBlock;
+type ContentBlock = TextBlock | ToolUseBlock | ToolResultBlock | ReasoningBlock | ArtifactBlock;
 
 // ════════════════════════════════════════════
 // 历史消息记录（对应 openapi MessageRecord，后端 /message/list 返回）
@@ -267,6 +274,7 @@ export type {
   ToolUseBlock,
   ToolResultBlock,
   ReasoningBlock,
+  ArtifactBlock,
   ContentBlock,
   MessageRecord,
   Conversation,

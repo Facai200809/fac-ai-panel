@@ -190,7 +190,7 @@ function withAggregatedReasoningRounds(
 }
 
 // ════════════════════════════════════════════
-// ContentItem 展示顺序（reasoning → tool_call_group → ask_user → message）
+// ContentItem 展示顺序（reasoning → tool_call_group → ask_user → message → artifact）
 // ════════════════════════════════════════════
 
 /** ContentItem 展示顺序权重（小者在前），未登记类型排最后 */
@@ -199,11 +199,12 @@ const CONTENT_ITEM_ORDER: Record<string, number> = {
   tool_call_group: 1,
   ask_user: 2,
   message: 3,
+  artifact: 4,
 };
 
 /**
  * 按展示顺序稳定排序助手消息 content：
- * reasoning（思考）→ tool_call_group（工具调用）→ ask_user（问答卡片）→ message（文本）。
+ * reasoning（思考）→ tool_call_group（工具调用）→ ask_user（问答卡片）→ message（文本）→ artifact（产物）。
  * 同类型项保持原有相对顺序。历史适配与运行时流式两条通道共用。
  * 约束为 type 可选：Semi ContentItem 联合中 InputMessage 的 type 为 string | undefined。
  */
