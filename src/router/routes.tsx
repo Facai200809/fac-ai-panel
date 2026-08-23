@@ -7,10 +7,12 @@ import ChatPage from '@/pages/chat';
 import AgentPage from '@/pages/agent';
 import SkillPage from '@/pages/skill';
 import McpPage from '@/pages/mcp';
+import TenantPage from '@/pages/tenant';
 import UserPage from '@/pages/user';
 import SettingsPage from '@/pages/settings';
 import LoginRoute from './LoginRoute';
 import RequireAuth from './RequireAuth';
+import RequireRole from './RequireRole';
 
 const routes: RouteObject[] = [
   {
@@ -30,7 +32,22 @@ const routes: RouteObject[] = [
       { path: 'agent', element: <AgentPage /> },
       { path: 'skill', element: <SkillPage /> },
       { path: 'mcp', element: <McpPage /> },
-      { path: 'user', element: <UserPage /> },
+      {
+        path: 'tenant',
+        element: (
+          <RequireRole roles={['super_admin']}>
+            <TenantPage />
+          </RequireRole>
+        ),
+      },
+      {
+        path: 'user',
+        element: (
+          <RequireRole roles={['super_admin', 'tenant_admin']}>
+            <UserPage />
+          </RequireRole>
+        ),
+      },
       { path: 'settings', element: <SettingsPage /> },
     ],
   },

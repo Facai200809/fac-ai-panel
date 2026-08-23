@@ -16,6 +16,8 @@
 | [f-ai-chat.md](./f-ai-chat.md) | `components/f-ai-chat/`、`schemas/agent.ts` | Semi-UI × ag-ui 协议封装组件 FAiChat 的职责/事件映射（防御式增量模型）/分层/边界 |
 | [mcp.md](./mcp.md) | `schemas/mcp.ts`、`apis/mcp.ts`、`services/mcp.ts`、`pages/mcp/` | MCP server 管理的确定性行为（对齐 openapi：create/list/get/delete + 启停 + 重新握手） |
 | [skill.md](./skill.md) | `schemas/skill.ts`、`apis/skill.ts`、`services/skill.ts`、`pages/skill/` | Skill 自身管理的确定性行为（对齐 openapi：list/get/delete，无 create/enable） |
+| [tenant.md](./tenant.md) | `schemas/tenant.ts`、`apis/tenant.ts`、`services/tenant.ts`、`pages/tenant/` | 租户管理的确定性行为（对齐 openapi：create/list/get/update/delete；仅 super_admin） |
+| [user.md](./user.md) | `schemas/user.ts`、`apis/user.ts`、`services/user.ts`、`pages/user/` | 用户管理的确定性行为（对齐 openapi：create/list/get/update/delete + 改密；admin 门槛） |
 
 ## 契约优先级
 

@@ -2,13 +2,25 @@ import React from 'react';
 import { Button, Divider, Space, Tooltip, Typography } from '@douyinfe/semi-ui';
 import { Outlet, useNavigate } from 'react-router-dom';
 import { PAGE_ITEMS, OPERATION_ITEMS } from './menu';
+import type { MenuItem } from './menu';
+import { useAuthStore } from '@/stores/auth';
+import type { UserRole } from '@/schemas/user';
 import styles from './index.module.less';
 import RectLogoSVG from '@/assets/svgs/black-rect-logo.svg';
 import FullLogoSVG from '@/assets/svgs/white-full-logo.svg';
 
+/** 按当前角色过滤菜单：roles 缺省 → 可视；限定 → 命中才可见（role 为 null 时限定项隐藏） */
+function visibleItems(items: MenuItem[], role: string | null): MenuItem[] {
+  return items.filter((it) => !it.roles || (role !== null && it.roles.includes(role as UserRole)));
+}
+
 const LayoutPage: React.FC = () => {
 
     const navigate = useNavigate();
+    // 角色只从 auth store 的 user.role 读取，不解析 JWT（权限指南二）；随登录态变化驱动菜单重渲染
+    const role = useAuthStore((s) => s.user?.role ?? null);
+    const pageItems = visibleItems(PAGE_ITEMS, role);
+    const operationItems = visibleItems(OPERATION_ITEMS, role);
 
     return (
         <div className={styles.container}>
@@ -17,7 +29,7 @@ const LayoutPage: React.FC = () => {
                     <img src={RectLogoSVG} alt="logo" />
                     <Divider />
                     <Space vertical={true} spacing={16}>
-                    {PAGE_ITEMS.map((item) => (
+                    {pageItems.map((item) => (
                         <Tooltip key={item.itemKey} content={item.text} position='right'>
                             <Button
                                 theme='borderless'
@@ -30,7 +42,7 @@ const LayoutPage: React.FC = () => {
                 </Space>
                 <Space vertical={true}>
                     <Divider />
-                    {OPERATION_ITEMS.map((item) => (
+                    {operationItems.map((item) => (
                         <Tooltip key={item.itemKey} content={item.text} position='right'>
                             <Button
                                 theme='borderless'

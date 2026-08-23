@@ -1,0 +1,28 @@
+@import '@/assets/style/mixin.less';
+
+.container {
+    .full();
+    .grid-box(auto 1fr, 1fr, var(--spacing-medium), 0);
+}
+
+.header {
+    .f-card();
+    .grid-child-row(1, 2);
+    width: 100%;
+    .flex-row-space();
+    padding: 8px 16px;
+}
+
+.content {
+    .grid-child-row(2, 3);
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-small);
+}
+
+.list-container {
+    .f-card();
+    padding: 16px;
+    .full();
+}
