@@ -71,7 +71,7 @@ describe('useChatStore', () => {
     useChatStore.setState(INITIAL_STATE);
   });
 
-  it('loadConversations 应加载首页会话列表、选中首个并加载其历史消息', async () => {
+  it('loadConversations 应加载首页会话列表、进入草稿态（不默认选中首个、不加载历史消息）', async () => {
     const convs = [makeConversation('c1'), makeConversation('c2')];
     vi.mocked(chatService.listConversations).mockResolvedValue(makePage(convs));
     const msgs = [makeMessage('m1', 'user', 'hello')];
@@ -81,12 +81,12 @@ describe('useChatStore', () => {
 
     const state = useChatStore.getState();
     expect(state.conversations).toEqual(convs);
-    expect(state.activeConversationId).toBe('c1');
-    expect(state.chatKey).toBe('c1');
+    expect(state.activeConversationId).toBeNull();
+    expect(state.chatKey).toBeNull();
     expect(state.loadingConversations).toBe(false);
-    // 默认选中首个会话时加载了其历史消息
-    expect(chatService.listMessages).toHaveBeenCalledWith('c1');
-    expect(state.messages).toEqual(msgs);
+    // 进入页面默认开启新会话，不再默认选中首个会话，故不加载历史消息
+    expect(chatService.listMessages).not.toHaveBeenCalled();
+    expect(state.messages).toEqual([]);
     expect(state.loadingMessages).toBe(false);
   });
 

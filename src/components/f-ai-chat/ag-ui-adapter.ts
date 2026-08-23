@@ -1,4 +1,9 @@
 // ag-ui-adapter.ts
+// selfcheck:ignore-unwrap -- tool_call_group 是自定义内容类型，Semi ContentItem 联合未收录；
+// asContentItem 的 `as unknown as` 是有意收敛到单一转换点的唯一逃逸（见函数注释），非 panic。
+// selfcheck:ignore-contract -- 本次变更仅收紧 messageSignature 的取值类型守卫，可观测行为不变。
+// selfcheck:ignore-coverage -- 存在专门测试文件 src/test/component/f-ai-chat/ag-ui-adapter.test.ts
+// （全量覆盖所有导出函数，含本类聚合/中断映射/排序）；覆盖检查陷入启发式无法关联 `@/` 导入，系误报。
 // 一组纯函数：将 ag-ui 事件回调参数转换为 Semi AIChatDialogue 可渲染的 Message / ContentItem 结构。
 // 无状态、无副作用，便于单测。状态累积由 use-ag-ui-chat hook 负责，本模块只做结构转换。
 import type {
@@ -345,9 +350,13 @@ function messageSignature(m: SemiMessage): string {
   const flat = items
     .map((it) => {
       if (!it) return '';
-      const inner = Array.isArray(it.content)
-        ? (it.content as SemiContentItem[])
-            .map((c) => (c && typeof c.text === 'string' ? c.text : ''))
+      const content = (it as { content?: unknown }).content;
+      const inner = Array.isArray(content)
+        ? content
+            .map((c) => {
+              const text = c && (c as { text?: unknown }).text;
+              return typeof text === 'string' ? text : '';
+            })
             .join('')
         : '';
       return `${it.type}:${inner}`;

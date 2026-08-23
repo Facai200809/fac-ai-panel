@@ -9,11 +9,15 @@ import {
   appendToolCallToGroup,
   withToolCallResultInGroup,
   buildReasoningContentItem,
+  withAggregatedReasoningRounds,
   appendContentItem,
   replaceLastContentItemOfType,
   withStatus,
   withSortedContent,
+  sortContentItems,
   generateMessageId,
+  interruptToAskUserMessage,
+  isAskUserInterrupt,
   findMessageWithContentItem,
   replaceContentItemById,
   mergeSyncedChats,
@@ -125,6 +129,82 @@ describe('ag-ui-adapter', () => {
     it('传入 messageId 时应携带该 id', () => {
       const item = buildReasoningContentItem('think', 'msg-xyz') as ReasoningContentItem & { id?: string };
       expect(item.id).toBe('msg-xyz');
+    });
+  });
+
+  describe('withAggregatedReasoningRounds', () => {
+    it('应将多轮 reasoning 合并为单条 reasoning 项并标注轮数，原有其他项原位保留', () => {
+      let msg = createAssistantPlaceholder();
+      msg = appendContentItem(msg, buildReasoningContentItem('第1轮'));
+      msg = appendContentItem(msg, buildTextContentItem('正文'));
+      msg = appendContentItem(msg, buildReasoningContentItem('第2轮'));
+
+      const agg = withAggregatedReasoningRounds(msg, [{ text: '第1轮' }, { text: '第2轮' }]) as {
+        content: { type: string; count?: number; content: { type: string; text: string }[] }[];
+      };
+      // 合并为单条 reasoning，count=2，且 message 保留
+      const reasons = agg.content.filter((c) => c.type === 'reasoning');
+      expect(reasons).toHaveLength(1);
+      expect(reasons[0].count).toBe(2);
+      expect(reasons[0].content).toEqual([
+        { type: 'output_text', text: '第1轮' },
+        { type: 'output_text', text: '第2轮' },
+      ]);
+      expect(agg.content.some((c) => c.type === 'message')).toBe(true);
+    });
+
+    it('rounds 为空时应剔除既有 reasoning 项', () => {
+      const msg = { ...createAssistantPlaceholder(), content: [buildReasoningContentItem('旧')] };
+      const cleared = withAggregatedReasoningRounds(msg, []) as { content: unknown[] };
+      expect(cleared.content).toHaveLength(0);
+    });
+  });
+
+  describe('interruptToAskUserMessage', () => {
+    it('应将 input_required interrupt 映射为 ask_user 消息（question 从 metadata 取）', () => {
+      const msg = interruptToAskUserMessage({
+        id: 'int-1',
+        reason: 'input_required',
+        message: '兜底问题',
+        metadata: { question: '确认继续？', type: 'single_select', options: ['是', '否'] },
+      } as Parameters<typeof interruptToAskUserMessage>[0]);
+      expect(msg.type).toBe('ask_user');
+      expect(msg.args.question).toBe('确认继续？');
+      expect(msg.args.type).toBe('single_select');
+      expect(msg.args.options).toEqual(['是', '否']);
+    });
+
+    it('metadata 缺 type / options / question 时按字符串守卫取兜底', () => {
+      const msg = interruptToAskUserMessage({
+        id: 'int-2',
+        reason: 'input_required',
+        message: '兜底',
+        metadata: undefined,
+      } as Parameters<typeof interruptToAskUserMessage>[0]);
+      expect(msg.args.question).toBe('兜底');
+      expect(msg.args.type).toBeUndefined();
+      expect(msg.args.options).toBeUndefined();
+    });
+  });
+
+  describe('isAskUserInterrupt', () => {
+    it('reason=input_required 判定为真，其余为假', () => {
+      expect(isAskUserInterrupt({ reason: 'input_required' } as Parameters<typeof isAskUserInterrupt>[0])).toBe(true);
+      expect(isAskUserInterrupt({ reason: 'tool_call' } as Parameters<typeof isAskUserInterrupt>[0])).toBe(false);
+    });
+  });
+
+  describe('sortContentItems', () => {
+    it('未知类型排在已知类型之后，且同类型保持相对顺序（稳定排序）', () => {
+      const src = [
+        { type: 'X', v: 1 },
+        { type: 'message', v: 2 },
+        { type: 'X', v: 3 },
+        { type: 'reasoning', v: 4 },
+      ];
+      const sorted = sortContentItems(src).map((c) => c.v);
+      // reasoning → message → 两个 X（保持相对顺序 1、3）
+      expect(sorted).toEqual([4, 2, 1, 3]);
     });
   });
 

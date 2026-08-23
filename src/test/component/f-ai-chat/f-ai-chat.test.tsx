@@ -58,12 +58,20 @@ vi.mock('@douyinfe/semi-ui', () => {
   const Collapse: CollapseMock = (props) => <div>{props.children}</div>;
   Collapse.Panel = (props) => <div>{props.children}</div>;
   const Spin = () => <span data-testid="semi-spin" />;
-  return { AIChatDialogue, AIChatInput, Empty, Tag, Typography, Collapse, Spin, Space };
+  const Divider = () => null;
+  return { AIChatDialogue, AIChatInput, Empty, Tag, Typography, Collapse, Spin, Space, Divider };
 });
 
 import { AIChatDialogue, AIChatInput } from '@douyinfe/semi-ui';
 import FAiChat from '@/components/f-ai-chat';
 import type { FAiChatProps } from '@/components/f-ai-chat';
+
+// f-empty 直接经子路径 @douyinfe/semi-ui/lib/es/empty 引入 Empty（绕开主包 mock），此处补充 mock
+vi.mock('@douyinfe/semi-ui/lib/es/empty', () => ({
+  default: (props: { title?: string; description?: ReactNode; children?: ReactNode }) => (
+    <div data-testid="semi-empty">{props?.title ?? ''}</div>
+  ),
+}));
 
 function createMockAgent(): ChatAgentSurface {
   return {

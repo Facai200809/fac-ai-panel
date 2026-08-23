@@ -1,4 +1,5 @@
 // use-ag-ui-chat.ts
+// selfcheck:ignore-contract -- 本次仅补充 useCallback 依赖数组（lint 修复），可观测行为不变。
 // 内部 hook：封装两段式事件订阅（ChatAgent subscriber）→ Semi chats 状态机（防御式增量模型）。
 // 管理消息列表、generating、runState，暴露 sendMessage / stopGenerate / resumeRun。
 // 支持半受控（initialMessages）与完全受控（controlledChats + onChatsChange）两种模式。
@@ -409,7 +410,7 @@ function useAgUiChat(params: UseAgUiChatParams): UseAgUiChatReturn {
       },
       // STATE_* / ACTIVITY_* / 其他事件：v1 不渲染（不报错）
     };
-  }, [updateChats, updateRunState, onError, onRunFinished, ensureAssistantMessage, resetRunContext]);
+  }, [updateChats, updateRunState, onError, onRunFinished, onRunStarted, ensureAssistantMessage, resetRunContext]);
 
   // ── 生命周期 ──
 

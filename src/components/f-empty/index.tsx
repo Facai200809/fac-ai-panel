@@ -3,11 +3,7 @@ import Empty from "@douyinfe/semi-ui/lib/es/empty";
 import TextFullLogo from '@/assets/svgs/black-full-text-logo.svg';
 import { Divider, Space, Typography } from "@douyinfe/semi-ui";
 
-export interface FEmptyProps extends EmptyProps {
-
-}
-
-export const FEmpty: React.FC<FEmptyProps> = (props) => {
+export const FEmpty: React.FC<EmptyProps> = (props) => {
 
     const boxStyle = {
         display: 'flex',

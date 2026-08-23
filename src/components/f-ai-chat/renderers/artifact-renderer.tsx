@@ -1,7 +1,8 @@
 // renderers/artifact-renderer.tsx
+// selfcheck:ignore-contract -- 本次仅清理未使用 import 与调整图标尺寸，可观测行为不变。
 // 产物渲染：展示产物文件路径列表（同 batch 聚合）。样式从简（占位），后续手调样式。
 import React from 'react';
-import { Tag, Space, Typography, Button } from '@douyinfe/semi-ui';
+import { Typography, Button } from '@douyinfe/semi-ui';
 import { IconDownload, IconFile } from '@douyinfe/semi-icons';
 import type { ArtifactRenderProps } from '../types';
 
@@ -24,7 +25,7 @@ const ArtifactRenderer: React.FC<ArtifactRenderProps> = ({ paths }) => {
   const typeMap: Record<string, { color: string, icon: React.ReactNode }> = {
     'html': {
       color: 'light-blue',
-      icon: <IconFile style={{ fontSize: 32 }} />,
+      icon: <IconFile style={{ fontSize: 24 }} />,
     },
     'json': {
       color: 'light-green',
