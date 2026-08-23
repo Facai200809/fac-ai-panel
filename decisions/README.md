@@ -14,6 +14,7 @@
 | 006 | [chat 传输拆分与 @ag-ui/client 移除](./006-chat-transport-split.md) | Accepted | 2026-08-14 | GET 建 SSE 通道 + POST 仅发送，自建 agent（类型自建） |
 | 007 | [MCP server 管理接入](./007-mcp-management.md) | Accepted | 2026-08-22 | MCP 自身 create/list/get/delete 接入，agent 绑定另建 ADR |
 | 008 | [Skill 自己的管理接入](./008-skill-management.md) | Accepted | 2026-08-22 | Skill 自身 list/get/delete 接入，agent 绑定另建 ADR |
+| 009 | [Agent 自身管理接入](./009-agent-management.md) | Accepted | 2026-08-22 | Agent 全 CRUD(list/get/create/update/delete)+启停，装配绑定后续 |
 
 ## 状态约定
 

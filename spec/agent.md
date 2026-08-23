@@ -1,0 +1,86 @@
+# Agent 管理行为契约
+
+> 本契约描述 agent 管理领域（`schemas/agent-management.ts`、`apis/agent.ts`、`services/agent.ts`、`pages/agent/`）对外暴露的确定性行为。
+> 决策依据见 [decisions/009-agent-management.md](../decisions/009-agent-management.md)。
+> 接口对齐真实后端 openapi（`docs/external/openapi.yaml`）：创建 `POST /agent/create`、分页 `GET /agent/list`、查单条 `GET /agent/{id}`、编辑 `PUT /agent/{id}`、删除 `DELETE /agent/{id}`。
+
+## 模块职责
+
+- **schemas/agent-management.ts**：agent 管理领域纯类型（`AgentApiDTO` / `CreateAgentRequest` / `UpdateAgentRequest`），无逻辑无副作用；字段命名遵循后端 `snake_case` 约定。文件独立为 `agent-management.ts`——`schemas/agent.ts` 已被 AG-UI 传输表面契约占用（映射 `spec/f-ai-chat.md`）。
+- **apis/agent.ts**：agent 接口路径声明（`POST /agent/create`、`GET /agent/list`、`GET /agent/{id}`、`PUT /agent/{id}`、`DELETE /agent/{id}`），入参 / 返回引用 schemas；经统一 axios 实例（`apis/base.ts`），后端裸返回。**不含装配绑定/解绑**。
+- **services/agent.ts**：业务编排层，透传 apis；错误 `throw new Error` 上抛；**不持有状态**。
+- **pages/agent/index.tsx**：Agent 管理页，Semi 网格卡片 / `Table` 列表双视图 + 新增/编辑 `Modal`+`Form` + `Descriptions` 详情弹窗 + `Modal.confirm` 删除二次确认 + 编辑态 `Switch` 启停；数据经 `agentService`（pages 不直接依赖 apis）。
+
+## 对外导出（契约标识符）
+
+### schemas
+
+- `AgentApiDTO`（interface：`id` / `tenant_id` / `owner_user_id` / `name` / `description` / `system_prompt` / `model` / `max_turns` / `max_cost_usd` / `enabled`）
+- `CreateAgentRequest`（interface：`name` / `description` / `system_prompt` / `model` 必填，`max_turns?` / `max_cost_usd?` 可选）
+- `UpdateAgentRequest`（interface：`description?` / `enabled?` / `max_cost_usd?` / `max_turns?` / `model?` / `name?` / `system_prompt?` 全部可空）
+
+### apis
+
+- `agentApi.list(params?: AgentListParams)` → `PaginatedResult<AgentApiDTO>`（`items` 非数组时降级为空数组）
+- `agentApi.getById(id: string)` → `AgentApiDTO`
+- `agentApi.create(payload: CreateAgentRequest)` → `AgentApiDTO`
+- `agentApi.update(id: string, payload: UpdateAgentRequest)` → `AgentApiDTO`
+- `agentApi.remove(id: string)` → `AgentApiDTO`（返回被删对象）
+
+### services
+
+- `agentService.list / getById / create / update / remove`（透传 `agentApi`；**不**持有状态）
+
+### pages
+
+- `AgentPage`（`React.FC`）：网格 / 列表双视图 + 新增 / 编辑 + 详情 + 删除 + 启停（编辑态 Switch）；数据经 `agentService`。
+
+## 关键行为约定
+
+### 范围边界
+
+- **MUST** 提供完整 CRUD（list / getById / create / update / remove）：openapi 对 agent 有 create / update 端点，前端据实做新增 / 编辑 / 启停。
+- **MUST NOT** 提供 mcp/skill 装配绑定 / 解绑操作：openapi 无「已绑定查询」端点，`AgentMeta` 亦无绑定列表，「解绑」无可枚举数据源（ADR-009 §1）。
+- **MUST NOT** 提供独立 enable / disable 端点：agent 无 `/enable|disable`，启停经 `UpdateAgentRequest.enabled` 提交。
+
+### 类型约定
+
+- **MUST** `AgentApiDTO.id` 用 `string`（openapi 虽声明 int64，但项目既有约定统一为雪花 ID 十进制字符串，见决策 009 理由#4）。
+- **MUST** `tenant_id` / `owner_user_id` / `max_turns` / `max_cost_usd` 保持 `number`（openapi int64/int32 / double）。
+- **MUST NOT** `AgentApiDTO` 含 `created_at` / `updated_at`：openapi `AgentMeta` 不含时间戳字段（区别于 skill / mcp 契约）。
+
+### 列表与分页
+
+- **MUST** `apis/agent.ts` 的 `list` 沿用 `PaginatedResult` 守卫（`items` 非数组降级为空数组），对齐 `skill.ts` / `mcp.ts` 模式。
+- **MUST** 页码从 1 开始（与项目既有约定一致）。
+
+### 分层
+
+- **MUST** 依赖方向：`schemas/agent-management.ts`（叶子）← `apis/agent.ts` ← `services/agent.ts` ← `pages/agent/`。
+- **MUST NOT** pages 直接依赖 apis（legal 依赖方向仅 `pages → components/services/stores/schemas`）。
+- **MUST NOT** schemas import 任何上层（含 Semi-UI）。
+
+### 页面交互
+
+- **MUST** 新增 / 编辑共用 `Modal + Form`：`name` / `model` / `description` / `system_prompt` 必填，`max_turns` / `max_cost_usd` 数字输入（0 = 无限制）。
+- **MUST** 新增不提交 `enabled`（openapi `CreateAgentRequest` 无 enabled 字段）；编辑态才渲染 `Switch` 并经 `update` 提交启停。
+- **MUST** `enabled` 在列表 / 卡片侧只读 `Tag` 展示（避免高频整行 PUT）。
+- **MUST** 删除需 `Modal.confirm` 二次确认，成功后 `loadList()` 刷新以对齐服务端权威状态；失败 `Toast.error` 不刷新。
+- **MUST** 详情弹窗用 `Descriptions`：先用列表数据即时展示，再 `getById` 异步覆盖为权威详情（失败仅 `Toast.error`，保留已展示数据）。
+- **MUST NOT** 详情弹窗展示时间戳字段（后端契约无）。
+
+### 空态
+
+- **MUST** 列表为空且非加载中时展示 `FEmpty`，避免加载闪烁。
+
+## 边界条件
+
+- **列表为空 / 后端返回脏分页**：`items` 非数组时降级空数组，不崩溃。
+- **删除后当前页删空**：删除成功后刷新当前页（`loadList()`），不追求回退上一页（首版简化）。
+- **类型收窄**：禁止 `as any` / `as unknown as` / `@ts-ignore`。
+
+## 未覆盖（留待后续）
+
+- **agent-mcp / agent-skill 装配绑定 / 解绑**（`/agent/{id}/mcp/{server_id}`、`/agent/{id}/skill/{skill_id}`）：openapi 无「已绑定查询」端点，本期不含，留待后端补 query 接口后由后续 agent 装配域 ADR 承接。
+- **租户筛选**：页面保留筛选外壳，本期不联动数据（`/agent/list` 无按租户过滤出参，登录态暂缺租户上下文）。
+- **加载更多 / 无限滚动**：仅首屏首页 + 手动翻页。
