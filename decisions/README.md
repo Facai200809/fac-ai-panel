@@ -12,6 +12,8 @@
 | 004 | [用户认证体系（JWT）](./004-user-authentication-jwt.md) | Accepted | 2026-08-11 | localStorage + axios 拦截器 + auth-store + RequireAuth 守卫 |
 | 005 | [ask_user 中断交互与 resume](./005-ask-user-interrupt-resume.md) | Accepted | 2026-08-12 | RUN_FINISHED.interrupts 驱动问答卡片 + resume 恢复 + 状态锁定 |
 | 006 | [chat 传输拆分与 @ag-ui/client 移除](./006-chat-transport-split.md) | Accepted | 2026-08-14 | GET 建 SSE 通道 + POST 仅发送，自建 agent（类型自建） |
+| 007 | [MCP server 管理接入](./007-mcp-management.md) | Accepted | 2026-08-22 | MCP 自身 create/list/get/delete 接入，agent 绑定另建 ADR |
+| 008 | [Skill 自己的管理接入](./008-skill-management.md) | Accepted | 2026-08-22 | Skill 自身 list/get/delete 接入，agent 绑定另建 ADR |
 
 ## 状态约定
 
