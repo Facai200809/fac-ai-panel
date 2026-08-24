@@ -231,7 +231,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/AgentMeta'
+                $ref: '#/components/schemas/AgentDetail'
         '422':
           description: 参数反序列化失败
         '500':
@@ -276,132 +276,6 @@ paths:
       description: 删除 agent 定义（软删）
       parameters:
       - name: id
-        in: path
-        description: 路径参数
-        required: true
-        schema:
-          type: string
-      responses:
-        '200':
-          description: 成功
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/AgentMeta'
-        '422':
-          description: 参数反序列化失败
-        '500':
-          description: 内部错误
-      security:
-      - bearer_jwt: []
-      x-auth: jwt
-  /agent/{id}/mcp/{server_id}:
-    put:
-      tags:
-      - agent
-      description: 绑定 mcp server 到 agent（仅本租户，强拒 global）
-      parameters:
-      - name: id
-        in: path
-        description: 路径参数
-        required: true
-        schema:
-          type: string
-      - name: server_id
-        in: path
-        description: 路径参数
-        required: true
-        schema:
-          type: string
-      responses:
-        '200':
-          description: 成功
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/AgentMeta'
-        '422':
-          description: 参数反序列化失败
-        '500':
-          description: 内部错误
-      security:
-      - bearer_jwt: []
-      x-auth: jwt
-    delete:
-      tags:
-      - agent
-      description: 从 agent 解绑 mcp server
-      parameters:
-      - name: id
-        in: path
-        description: 路径参数
-        required: true
-        schema:
-          type: string
-      - name: server_id
-        in: path
-        description: 路径参数
-        required: true
-        schema:
-          type: string
-      responses:
-        '200':
-          description: 成功
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/AgentMeta'
-        '422':
-          description: 参数反序列化失败
-        '500':
-          description: 内部错误
-      security:
-      - bearer_jwt: []
-      x-auth: jwt
-  /agent/{id}/skill/{skill_id}:
-    put:
-      tags:
-      - agent
-      description: 绑定 skill 到 agent（可见性门槛判定）
-      parameters:
-      - name: id
-        in: path
-        description: 路径参数
-        required: true
-        schema:
-          type: string
-      - name: skill_id
-        in: path
-        description: 路径参数
-        required: true
-        schema:
-          type: string
-      responses:
-        '200':
-          description: 成功
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/AgentMeta'
-        '422':
-          description: 参数反序列化失败
-        '500':
-          description: 内部错误
-      security:
-      - bearer_jwt: []
-      x-auth: jwt
-    delete:
-      tags:
-      - agent
-      description: 从 agent 解绑 skill
-      parameters:
-      - name: id
-        in: path
-        description: 路径参数
-        required: true
-        schema:
-          type: string
-      - name: skill_id
         in: path
         description: 路径参数
         required: true
@@ -1744,6 +1618,31 @@ paths:
       security:
       - bearer_jwt: []
       x-auth: super_admin
+  /tenant/rebind-user:
+    post:
+      tags:
+      - tenant
+      description: 变更用户租户绑定（仅超级管理员）
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RebindUserRequest'
+        required: true
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '422':
+          description: 参数反序列化失败
+        '500':
+          description: 内部错误
+      security:
+      - bearer_jwt: []
+      x-auth: super_admin
   /tenant/{id}:
     get:
       tags:
@@ -2019,6 +1918,23 @@ components:
           format: int64
         user_id:
           type: string
+    AgentDetail:
+      allOf:
+      - $ref: '#/components/schemas/AgentMeta'
+      - type: object
+        required:
+        - skills
+        - mcps
+        properties:
+          mcps:
+            type: array
+            items:
+              $ref: '#/components/schemas/McpApiDTO'
+          skills:
+            type: array
+            items:
+              $ref: '#/components/schemas/SkillApiDTO'
+      description: Agent 详情响应：`AgentMeta` 字段平铺 + 完整绑定集（`SkillApiDTO` / `McpApiDTO`，含 tools 缓存）。
     AgentLog:
       type: object
       description: 智能体日志
@@ -2050,6 +1966,26 @@ components:
         updated_at:
           type: integer
           format: int64
+    AgentMcpBrief:
+      type: object
+      description: 绑定 MCP server 的轻量展示项（列表入口用，含雪花 ID 供解绑/详情定位）。
+      required:
+      - id
+      - name
+      - description
+      - endpoint
+      - enabled
+      properties:
+        description:
+          type: string
+        enabled:
+          type: boolean
+        endpoint:
+          type: string
+        id:
+          type: string
+        name:
+          type: string
     AgentMeta:
       type: object
       description: agent 定义元数据（管理/装配共用的契约 DTO）。
@@ -2070,8 +2006,7 @@ components:
         enabled:
           type: boolean
         id:
-          type: integer
-          format: int64
+          type: string
         max_cost_usd:
           type: number
           format: double
@@ -2086,15 +2021,30 @@ components:
         name:
           type: string
         owner_user_id:
-          type: integer
-          format: int64
+          type: string
           description: 个人 owner（ADR-031）：0 = 平台虚拟用户 0（系统保留）
         system_prompt:
           type: string
           description: custom_system_prompt（指导主体段，注入完整 system_prompt 最末段）
         tenant_id:
-          type: integer
-          format: int64
+          type: string
+    AgentSkillBrief:
+      type: object
+      description: 绑定 skill 的轻量展示项（列表入口用，含雪花 ID 供解绑/详情定位）。
+      required:
+      - id
+      - name
+      - description
+      - enabled
+      properties:
+        description:
+          type: string
+        enabled:
+          type: boolean
+        id:
+          type: string
+        name:
+          type: string
     AguiMessage:
       type: object
       description: AG-UI 消息（简化版，只需提取文本内容）
@@ -2578,8 +2528,7 @@ components:
         endpoint:
           type: string
         id:
-          type: integer
-          format: int64
+          type: string
         last_error:
           type:
           - string
@@ -2593,11 +2542,31 @@ components:
           type: string
         status:
           type: string
+        tools:
+          type:
+          - array
+          - 'null'
+          items:
+            $ref: '#/components/schemas/McpToolInfo'
+          description: 握手拉取的工具清单缓存（None = 尚未同步）
         transport:
           type: string
         updated_at:
           type: integer
           format: int64
+    McpToolInfo:
+      type: object
+      description: MCP 工具清单项（inspect 返回，也是 tools 缓存列的元素结构）
+      required:
+      - name
+      - description
+      properties:
+        description:
+          type: string
+        input_schema:
+          description: 参数 JSON Schema（tools/list 直通 inputSchema；无则为 NULL）
+        name:
+          type: string
     MemoryRecord:
       type: object
       description: |-
@@ -2749,6 +2718,22 @@ components:
           type: integer
           format: int64
           minimum: 0
+    RebindUserRequest:
+      type: object
+      description: |-
+        变更用户租户绑定请求（仅超级管理员，跨租户平台操作）。
+
+        仅修改 `tenant_id`，不涉及角色等其它字段（角色仍走 `PUT /user/{id}` 单独设置）。
+      required:
+      - user_id
+      - tenant_id
+      properties:
+        tenant_id:
+          type: integer
+          format: int64
+        user_id:
+          type: integer
+          format: int64
     ResumeEntry:
       type: object
       description: AG-UI 中断恢复条目（对应 RUN_FINISHED.outcome.interrupts 的 resume 回复）
@@ -2845,8 +2830,7 @@ components:
         enabled:
           type: boolean
         id:
-          type: integer
-          format: int64
+          type: string
         name:
           type: string
         source:

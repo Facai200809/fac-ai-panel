@@ -8,19 +8,23 @@ vi.mock('@/apis/agent', () => ({
     create: vi.fn(),
     update: vi.fn(),
     remove: vi.fn(),
+    bindMcp: vi.fn(),
+    unbindMcp: vi.fn(),
+    bindSkill: vi.fn(),
+    unbindSkill: vi.fn(),
   },
 }));
 
 import { agentService } from '@/services/agent';
 import { agentApi } from '@/apis/agent';
-import type { AgentApiDTO } from '@/schemas/agent-management';
+import type { AgentApiDTO, AgentDetail } from '@/schemas/agent-management';
 
 /** 构造符合 AgentApiDTO schema 的测试夹具（snake_case 必填字段齐全） */
 function makeAgentDto(id = '1'): AgentApiDTO {
   return {
     id,
-    tenant_id: 0,
-    owner_user_id: 0,
+    tenant_id: '0',
+    owner_user_id: '0',
     name: '客服助手',
     description: '处理客户咨询',
     system_prompt: '你是一名客服助手',
@@ -28,6 +32,15 @@ function makeAgentDto(id = '1'): AgentApiDTO {
     max_turns: 0,
     max_cost_usd: 0,
     enabled: true,
+  };
+}
+
+/** 构造符合 AgentDetail schema 的测试夹具（含绑定集） */
+function makeAgentDetail(id = '1'): AgentDetail {
+  return {
+    ...makeAgentDto(id),
+    mcps: [],
+    skills: [],
   };
 }
 
@@ -45,7 +58,7 @@ describe('agentService', () => {
   });
 
   it('getById 应透传 agentApi.getById(id)', async () => {
-    vi.mocked(agentApi.getById).mockResolvedValue(makeAgentDto('7'));
+    vi.mocked(agentApi.getById).mockResolvedValue(makeAgentDetail('7'));
 
     await agentService.getById('7');
 
@@ -81,5 +94,37 @@ describe('agentService', () => {
     await agentService.remove('9');
 
     expect(agentApi.remove).toHaveBeenCalledWith('9');
+  });
+
+  it('bindMcp 应透传 agentApi.bindMcp(agentId, serverId)', async () => {
+    vi.mocked(agentApi.bindMcp).mockResolvedValue(makeAgentDto('1'));
+
+    await agentService.bindMcp('1', 'm1');
+
+    expect(agentApi.bindMcp).toHaveBeenCalledWith('1', 'm1');
+  });
+
+  it('unbindMcp 应透传 agentApi.unbindMcp(agentId, serverId)', async () => {
+    vi.mocked(agentApi.unbindMcp).mockResolvedValue(makeAgentDto('1'));
+
+    await agentService.unbindMcp('1', 'm1');
+
+    expect(agentApi.unbindMcp).toHaveBeenCalledWith('1', 'm1');
+  });
+
+  it('bindSkill 应透传 agentApi.bindSkill(agentId, skillId)', async () => {
+    vi.mocked(agentApi.bindSkill).mockResolvedValue(makeAgentDto('1'));
+
+    await agentService.bindSkill('1', 's1');
+
+    expect(agentApi.bindSkill).toHaveBeenCalledWith('1', 's1');
+  });
+
+  it('unbindSkill 应透传 agentApi.unbindSkill(agentId, skillId)', async () => {
+    vi.mocked(agentApi.unbindSkill).mockResolvedValue(makeAgentDto('1'));
+
+    await agentService.unbindSkill('1', 's1');
+
+    expect(agentApi.unbindSkill).toHaveBeenCalledWith('1', 's1');
   });
 });
