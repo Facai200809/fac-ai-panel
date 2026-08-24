@@ -105,3 +105,4 @@ MAS 后端 openapi（`docs/external/openapi.yaml`）提供了租户（`/tenant/*
 | 日期 | 变更摘要 |
 |------|----------|
 | 2026-08-23 | 初次建档（Accepted）：租户管理（仅 super_admin）+ 用户管理（admin）两页 CRUD 接入；排除用户组 / 日志；按 role 控制入口 + 403 兜底；独立 schemas/tenant、schemas/user + apis/services；页面参考 mcp 管理页壳、采用列表为主单视图 |
+| 2026-08-24 | 增补：变更用户租户绑定（`POST /tenant/rebind-user`，`x-auth: super_admin`）——`schemas/tenant.ts` 新增 `RebindUserRequest`（`user_id`/`tenant_id`，仅改 `tenant_id`）；`apis/services/tenant` 新增 `rebindUser`；用户管理页操作列新增「调整租户」入口（仅 super_admin 可见）+ 弹窗（`tenantService.list` 拉取租户候选大页 + Select + 确认提交，成功刷新列表） |

@@ -14,6 +14,25 @@ vi.mock('@/services/user', () => ({
   },
 }));
 
+vi.mock('@/services/tenant', () => ({
+  tenantService: {
+    list: vi.fn(),
+    getById: vi.fn(),
+    create: vi.fn(),
+    update: vi.fn(),
+    remove: vi.fn(),
+    rebindUser: vi.fn(),
+  },
+}));
+
+/** 当前登录角色（super_admin 可见「调整租户」入口；测试内通过 mockRole.current 控制） */
+const { mockRole } = vi.hoisted(() => ({
+  mockRole: { current: 'super_admin' as string | null },
+}));
+vi.mock('@/stores/auth', () => ({
+  useAuthStore: (sel: any) => sel({ user: { role: mockRole.current } }),
+}));
+
 // 桩 Semi UI：仅覆盖 UserPage 用到的组件；Table 渲染 dataSource 行并触发各列 render。
 vi.mock('@douyinfe/semi-ui', () => {
   const Table = (props: any) => (
@@ -43,6 +62,19 @@ vi.mock('@douyinfe/semi-ui', () => {
   const Form: any = () => <form />;
   Form.Input = () => null;
   Form.Select = () => null;
+  const Select = (props: any) => (
+    <select
+      data-testid="rebind-tenant-select"
+      value={props.value ?? ''}
+      onChange={(e: any) => props.onChange?.(e.target.value)}
+    >
+      {(props.optionList ?? []).map((o: any) => (
+        <option key={o.value} value={o.value}>
+          {o.label}
+        </option>
+      ))}
+    </select>
+  );
   return {
     Table,
     Button,
@@ -53,6 +85,7 @@ vi.mock('@douyinfe/semi-ui', () => {
     Modal,
     Toast,
     Form,
+    Select,
   };
 });
 
@@ -72,8 +105,10 @@ vi.mock('@/components/f-status-tag', () => ({
 
 import UserPage from '@/pages/user';
 import { userService } from '@/services/user';
-import { Modal } from '@douyinfe/semi-ui';
+import { tenantService } from '@/services/tenant';
+import { Modal, Toast } from '@douyinfe/semi-ui';
 import type { UserApiDTO } from '@/schemas/user';
+import type { TenantApiDTO } from '@/schemas/tenant';
 
 function makeUserDto(id = '1'): UserApiDTO {
   return {
@@ -89,6 +124,26 @@ function makeUserDto(id = '1'): UserApiDTO {
     created_at: 1700000000,
     updated_at: 1700000000,
   };
+}
+
+function makeTenantDto(id = '10'): TenantApiDTO {
+  return {
+    id,
+    name: '租户A',
+    status: 'active',
+    created_at: 1700000000,
+    updated_at: 1700000000,
+  };
+}
+
+function mockTenantListResolved(items: TenantApiDTO[] = [makeTenantDto()]): void {
+  vi.mocked(tenantService.list).mockResolvedValue({
+    items,
+    total: items.length,
+    page: 1,
+    per_page: 10,
+    total_pages: 0,
+  });
 }
 
 function mockListResolved(items: UserApiDTO[] = [makeUserDto()]): void {
@@ -163,5 +218,63 @@ describe('UserPage', () => {
     );
     expect(screen.getByText('user')).toBeTruthy();
     expect(screen.getByText('active')).toBeTruthy();
+  });
+
+  it('super_admin 登录时操作列应展示「调整租户」按钮', async () => {
+    mockRole.current = 'super_admin';
+    mockListResolved();
+    render(<UserPage />);
+
+    await waitFor(() => expect(screen.getByText('调整租户')).toBeTruthy());
+  });
+
+  it('非 super_admin 登录时不应展示「调整租户」按钮', async () => {
+    mockRole.current = 'tenant_admin';
+    mockListResolved();
+    render(<UserPage />);
+
+    await waitFor(() => expect(userService.list).toHaveBeenCalled());
+    expect(screen.queryByText('调整租户')).toBeNull();
+  });
+
+  it('点击「调整租户」应打开弹窗并加载租户候选', async () => {
+    mockRole.current = 'super_admin';
+    mockListResolved();
+    mockTenantListResolved();
+    render(<UserPage />);
+
+    await waitFor(() => expect(screen.getByText('调整租户')).toBeTruthy());
+    fireEvent.click(screen.getByText('调整租户'));
+
+    await waitFor(() =>
+      expect(tenantService.list).toHaveBeenCalledWith({ page: 1, per_page: 100 }),
+    );
+    expect(screen.getByText('目标用户')).toBeTruthy();
+    expect(screen.getByText('当前租户 ID')).toBeTruthy();
+    expect(screen.getByText('租户A')).toBeTruthy();
+  });
+
+  it('选择目标租户并确定后应调用 rebindUser 且成功后刷新列表', async () => {
+    mockRole.current = 'super_admin';
+    mockListResolved();
+    mockTenantListResolved();
+    render(<UserPage />);
+
+    await waitFor(() => expect(screen.getByText('调整租户')).toBeTruthy());
+    fireEvent.click(screen.getByText('调整租户'));
+
+    await waitFor(() => expect(screen.getByTestId('rebind-tenant-select')).toBeTruthy());
+    fireEvent.change(screen.getByTestId('rebind-tenant-select'), {
+      target: { value: '10' },
+    });
+    fireEvent.click(screen.getByText('确定调整'));
+
+    await waitFor(() =>
+      expect(tenantService.rebindUser).toHaveBeenCalledWith({
+        user_id: '1',
+        tenant_id: '10',
+      }),
+    );
+    expect(Toast.success).toHaveBeenCalledWith('租户调整成功');
   });
 });

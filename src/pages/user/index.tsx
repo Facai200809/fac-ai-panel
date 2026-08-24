@@ -1,5 +1,5 @@
-// 用户管理页：分页列表 + 新增/编辑共用 Modal+Form + 删除二次确认 + 空态。
-// 数据经 userService（pages 不直接依赖 apis，见架构红线）。权限：super_admin + tenant_admin（路由/菜单层拦截）。
+// 用户管理页：分页列表 + 新增/编辑共用 Modal+Form + 删除二次确认 + 空态 + 调整租户（仅 super_admin）。
+// 数据经 userService / tenantService（pages 不直接依赖 apis，见架构红线）。权限：super_admin + tenant_admin（路由/菜单层拦截）。
 // 决策依据：ADR-010 §4、docs/plans/09 步骤 05。
 import React, { useCallback, useEffect, useState } from 'react';
 import {
@@ -7,6 +7,7 @@ import {
   Form,
   Modal,
   Pagination,
+  Select,
   Space,
   Table,
   Toast,
@@ -23,11 +24,16 @@ import type {
   CreateUserRequest,
   UpdateUserRequest,
 } from '@/schemas/user';
+import type { TenantApiDTO } from '@/schemas/tenant';
 import { userService } from '@/services/user';
+import { tenantService } from '@/services/tenant';
+import { useAuthStore } from '@/stores/auth';
 import FStatusTag from '@/components/f-status-tag';
 import { FEmpty } from '@/components/f-empty';
 
 const PER_PAGE = 10;
+/** 调整租户弹窗的租户候选拉取量：一次性取首页大页，满足多数场景（对齐「取首页分页」约定） */
+const TARGET_TENANT_PAGE_SIZE = 100;
 
 /** 角色取值 → Tag 文案/颜色（依赖 ROLE_LABELS 中文；未知回退原文） */
 function roleMapper(role: string): { text: string; color: 'red' | 'blue' | 'green' | 'grey' } {
@@ -80,6 +86,16 @@ const UserPage: React.FC = () => {
     record: null,
   });
   const [submitting, setSubmitting] = useState(false);
+  // 调整租户（跨租户平台操作，仅 super_admin）：弹窗状态 + 目标租户候选
+  const [rebind, setRebind] = useState<{ visible: boolean; record: UserApiDTO | null }>({
+    visible: false,
+    record: null,
+  });
+  const [tenantCandidates, setTenantCandidates] = useState<TenantApiDTO[]>([]);
+  const [selectedTenantId, setSelectedTenantId] = useState('');
+  const [rebindLoading, setRebindLoading] = useState(false);
+  const [rebindSubmitting, setRebindSubmitting] = useState(false);
+  const isSuperAdmin = useAuthStore((s) => s.user?.role === 'super_admin');
 
   const loadList = useCallback(
     async (targetPage?: number) => {
@@ -173,6 +189,38 @@ const UserPage: React.FC = () => {
     [loadList],
   );
 
+  /** 打开调整租户弹窗：拉取目标租户候选（首页大页）；失败则关弹窗并提示 */
+  const openRebind = useCallback(async (record: UserApiDTO) => {
+    setRebind({ visible: true, record });
+    setSelectedTenantId('');
+    setRebindLoading(true);
+    try {
+      const res = await tenantService.list({ page: 1, per_page: TARGET_TENANT_PAGE_SIZE });
+      setTenantCandidates(res.items);
+    } catch (err) {
+      Toast.error(err instanceof Error ? err.message : '加载租户列表失败');
+      setRebind({ visible: false, record: null });
+    } finally {
+      setRebindLoading(false);
+    }
+  }, []);
+
+  /** 确认调整：rebindUser 仅修改用户 tenant_id（不涉及角色等其它字段）；成功关闭弹窗并刷新列表 */
+  const confirmRebind = useCallback(async () => {
+    if (!rebind.record || !selectedTenantId) return;
+    setRebindSubmitting(true);
+    try {
+      await tenantService.rebindUser({ user_id: rebind.record.id, tenant_id: selectedTenantId });
+      Toast.success('租户调整成功');
+      setRebind({ visible: false, record: null });
+      await loadList();
+    } catch (err) {
+      Toast.error(err instanceof Error ? err.message : '调整失败');
+    } finally {
+      setRebindSubmitting(false);
+    }
+  }, [rebind.record, selectedTenantId, loadList]);
+
   const cols = [
     { title: '用户名', dataIndex: 'username', width: 160 },
     { title: '显示名', dataIndex: 'display_name', render: (_t: string, r: UserApiDTO) => r.display_name || '-' },
@@ -197,12 +245,17 @@ const UserPage: React.FC = () => {
     {
       title: '操作',
       dataIndex: 'op',
-      width: 140,
+      width: 200,
       render: (_text: string, record: UserApiDTO) => (
         <Space>
           <Button size="small" theme="borderless" onClick={() => openEdit(record)}>
             编辑
           </Button>
+          {isSuperAdmin && (
+            <Button size="small" theme="borderless" onClick={() => void openRebind(record)}>
+              调整租户
+            </Button>
+          )}
           <Button size="small" type="danger" theme="borderless" onClick={() => handleDelete(record)}>
             删除
           </Button>
@@ -310,6 +363,56 @@ const UserPage: React.FC = () => {
             </Button>
           </div>
         </Form>
+      </Modal>
+
+      {/* 调整租户弹窗（仅 super_admin 可见入口；跨租户平台操作，仅修改用户 tenant_id） */}
+      <Modal
+        title="调整租户"
+        visible={rebind.visible}
+        onCancel={() => setRebind({ visible: false, record: null })}
+        footer={null}
+        maskClosable={false}
+        width={520}
+      >
+        {rebind.record && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+            <div>
+              <div style={{ fontSize: 13, color: 'var(--semi-color-text-2)' }}>目标用户</div>
+              <div style={{ marginTop: 4 }}>{rebind.record.username}</div>
+            </div>
+            <div>
+              <div style={{ fontSize: 13, color: 'var(--semi-color-text-2)' }}>当前租户 ID</div>
+              <div style={{ marginTop: 4 }}>{rebind.record.tenant_id}</div>
+            </div>
+            <div>
+              <div style={{ fontSize: 13, color: 'var(--semi-color-text-2)', marginBottom: 4 }}>
+                目标租户
+              </div>
+              <Select
+                style={{ width: '100%' }}
+                placeholder="请选择目标租户"
+                loading={rebindLoading}
+                value={selectedTenantId || undefined}
+                onChange={(v) => setSelectedTenantId(v == null ? '' : String(v))}
+                optionList={tenantCandidates.map((t) => ({ value: t.id, label: t.name }))}
+              />
+            </div>
+            <div style={{ textAlign: 'right' }}>
+              <Button theme="borderless" onClick={() => setRebind({ visible: false, record: null })}>
+                取消
+              </Button>
+              <Button
+                theme="solid"
+                loading={rebindSubmitting}
+                disabled={!selectedTenantId}
+                onClick={() => void confirmRebind()}
+                style={{ marginLeft: 8 }}
+              >
+                确定调整
+              </Button>
+            </div>
+          </div>
+        )}
       </Modal>
     </div>
   );

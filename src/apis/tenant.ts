@@ -5,7 +5,9 @@ import type {
   TenantApiDTO,
   CreateTenantRequest,
   UpdateTenantRequest,
+  RebindUserRequest,
 } from '@/schemas/tenant';
+import type { UserApiDTO } from '@/schemas/user';
 import type { PaginatedResult } from '@/schemas/common';
 import { http } from './base';
 
@@ -13,6 +15,7 @@ const TENANT_PATHS = {
   list: '/tenant/list',
   create: '/tenant/create',
   one: (id: string) => `/tenant/${id}`,
+  rebindUser: '/tenant/rebind-user',
 } as const;
 
 /** 租户列表查询参数（openapi GET /tenant/list：page/per_page/status 过滤） */
@@ -63,6 +66,14 @@ const tenantApi = {
   /** 删除租户（openapi DELETE /tenant/{id}，返回被删对象；x-auth: super_admin） */
   remove(id: string): Promise<TenantApiDTO> {
     return http.delete<TenantApiDTO>(TENANT_PATHS.one(id)).then((r) => r.data);
+  },
+
+  /**
+   * 变更用户租户绑定（openapi POST /tenant/rebind-user，返回被变更用户；x-auth: super_admin）。
+   * 仅超级管理员跨租户平台操作；仅修改用户 tenant_id，不涉及角色等其它字段。
+   */
+  rebindUser(payload: RebindUserRequest): Promise<UserApiDTO> {
+    return http.post<UserApiDTO>(TENANT_PATHS.rebindUser, payload).then((r) => r.data);
   },
 };
 

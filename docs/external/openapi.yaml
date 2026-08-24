@@ -295,6 +295,218 @@ paths:
       security:
       - bearer_jwt: []
       x-auth: jwt
+  /agent/{id}/def:
+    get:
+      tags:
+      - agent
+      description: 装配只读视图（定义 + 绑定 skill/mcp 元数据）
+      parameters:
+      - name: id
+        in: path
+        description: 路径参数
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentDef'
+        '422':
+          description: 参数反序列化失败
+        '500':
+          description: 内部错误
+      security:
+      - bearer_jwt: []
+      x-auth: jwt
+  /agent/{id}/mcp/{server_id}:
+    put:
+      tags:
+      - agent
+      description: 绑定 mcp server（仅本租户，强拒 global）
+      parameters:
+      - name: id
+        in: path
+        description: 路径参数
+        required: true
+        schema:
+          type: string
+      - name: server_id
+        in: path
+        description: 路径参数
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentMeta'
+        '422':
+          description: 参数反序列化失败
+        '500':
+          description: 内部错误
+      security:
+      - bearer_jwt: []
+      x-auth: jwt
+    delete:
+      tags:
+      - agent
+      description: 从 agent 解绑 mcp server
+      parameters:
+      - name: id
+        in: path
+        description: 路径参数
+        required: true
+        schema:
+          type: string
+      - name: server_id
+        in: path
+        description: 路径参数
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentMeta'
+        '422':
+          description: 参数反序列化失败
+        '500':
+          description: 内部错误
+      security:
+      - bearer_jwt: []
+      x-auth: jwt
+  /agent/{id}/mcps:
+    get:
+      tags:
+      - agent
+      description: 查询 agent 绑定的 MCP server 列表（含 id，供前端展示/解绑）。绑定仅限本租户语义已在 bind 校验保证。
+      operationId: agent_list_mcps
+      parameters:
+      - name: id
+        in: path
+        description: Agent 定义 ID（雪花 ID 十进制）
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: 绑定的 MCP server 列表
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/McpApiDTO'
+        '401':
+          description: 未登录或无权操作此 agent
+        '404':
+          description: agent 不存在
+      security:
+      - bearer_jwt: []
+      x-auth: jwt
+  /agent/{id}/skill/{skill_id}:
+    put:
+      tags:
+      - agent
+      description: 绑定 skill 到 agent（可见性门槛判定）
+      parameters:
+      - name: id
+        in: path
+        description: 路径参数
+        required: true
+        schema:
+          type: string
+      - name: skill_id
+        in: path
+        description: 路径参数
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentMeta'
+        '422':
+          description: 参数反序列化失败
+        '500':
+          description: 内部错误
+      security:
+      - bearer_jwt: []
+      x-auth: jwt
+    delete:
+      tags:
+      - agent
+      description: 从 agent 解绑 skill（软删绑定行）
+      parameters:
+      - name: id
+        in: path
+        description: 路径参数
+        required: true
+        schema:
+          type: string
+      - name: skill_id
+        in: path
+        description: 路径参数
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentMeta'
+        '422':
+          description: 参数反序列化失败
+        '500':
+          description: 内部错误
+      security:
+      - bearer_jwt: []
+      x-auth: jwt
+  /agent/{id}/skills:
+    get:
+      tags:
+      - agent
+      description: 查询 agent 绑定的 skill 列表（含 id，供前端展示/解绑）。绑定集不限定租户——跨租户市场订阅的 skill 原本可属其他 owner/tenant（ADR-031 §12.2）。
+      operationId: agent_list_skills
+      parameters:
+      - name: id
+        in: path
+        description: Agent 定义 ID（雪花 ID 十进制）
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: 绑定的 skill 列表
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/SkillApiDTO'
+        '401':
+          description: 未登录或无权操作此 agent
+        '404':
+          description: agent 不存在
+      security:
+      - bearer_jwt: []
+      x-auth: jwt
   /auth/current:
     get:
       tags:
@@ -820,6 +1032,116 @@ paths:
         required: true
         schema:
           type: string
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/McpApiDTO'
+        '422':
+          description: 参数反序列化失败
+        '500':
+          description: 内部错误
+      security:
+      - bearer_jwt: []
+      x-auth: jwt
+  /mcp/{id}/disable:
+    put:
+      tags:
+      - mcp
+      description: 停用 MCP server
+      parameters:
+      - name: id
+        in: path
+        description: 路径参数
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/McpApiDTO'
+        '422':
+          description: 参数反序列化失败
+        '500':
+          description: 内部错误
+      security:
+      - bearer_jwt: []
+      x-auth: jwt
+  /mcp/{id}/enable:
+    put:
+      tags:
+      - mcp
+      description: 启用 MCP server
+      parameters:
+      - name: id
+        in: path
+        description: 路径参数
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/McpApiDTO'
+        '422':
+          description: 参数反序列化失败
+        '500':
+          description: 内部错误
+      security:
+      - bearer_jwt: []
+      x-auth: jwt
+  /mcp/{id}/inspect:
+    get:
+      tags:
+      - mcp
+      description: 重新握手并返回工具清单
+      parameters:
+      - name: id
+        in: path
+        description: 路径参数
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/McpToolListResponse'
+        '422':
+          description: 参数反序列化失败
+        '500':
+          description: 内部错误
+      security:
+      - bearer_jwt: []
+      x-auth: jwt
+  /mcp/{id}/visibility:
+    patch:
+      tags:
+      - mcp
+      description: 设置 MCP server 可见性（private | tenant，拒绝 global）
+      parameters:
+      - name: id
+        in: path
+        description: 路径参数
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VisibilityRequest'
+        required: true
       responses:
         '200':
           description: 成功
@@ -1504,6 +1826,28 @@ paths:
       security:
       - bearer_jwt: []
       x-auth: jwt
+  /skill/upload:
+    post:
+      tags:
+      - skill
+      description: 上传技能（multipart/form-data）。字段：files（可多个；SKILL.md 必须存在，其余按相对路径保持目录结构）+ 可选 description。校验扩展名白名单 → frontmatter 解析 → 同名检查 → 写入文件 → 落库。
+      operationId: skill_upload
+      responses:
+        '200':
+          description: 上传成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UploadSkillResponse'
+        '401':
+          description: 未登录
+        '422':
+          description: 参数错误：缺 SKILL.md / frontmatter 非法 / name 非法 / 文件类型不符 / 同名已存在
+        '500':
+          description: 文件写入或落库失败
+      security:
+      - bearer_jwt: []
+      x-auth: jwt
   /skill/{id}:
     get:
       tags:
@@ -1541,6 +1885,90 @@ paths:
         required: true
         schema:
           type: string
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SkillApiDTO'
+        '422':
+          description: 参数反序列化失败
+        '500':
+          description: 内部错误
+      security:
+      - bearer_jwt: []
+      x-auth: jwt
+  /skill/{id}/disable:
+    put:
+      tags:
+      - skill
+      description: 停用技能
+      parameters:
+      - name: id
+        in: path
+        description: 路径参数
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SkillApiDTO'
+        '422':
+          description: 参数反序列化失败
+        '500':
+          description: 内部错误
+      security:
+      - bearer_jwt: []
+      x-auth: jwt
+  /skill/{id}/enable:
+    put:
+      tags:
+      - skill
+      description: 启用技能
+      parameters:
+      - name: id
+        in: path
+        description: 路径参数
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SkillApiDTO'
+        '422':
+          description: 参数反序列化失败
+        '500':
+          description: 内部错误
+      security:
+      - bearer_jwt: []
+      x-auth: jwt
+  /skill/{id}/visibility:
+    patch:
+      tags:
+      - skill
+      description: 设置技能可见性（private | tenant | global）
+      parameters:
+      - name: id
+        in: path
+        description: 路径参数
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VisibilityRequest'
+        required: true
       responses:
         '200':
           description: 成功
@@ -1918,6 +2346,28 @@ components:
           format: int64
         user_id:
           type: string
+    AgentDef:
+      type: object
+      description: |-
+        装配聚合：运行时可用的 agent 能力面（步骤 04 resolve_def 产出）。
+
+        含 agent 定义本身 + 绑定的 skill / mcp 集合；skill/mcp 的 `owner_user_id`
+        供步骤 05 运行时拷贝时保留出处（审计留痕）。
+      required:
+      - meta
+      - skills
+      - mcps
+      properties:
+        mcps:
+          type: array
+          items:
+            $ref: '#/components/schemas/McpServerMeta'
+        meta:
+          $ref: '#/components/schemas/AgentMeta'
+        skills:
+          type: array
+          items:
+            $ref: '#/components/schemas/SkillMeta'
     AgentDetail:
       allOf:
       - $ref: '#/components/schemas/AgentMeta'
@@ -2554,6 +3004,77 @@ components:
         updated_at:
           type: integer
           format: int64
+    McpAuthType:
+      type: string
+      description: 认证方式（决定 add 时如何注入 Authorization header）
+      enum:
+      - none
+      - bearer
+      - api_key
+    McpServerMeta:
+      type: object
+      description: |-
+        MCP server 元数据（CLI 管理与首 turn 装配的基础）
+
+        注意：`auth_secret` **不进入**此结构（明文永不跨越 DB 边界），
+        store 层单独用密文读写。
+      required:
+      - name
+      - description
+      - endpoint
+      - transport
+      - auth_type
+      - enabled
+      - status
+      - owner_user_id
+      - visibility
+      properties:
+        auth_type:
+          $ref: '#/components/schemas/McpAuthType'
+          description: 认证方式
+        description:
+          type: string
+          description: 描述（CLI list 展示）
+        enabled:
+          type: boolean
+          description: 是否启用（首 turn 装配过滤）
+        endpoint:
+          type: string
+          description: Streamable HTTP 端点 URL
+        last_error:
+          type:
+          - string
+          - 'null'
+          description: 最近一次失败原因（None = 无）
+        last_synced_at:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: 最近一次成功 tools/list 时间戳（毫秒，None = 未同步）
+        name:
+          type: string
+          description: server 名（1-64 字符，唯一约束 tenant_id + name + deleted_at）
+        owner_user_id:
+          type: integer
+          format: int64
+          description: 个人 owner（ADR-031）：0 = 平台虚拟用户 0（系统保留）
+        status:
+          $ref: '#/components/schemas/McpServerStatus'
+          description: 运行态
+        transport:
+          type: string
+          description: 传输形式（本期固定 streamable_http，字段预留枚举语义）
+        visibility:
+          $ref: '#/components/schemas/Visibility'
+          description: 可见性（ADR-031）：仅 private | tenant（mcp 不上市场，无 global）
+    McpServerStatus:
+      type: string
+      description: server 运行态（CLI list 展示与诊断用；非装配依据——装配只看 enabled）
+      enum:
+      - unknown
+      - connected
+      - failed
     McpToolInfo:
       type: object
       description: MCP 工具清单项（inspect 返回，也是 tools 缓存列的元素结构）
@@ -2567,6 +3088,26 @@ components:
           description: 参数 JSON Schema（tools/list 直通 inputSchema；无则为 NULL）
         name:
           type: string
+    McpToolListResponse:
+      type: object
+      description: MCP inspect 响应
+      required:
+      - server_name
+      - status
+      - tools
+      properties:
+        error:
+          type:
+          - string
+          - 'null'
+        server_name:
+          type: string
+        status:
+          type: string
+        tools:
+          type: array
+          items:
+            $ref: '#/components/schemas/McpToolInfo'
     MemoryRecord:
       type: object
       description: |-
@@ -2842,6 +3383,74 @@ components:
           format: int64
         version:
           type: string
+    SkillMeta:
+      type: object
+      description: |-
+        skill 元数据（catalog 构建与激活的基础）
+
+        由 loader（目录扫描）或 skill_store（DB 记录）组装，
+        agent 层据此构建 catalog、生成 system prompt 段落与激活入口。
+      required:
+      - name
+      - description
+      - location
+      - base_dir
+      - source
+      - trust
+      - enabled
+      - version
+      - author
+      - owner_user_id
+      - visibility
+      properties:
+        author:
+          type: string
+          description: 作者（frontmatter metadata.author，缺省 "unknown"）
+        base_dir:
+          type: string
+          description: 技能根目录（解析正文内相对路径引用用）
+        description:
+          type: string
+          description: 描述（1-1024 字符，含触发关键词，catalog 披露依赖它）
+        enabled:
+          type: boolean
+          description: 是否启用（catalog 构建时过滤）
+        location:
+          type: string
+          description: SKILL.md 绝对路径（激活时读取正文）
+        name:
+          type: string
+          description: 技能名（1-64 字符，小写字母数字+连字符，与目录名一致）
+        owner_user_id:
+          type: integer
+          format: int64
+          description: 个人 owner（ADR-031）：0 = 平台虚拟用户 0（系统保留，内置/扫描技能归属）
+        source:
+          $ref: '#/components/schemas/SkillSource'
+          description: 来源
+        trust:
+          $ref: '#/components/schemas/SkillTrustLevel'
+          description: 信任级
+        version:
+          type: string
+          description: 版本（frontmatter metadata.version，缺省 "0.0.0"）
+        visibility:
+          $ref: '#/components/schemas/Visibility'
+          description: 可见性（ADR-031）：private | tenant | global
+    SkillSource:
+      type: string
+      description: skill 来源（决定供给路径与默认信任级）
+      enum:
+      - builtin
+      - tenant
+      - remote
+    SkillTrustLevel:
+      type: string
+      description: 信任级（低信任来源需显式确认，加载时审计留痕）
+      enum:
+      - high
+      - medium
+      - low
     Tenant:
       type: object
       description: 租户（根实体，无 tenant_id）
@@ -3011,6 +3620,21 @@ components:
           type:
           - string
           - 'null'
+    UploadSkillResponse:
+      type: object
+      description: Skill 上传响应
+      required:
+      - name
+      - description
+      - file_count
+      properties:
+        description:
+          type: string
+        file_count:
+          type: integer
+          minimum: 0
+        name:
+          type: string
     User:
       type: object
       description: 用户（不含 password_hash）
@@ -3071,6 +3695,26 @@ components:
       - super_admin
       - tenant_admin
       - user
+    Visibility:
+      type: string
+      description: |-
+        资源可见性（ADR-031 §12.2）。
+
+        只作用于 skill / mcp 这类"可被关联 / 市场可见"的资源；agent 自身是个人自用资产，不设可见性。
+        `Global` 仅 skill 可用，mcp 不允许（mcp 不上市场）。
+      enum:
+      - private
+      - tenant
+      - global
+    VisibilityRequest:
+      type: object
+      description: 可见性管理请求体（PATCH skill/mcp visibility）。
+      required:
+      - visible
+      properties:
+        visible:
+          type: string
+          description: private | tenant | global（mcp 拒绝 global）
   securitySchemes:
     bearer_jwt:
       type: http

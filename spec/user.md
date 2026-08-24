@@ -10,7 +10,7 @@
 - **schemas/user.ts**：用户领域纯类型（`UserRole` / `UserApiDTO` / `CreateUserRequest` / `UpdateUserRequest` + `ROLE_LABELS` 常量），无逻辑无副作用；字段命名遵循后端 `snake_case` 约定。
 - **apis/user.ts**：用户接口路径声明（`POST /user/create`、`GET /user/list`、`GET /user/{id}`、`PUT /user/{id}`、`DELETE /user/{id}`），入参 / 返回引用 schemas；经统一 axios 实例（`apis/base.ts`），后端裸返回。
 - **services/user.ts**：业务编排层，透传 apis；错误 `throw new Error` 上抛；**不持有状态**。
-- **pages/user/index.tsx**：用户管理页，Semi `Table` 列表 + `Form` 新增/编辑共用弹窗 + `Modal.confirm` 删除二次确认 + `FEmpty` 空态；数据经 `userService`（pages 不直接依赖 apis）。
+- **pages/user/index.tsx**：用户管理页，Semi `Table` 列表 + `Form` 新增/编辑共用弹窗 + `Modal.confirm` 删除二次确认 + `FEmpty` 空态；数据经 `userService`（pages 不直接依赖 apis）。另经 `tenantService` 提供「调整租户」入口（仅 `super_admin` 可见，跨租户平台操作，见 spec/tenant.md）。
 
 ## 对外导出（契约标识符）
 
@@ -36,7 +36,7 @@
 
 ### pages
 
-- `UserPage`（`React.FC`）：列表 + 新增/编辑 + 删除；数据经 `userService`。
+- `UserPage`（`React.FC`）：列表 + 新增/编辑 + 删除；数据经 `userService`；操作列「调整租户」入口（仅 `super_admin` 可见，经 `tenantService`）。
 
 ## 关键行为约定
 
@@ -59,6 +59,7 @@
 - **MUST** 删除需 `Modal.confirm` 二次确认。
 - **MUST** 角色列经 `f-status-tag` 渲染（注入角色映射：`super_admin`→超级管理员/红、`tenant_admin`→租户管理员/蓝、`user`→普通用户/绿，未知回退原文）；状态列用默认状态映射。
 - **MUST** 新增 / 编辑共用一套 Modal+Form；新增必填 `username` / `password` / `role` / `status`；编辑时 `username` 禁用、`password` 留空即不改密（不并入 payload）。
+- **MUST** 操作列「调整租户」入口仅 `super_admin` 可见（按 `stores/auth.user.role` 判定）；点击后弹窗经 `tenantService.list` 拉取租户候选，确认后经 `tenantService.rebindUser` 提交，成功刷新列表；该操作仅改 `tenant_id`（见 spec/tenant.md「变更用户租户绑定」）。
 
 ### 分层
 

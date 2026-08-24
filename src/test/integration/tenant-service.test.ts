@@ -8,18 +8,37 @@ vi.mock('@/apis/tenant', () => ({
     create: vi.fn(),
     update: vi.fn(),
     remove: vi.fn(),
+    rebindUser: vi.fn(),
   },
 }));
 
 import { tenantService } from '@/services/tenant';
 import { tenantApi } from '@/apis/tenant';
 import type { TenantApiDTO } from '@/schemas/tenant';
+import type { UserApiDTO } from '@/schemas/user';
 
 /** 构造符合 TenantApiDTO schema 的测试夹具（snake_case 必填字段齐全） */
 function makeTenantDto(id = '1'): TenantApiDTO {
   return {
     id,
     name: '居间云',
+    status: 'active',
+    created_at: 1700000000,
+    updated_at: 1700000000,
+  };
+}
+
+/** 构造符合 UserApiDTO schema 的测试夹具（rebind 返回用户） */
+function makeUserDto(id = '1'): UserApiDTO {
+  return {
+    id,
+    tenant_id: '10',
+    username: 'alice',
+    display_name: '爱丽丝',
+    email: null,
+    phone: null,
+    group_id: null,
+    role: 'user',
     status: 'active',
     created_at: 1700000000,
     updated_at: 1700000000,
@@ -71,5 +90,13 @@ describe('tenantService', () => {
     await tenantService.remove('9');
 
     expect(tenantApi.remove).toHaveBeenCalledWith('9');
+  });
+
+  it('rebindUser 应透传 tenantApi.rebindUser(payload)', async () => {
+    vi.mocked(tenantApi.rebindUser).mockResolvedValue(makeUserDto('1'));
+
+    await tenantService.rebindUser({ user_id: '1', tenant_id: '10' });
+
+    expect(tenantApi.rebindUser).toHaveBeenCalledWith({ user_id: '1', tenant_id: '10' });
   });
 });

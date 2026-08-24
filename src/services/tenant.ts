@@ -4,7 +4,9 @@ import type {
   TenantApiDTO,
   CreateTenantRequest,
   UpdateTenantRequest,
+  RebindUserRequest,
 } from '@/schemas/tenant';
+import type { UserApiDTO } from '@/schemas/user';
 import type { PaginatedResult } from '@/schemas/common';
 import { tenantApi } from '@/apis/tenant';
 import type { TenantListParams } from '@/apis/tenant';
@@ -33,6 +35,11 @@ const tenantService = {
   /** 删除租户 */
   remove(id: string): Promise<TenantApiDTO> {
     return tenantApi.remove(id);
+  },
+
+  /** 变更用户租户绑定（仅 super_admin 跨租户平台操作；仅修改用户 tenant_id） */
+  rebindUser(payload: RebindUserRequest): Promise<UserApiDTO> {
+    return tenantApi.rebindUser(payload);
   },
 };
 
