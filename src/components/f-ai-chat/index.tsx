@@ -18,6 +18,7 @@ import ReasoningRenderer from './renderers/reasoning-renderer';
 import StepRenderer from './renderers/step-renderer';
 import ArtifactRenderer from './renderers/artifact-renderer';
 import AskUserCard from './renderers/ask-user-card';
+import InputConfigureArea from './input-configure-area';
 import { NewConversationEmpty } from '../f-empty';
 
 // ════════════════════════════════════════════
@@ -262,6 +263,7 @@ const FAiChat: React.FC<FAiChatProps> = (props) => {
         className="f-card-box"
         generating={inputLocked}
         placeholder={placeholder}
+        renderConfigureArea={() => <InputConfigureArea />}
         onMessageSend={(content) => {
           const text = extractTextFromContent(content);
           if (text) {

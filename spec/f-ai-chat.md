@@ -12,6 +12,7 @@
   - `use-ag-ui-chat.ts`：内部 hook，消费 `AgentSubscriber`（自 `schemas/agent`）维护消息 / 生成状态，落地防御式增量模型与终态刷新。
   - `ag-ui-adapter.ts`：内部纯函数，ag-ui 事件 → Semi `Message` / `ContentItem`（文本内容项携带 `messageId` 供查找；思考内容项流式聚合为单条带 `count`）。
   - `types.ts`：组件 props / 配置类型（仅依赖 `@/schemas` 与 Semi 类型，agent 表面来自 `schemas/agent`）。
+  - `input-configure-area.tsx`：输入框配置区（`AIChatInput.renderConfigureArea` 渲染入口）：选模型 / 选 MCP / 选技能 / 选 Agent 四个控件。当前为**纯页面占位版本**（不接数据，选项为静态占位数据）。
   - `renderers/*`：自定义渲染子组件（简陋版：工具调用 / 思考块 / 步骤）。
 
 ## 对外导出（契约标识符）
@@ -132,6 +133,14 @@
 - **MUST** 支持 `renderers`（`AgUiRendererOverrides`）覆盖上述三类渲染，pages 可注入精装版而不改核心。
 - **SHOULD** 样式使用 Semi 设计 token（`var(--semi-color-*)`），不散落硬编码颜色。
 
+### 输入框配置区（选模型 / MCP / 技能 / Agent）
+
+- **MUST** `AIChatInput` 内置 `renderConfigureArea`（渲染 `InputConfigureArea`）——输入框配置区提供**选模型 / 选 MCP / 选技能 / 选 Agent** 四个控件，参考 Semi 官方 AIChatInput 配置区示例（`Configure.Select` / `Configure.Mcp`）。
+- **MUST** 当前为**纯页面占位版本**：选项为静态占位数据（模型 `gpt-4o`/`claude-3.5`、MCP `feishu`/`github`/`figma`、技能 `code-review`/`doc-draft`、Agent `agent-basic`/`agent-super`），**不接后端数据、不发请求、不产生副作用**；选择值由 `AIChatInput.Configure` 内部状态托管。
+- **MUST** 每个 `Configure.Select` 以 `field` 唯一标识（`model` / `skill` / `agent`），模型控件带 `initValue` 默认选中；`Configure.Mcp` 对齐 `McpOption`（`value` / `label` / `icon`），`showConfigure=false` 不展示配置按钮。
+- **MUST** 占位选项数据在 `input-configure-area.tsx` 顶部集中定义并导出常量（`MODEL_OPTIONS` / `MCP_OPTIONS` / `SKILL_OPTIONS` / `AGENT_OPTIONS`），便于后续替换为后端真实列表。
+- **MUST NOT** 组件内直接调用数据层 / service 获取真实选项；真实数据接入（模型 / MCP / 技能 / Agent 列表接口）留待后续迭代，届时经 props 或配置注入，保持 `f-ai-chat/` 不反向依赖 `services`。
+
 ## 边界条件
 
 - **agent 未传入**：`agent` 为 `FAiChatProps` 必填字段，类型层即强制；运行时不应出现空值场景。
@@ -149,3 +158,4 @@
 - Generative UI、多模态（image/audio/video/document）内容渲染。
 - ~~断线重连~~（已由 [ADR-006](../decisions/006-chat-transport-split.md) / `ChatAgent` 落地：指数退避重连 + 孤儿事件静默丢弃）；消息反馈（点赞/点踩/复制/删除/重置）业务落地。
 - 性能优化（增量渲染节流、虚拟列表）。
+- 输入框配置区**真实数据接入**：当前为纯页面占位（静态选项）；待后端提供模型 / MCP / 技能 / Agent 列表接口后，经 props / 配置注入真实选项，并将选择值（模型 / 启用 MCP / 技能 / Agent）传入 `runParameters`（`tools` / `context` / `forwardedProps`）参与 run。

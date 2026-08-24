@@ -30,6 +30,7 @@ vi.mock('@douyinfe/semi-ui', () => {
       generating?: boolean;
       placeholder?: string;
       round?: boolean;
+      renderConfigureArea?: () => ReactNode;
       onMessageSend?: (content: { inputContents?: { type: string; text?: string }[] }) => void;
       onStopGenerate?: () => void;
     }) => (
@@ -170,6 +171,13 @@ describe('FAiChat', () => {
     render(<FAiChat agent={agent} inputProps={{ round: true, keepSkillAfterSend: false }} />);
     const callProps = vi.mocked(AIChatInput).mock.calls[0][0];
     expect(callProps.round).toBe(true);
+  });
+
+  it('AIChatInput 应内置 renderConfigureArea（输入框配置区占位入口）', () => {
+    const agent = createMockAgent();
+    render(<FAiChat agent={agent} />);
+    const callProps = vi.mocked(AIChatInput).mock.calls[0][0];
+    expect(typeof callProps.renderConfigureArea).toBe('function');
   });
 
   it('AIChatInput 的 onMessageSend 应触发 sendMessage 并调用 runAgent', async () => {
