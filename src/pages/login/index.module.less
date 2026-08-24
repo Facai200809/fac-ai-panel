@@ -1,0 +1,332 @@
+// selfcheck:ignore-contract 纯样式文件，不涉及行为变化
+@import '@/assets/style/mixin.less';
+
+.page {
+  position: relative;
+  width: 100%;
+  height: 100vh;
+  overflow: hidden;
+  /* 整页统一柔和暖灰底，左右共用同一背景层，视觉连续、无割裂 */
+  background: #f6f4f0;
+}
+
+/* ── 整页统一背景层：流动色块 + 细腻颗粒（带动画、不参与交互）── */
+.background {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+/* 柔和大色块：多色 mesh 缓慢漂移，色彩丰富却柔和不刺眼 */
+.mesh {
+  position: absolute;
+  inset: 0;
+  filter: blur(64px);
+}
+
+.mesh-blob {
+  position: absolute;
+  border-radius: 50%;
+}
+
+.blob1 {
+  width: 46vmax;
+  height: 46vmax;
+  left: -12vmax;
+  top: -14vmax;
+  background: radial-gradient(circle at 35% 35%, #ffd6c4, transparent 70%);
+  animation: drift1 15s ease-in-out infinite alternate;
+}
+
+.blob2 {
+  width: 42vmax;
+  height: 42vmax;
+  right: -10vmax;
+  top: -8vmax;
+  background: radial-gradient(circle at 60% 40%, #cfe0ff, transparent 70%);
+  animation: drift2 18s ease-in-out infinite alternate;
+}
+
+.blob3 {
+  width: 46vmax;
+  height: 46vmax;
+  left: 8vmax;
+  top: 26%;
+  background: radial-gradient(circle at 50% 50%, #d9efd6, transparent 70%);
+  animation: drift3 21s ease-in-out infinite alternate;
+}
+
+.blob4 {
+  width: 36vmax;
+  height: 36vmax;
+  right: 4vmax;
+  bottom: -10vmax;
+  background: radial-gradient(circle at 50% 50%, #f3e1bf, transparent 70%);
+  animation: drift4 16s ease-in-out infinite alternate;
+}
+
+/* 细腻颗粒：极淡噪点提升质感，避免大色块发闷 */
+.grain {
+  position: absolute;
+  inset: 0;
+  opacity: 0.5;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/><feColorMatrix type='saturate' values='0'/></filter><rect width='100%25' height='100%25' filter='url(%23n)' opacity='0.5'/></svg>");
+}
+
+/* ── 底部霓虹音浪：像素矩形条、高度滚动（页面下方约 60% 高度，铺满整屏宽）── */
+/* 图层顺序（自底向上）：光斑 mesh → 音浪 eq-layer → 模糊颗粒 grain */
+.eq-layer {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 60%;
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  overflow: hidden;
+  pointer-events: none;
+  opacity: 0.65;
+  /* 柔和辉光：整体轻微模糊，让像素块融成霓虹光晕 */
+  filter: blur(5px);
+  -webkit-filter: blur(5px);
+  /* 底部浓、向上淡出，避免与主体内容争抢视觉 */
+  -webkit-mask-image: linear-gradient(to top, rgba(0, 0, 0, 0.95) 30%, transparent 100%);
+  mask-image: linear-gradient(to top, rgba(0, 0, 0, 0.95) 30%, transparent 100%);
+}
+
+.eq-bar {
+  flex: 1 1 0;
+  min-width: 4px; /* 不设 max-width：18 根条自然铺满整屏宽 */
+  transform-origin: bottom;
+  animation-name: eq-bounce;
+  animation-timing-function: steps(6, end); /* 阶梯式跳动 → 像素感 */
+  animation-iteration-count: infinite;
+}
+
+/* 赛博朋克像素堆叠：同色系淡化至 30%，配合 blur 成柔和霓虹光晕 */
+.eq-bar0 {
+  background: repeating-linear-gradient(
+    to top,
+    rgba(255, 46, 196, 0.3) 0 7px,
+    rgba(255, 46, 196, 0.06) 7px 9px
+  );
+  box-shadow: 0 0 12px rgba(255, 46, 196, 0.16);
+}
+
+.eq-bar1 {
+  background: repeating-linear-gradient(
+    to top,
+    rgba(0, 229, 255, 0.3) 0 7px,
+    rgba(0, 229, 255, 0.06) 7px 9px
+  );
+  box-shadow: 0 0 12px rgba(0, 229, 255, 0.16);
+}
+
+.eq-bar2 {
+  background: repeating-linear-gradient(
+    to top,
+    rgba(138, 43, 255, 0.3) 0 7px,
+    rgba(138, 43, 255, 0.06) 7px 9px
+  );
+  box-shadow: 0 0 12px rgba(138, 43, 255, 0.16);
+}
+
+@keyframes eq-bounce {
+  0%,
+  100% {
+    transform: scaleY(0.2);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+@keyframes drift1 {
+  from {
+    transform: translate(0, 0);
+  }
+  to {
+    transform: translate(9vmax, 7vmax);
+  }
+}
+
+@keyframes drift2 {
+  from {
+    transform: translate(0, 0);
+  }
+  to {
+    transform: translate(-8vmax, 6vmax);
+  }
+}
+
+@keyframes drift3 {
+  from {
+    transform: translate(0, 0);
+  }
+  to {
+    transform: translate(-10vmax, -6vmax);
+  }
+}
+
+@keyframes drift4 {
+  from {
+    transform: translate(0, 0);
+  }
+  to {
+    transform: translate(8vmax, -8vmax);
+  }
+}
+
+/* ── 左右分栏：左品牌面板 + 右表单区（布局参考第一版，背景统一不割裂）── */
+.layout {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  width: 100%;
+  height: 100%;
+}
+
+/* 左：品牌面板（透出整页统一背景，不再使用紫粉渐变避免割裂） */
+.brand {
+  position: relative;
+  flex: 1 1 56%;
+  min-width: 420px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 48px 56px;
+  text-align: left;
+}
+
+.brand-logo {
+  position: relative;
+  z-index: 1;
+  width: 148px;
+  height: auto;
+}
+
+.brand-body {
+  position: relative;
+  z-index: 1;
+}
+
+.brand-title {
+  color: var(--semi-color-text-0);
+}
+
+.brand-subtitle {
+  display: block;
+  margin-top: 14px;
+  max-width: 460px;
+  line-height: 1.8;
+  color: var(--semi-color-text-1);
+}
+
+.features {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 28px;
+}
+
+.feature {
+  padding: 7px 14px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.4);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  color: var(--semi-color-text-1);
+  font-size: 13px;
+  box-shadow: 0 1px 3px rgba(60, 50, 40, 0.08);
+}
+
+.brand-footer {
+  position: relative;
+  z-index: 1;
+  font-size: 12px;
+  color: var(--semi-color-text-2);
+}
+
+/* 右：表单区 */
+.form-side {
+  flex: 1 1 44%;
+  min-width: 380px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+
+/* 登录卡片：半透明玻璃，与背景融合不割裂 */
+.form-card {
+  width: 360px;
+  max-width: 100%;
+  padding: 40px 36px 32px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.4);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border: 1px solid rgba(255, 255, 255, 0.75);
+  box-shadow: var(--semi-shadow-elevated);
+  animation: rise 0.55s ease-out both;
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(18px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* ── 卡片头部 / 表单排版 ── */
+.form-header {
+  text-align: center;
+  margin-bottom: 28px;
+}
+
+.form-logo {
+  width: 44px;
+  height: 44px;
+  margin-bottom: 14px;
+  border-radius: 10px;
+}
+
+.form-title {
+  margin-bottom: 6px;
+}
+
+.form-subtitle {
+  display: block;
+}
+
+.form-footer {
+  display: block;
+  margin-top: 20px;
+  text-align: center;
+}
+
+/* 响应式：窄屏隐藏品牌面板，表单居中 */
+@media (max-width: 900px) {
+  .brand {
+    display: none;
+  }
+
+  .form-side {
+    min-width: 0;
+  }
+}
+
+/* 减少动效偏好：关闭所有动画，保证可读性 */
+@media (prefers-reduced-motion: reduce) {
+  .mesh-blob,
+  .eq-bar,
+  .form-card {
+    animation: none;
+  }
+}

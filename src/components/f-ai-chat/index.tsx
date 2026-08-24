@@ -259,7 +259,7 @@ const FAiChat: React.FC<FAiChatProps> = (props) => {
 
       {/* 输入区（generating 时显示 loading 卡片替代输入框） */}
       <AIChatInput
-        style={{ maxHeight: '15vh', border: 'none', borderRadius: 12 }}
+        style={{ minHeight: '200px', height: '15vh', border: 'none', borderRadius: 12 }}
         className="f-card-box"
         generating={inputLocked}
         placeholder={placeholder}
