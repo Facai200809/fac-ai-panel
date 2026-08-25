@@ -8,6 +8,17 @@
   /* Semi AI General 色阶（主题未内置，手动补全） */
   --semi-ai-general-0: linear-gradient(278deg, rgba(255,242,255) 0%, rgba(248,237,255) 30%, rgba(244,244,255) 60%, rgba(239,247,255) 100%);
   --semi-ai-general-5: linear-gradient(278deg, rgba(233,69,255) 0%, rgba(166,71,255) 30%, rgba(107,97,255) 60%, rgba(46,140,255) 100%);
+
+  /* 文件类型图标主色（来自 @/assets/svgs/file-types 各 svg 文档底色，空格分隔的 RGB 通道值，供 rgb()/rgba() 使用） */
+  --csv-color: 238 127 103;
+  --excel-color: 37 179 158;
+  --html-color: 247 98 44;
+  --json-color: 241 127 83;
+  --md-color: 32 178 170;
+  --pdf-color: 240 85 66;
+  --ppt-color: 241 127 83;
+  --txt-color: 75 191 235;
+  --word-color: 255 215 0;
 }
 
 @font-face {

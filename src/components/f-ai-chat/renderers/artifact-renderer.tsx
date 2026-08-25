@@ -2,9 +2,15 @@
 // selfcheck:ignore-contract -- 本次仅清理未使用 import 与调整图标尺寸，可观测行为不变。
 // 产物渲染：展示产物文件路径列表（同 batch 聚合）。样式从简（占位），后续手调样式。
 import React from 'react';
-import { Typography, Button } from '@douyinfe/semi-ui';
-import { IconDownload, IconFile } from '@douyinfe/semi-icons';
+import { Typography, Button, Space } from '@douyinfe/semi-ui';
+import { IconChevronRight, IconDownload, IconIndentRight } from '@douyinfe/semi-icons';
 import type { ArtifactRenderProps } from '../types';
+import FHtmlIcon from '@/components/f-icon/FHtmlIcon';
+import FJsonIcon from '@/components/f-icon/FJsonIcon';
+import FMdIcon from '@/components/f-icon/FMdIcon';
+import FPptIcon from '@/components/f-icon/FPptIcon';
+import { FTxtIcon } from '@/components/f-icon';
+
 
 /**
  * 产物渲染。
@@ -15,25 +21,33 @@ const ArtifactRenderer: React.FC<ArtifactRenderProps> = ({ paths }) => {
 
   if (!paths || paths.length === 0) return null;
 
-  // 两列，无限行， gap 8px 间距
+  // 定宽不限列，自动换行，gap 8px 间距
   const gridStyle = {
     display: 'grid',
-    gridTemplateColumns: 'repeat(2, 1fr)',
+    gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))',
     gap: 8,
   };
 
   const typeMap: Record<string, { color: string, icon: React.ReactNode }> = {
     'html': {
-      color: 'light-blue',
-      icon: <IconFile style={{ fontSize: 24 }} />,
+      color: 'html-color',
+      icon: <FHtmlIcon style={{ fontSize: 48 }} />,
     },
     'json': {
-      color: 'light-green',
-      icon: <IconFile style={{ fontSize: 24 }} />,
+      color: 'json-color',
+      icon: <FJsonIcon style={{ fontSize: 48 }} />,
     },
     'md': {
-      color: 'light-yellow',
-      icon: <IconFile style={{ fontSize: 24 }} />,
+      color: 'md-color',
+      icon: <FMdIcon style={{ fontSize: 48 }} />,
+    },
+    'ppt': {
+      color: 'ppt-color',
+      icon: <FPptIcon style={{ fontSize: 48 }} />,
+    },
+    'txt': {
+      color: 'txt-color',
+      icon: <FTxtIcon style={{ fontSize: 48 }} />,
     }
   }
 
@@ -42,24 +56,26 @@ const ArtifactRenderer: React.FC<ArtifactRenderProps> = ({ paths }) => {
     let suffix = path.split('.').pop() || 'html';
     if (!Object.keys(typeMap).includes(suffix)) suffix = 'html';
     const { color, icon } = typeMap[suffix];
+    let title = path.split('.').shift() || 'artifact';
 
     const boxStyle: React.CSSProperties = {
-      display: 'flex',
-      flexDirection: 'row',
-      justifyContent: 'space-between',
-      alignItems: 'center',
-      gap: 4,
-      padding: 8,
+      padding: 16,
       borderRadius: 'var(--semi-border-radius-medium)',
-      backgroundColor: `rgba(var(--semi-${color}-0), 1)`,
-      borderLeft: `4px solid rgba(var(--semi-${color}-2), 1)`,
-      color: `rgba(var(--semi-${color}-3), 1)`,
+      backgroundColor: `rgba(var(--${color}) / .2)`,
+      borderLeft: `4px solid rgba(var(--${color}) / .8)`,
+      color: `rgb(var(--${color}))`,
+      cursor: 'pointer',
     }
 
     return <div key={`artifact-${i}`} style={boxStyle}>
-      {icon}
-      <Typography.Title heading={6} style={{ color: `rgba(var(--semi-${color}-3), 1)` }} ellipsis>{path}</Typography.Title>
-      <Button icon={<IconDownload style={{ color: `rgba(var(--semi-${color}-3), 1)` }} />} size='small' theme='borderless' />
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        {icon}
+        <Space vertical align='start'>
+          <Typography.Title heading={6} ellipsis style={{ color: `rgb(var(--${color}))` }}>{title}</Typography.Title>
+          <Typography.Text ellipsis style={{ color: `rgb(var(--${color}))` }}>{suffix} · 32k</Typography.Text>
+        </Space>
+        <IconChevronRight style={{ marginLeft: 16 }} />
+      </div>
     </div>
   }
 

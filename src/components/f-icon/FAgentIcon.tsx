@@ -1,0 +1,32 @@
+// FAgentIcon.tsx —— 菜单图标 agent（单色，currentColor + bold）
+import React from 'react';
+import Icon, { type IconProps } from '@douyinfe/semi-icons';
+
+// 继承 IconProps 但剔除 svg（svg 由组件内部注入，不允许外部覆盖）
+interface FAgentIconProps extends Omit<IconProps, 'svg'> {
+    /** 加粗程度（0 = 原始不变），同 FChatIcon */
+    bold?: number;
+}
+
+const FAgentIcon: React.FC<FAgentIconProps> = ({ bold = 0, ...restProps }) => {
+    const CustomIcon = () => (
+        <svg
+            viewBox="0 0 1024 1024"
+            width="1em" height="1em"
+        >
+            <path
+                d="M770.08 96.32c1.728 0.64 3.072 1.984 3.712 3.712l38.848 107.584c0.64 1.728 1.984 3.104 3.712 3.712l107.584 38.848a6.144 6.144 0 0 1 0 11.584l-107.584 38.848a6.144 6.144 0 0 0-3.712 3.712l-38.848 107.584a6.144 6.144 0 0 1-11.584 0L723.36 304.32a6.144 6.144 0 0 0-3.712-3.712L612.064 261.76a6.144 6.144 0 0 1 0-11.584l107.584-38.848a6.144 6.144 0 0 0 3.712-3.712l38.848-107.584c1.184-3.2 4.704-4.8 7.872-3.68zM576 160h-192Q264.704 160 180.352 244.352 96 328.704 96 448v192q0 119.296 84.352 203.648Q264.704 928 384 928h256q119.296 0 203.648-84.352Q928 759.296 928 640v-128h-64v128q0 92.8-65.6 158.4Q732.8 864 640 864h-256q-92.8 0-158.4-65.6Q160 732.8 160 640v-192q0-92.8 65.6-158.4Q291.2 224 384 224h192V160z m96 248.224L568.224 512 672 615.776l45.248-45.28L658.752 512l58.496-58.496L672 408.224zM320 608v-160h64v160h-64z"
+                fill="currentColor"
+                stroke="currentColor"
+                strokeWidth={bold > 0 ? bold * 2 : 0}
+                strokeLinejoin="round"
+                paintOrder="stroke fill"
+                vectorEffect="non-scaling-stroke"
+            />
+        </svg>
+    );
+
+    return <Icon {...restProps} svg={<CustomIcon />} />;
+};
+
+export default FAgentIcon;
