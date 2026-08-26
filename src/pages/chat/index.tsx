@@ -11,10 +11,10 @@ import FAiChat from '@/components/f-ai-chat';
 import { chatService } from '@/services/chat';
 import { useChatStore } from '@/stores/chat';
 import { useAuthStore } from '@/stores/auth';
-import type { Conversation, ConversationStatus } from '@/schemas/chat';
+import type { Artifact, Conversation, ConversationStatus } from '@/schemas/chat';
 import { adaptMessages } from './adapt-messages';
 import {
-    IconComment, IconDelete, IconEdit, IconHistory, IconMinusCircle, IconPlus, IconSpin, IconUploadError,
+    IconComment, IconDelete, IconEdit, IconFolderOpen, IconHistory, IconMinusCircle, IconPlus, IconSpin, IconUploadError,
 } from '@douyinfe/semi-icons';
 import { NewConversationEmpty } from '@/components/f-empty';
 
@@ -36,6 +36,8 @@ const ChatPage: React.FC = () => {
         renameConversation,
         deleteConversation,
     } = useChatStore();
+
+    const currentConversation = conversations.find((c) => c.id === activeConversationId);
 
     // ── auth store（取 token 注入 agent）──
     const token = useAuthStore((s) => s.token);
@@ -177,7 +179,7 @@ const ChatPage: React.FC = () => {
             status = 'question';
         }
         // budget_exhausted：预算耗尽（终态，不可继续）→ error
-        if (item.status === 'budget_exhausted') {
+        if (['budget_exhausted', 'failed'].includes(item.status)) {
             className = styles.errorItem;
             status = 'error';
         }
@@ -237,7 +239,22 @@ const ChatPage: React.FC = () => {
         )
     }
 
+    const renderArtifactItem = (item: Artifact) => {
+        return (
+            <div key={item.path}>
+                <Typography.Text strong>{item.path}</Typography.Text>
+                <br />
+                <Typography.Text type="tertiary" size="small">
+                    {item.suffix} · {item.size}
+                </Typography.Text>
+            </div>
+        )
+    }
+
     const [historyVisible, setHistoryVisible] = useState(true);
+
+    const [filesVisible, setFilesVisible] = useState(false);
+    
 
     return (
         <div className={styles.container}>
@@ -259,14 +276,26 @@ const ChatPage: React.FC = () => {
                         size='small'
                         theme={historyVisible ? "solid" : "light"}
                         icon={<IconHistory size='small' />}
-                        onClick={() => setHistoryVisible(!historyVisible)}
+                        onClick={() => {
+                            setHistoryVisible(!historyVisible)
+                            setFilesVisible(false)
+                        }}
+                    />
+                    <Button
+                        size='small'
+                        theme={filesVisible ? "solid" : "light"}
+                        icon={<IconFolderOpen size='small' />}
+                        onClick={() => {
+                            setFilesVisible(!filesVisible)
+                            setHistoryVisible(false)
+                        }}
                     />
 
                 </Space>
 
             </div>
             {/* 左：对话 + 输入（FAiChat 一体承载，跨全高） */}
-            <FCard className={historyVisible ? styles.chatArea : styles.chatAreaFull}>
+            <FCard className={historyVisible || filesVisible ? styles.chatArea : styles.chatAreaFull}>
                 {agent && !loadingMessages ? (
                     // key 随会话切换/草稿稳定（null → 'draft'）→ 草稿首轮流式不重挂载
                     <FAiChat
@@ -297,6 +326,21 @@ const ChatPage: React.FC = () => {
                             dataSource={conversations}
                             renderItem={renderConversationItem}
                             emptyContent={<Empty description="暂无会话" />}
+                        />
+                    )}
+                </FCard>
+            )}
+
+            {/* 右：产物（跨全高） */}
+            {filesVisible && (
+                <FCard className={styles.history} title="产物列表">
+                    {loadingConversations ? (
+                        <div className={styles.center}><Spin /></div>
+                    ) : (
+                        <List<Artifact>
+                            dataSource={currentConversation?.artifacts || []}
+                            renderItem={renderArtifactItem}
+                            emptyContent={<Empty description="暂无产物" />}
                         />
                     )}
                 </FCard>

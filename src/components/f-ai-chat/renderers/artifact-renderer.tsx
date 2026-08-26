@@ -2,8 +2,8 @@
 // selfcheck:ignore-contract -- 本次仅清理未使用 import 与调整图标尺寸，可观测行为不变。
 // 产物渲染：展示产物文件路径列表（同 batch 聚合）。样式从简（占位），后续手调样式。
 import React from 'react';
-import { Typography, Button, Space } from '@douyinfe/semi-ui';
-import { IconChevronRight, IconDownload, IconIndentRight } from '@douyinfe/semi-icons';
+import { Typography, Space } from '@douyinfe/semi-ui';
+import { IconChevronRight } from '@douyinfe/semi-icons';
 import type { ArtifactRenderProps } from '../types';
 import FHtmlIcon from '@/components/f-icon/FHtmlIcon';
 import FJsonIcon from '@/components/f-icon/FJsonIcon';
@@ -24,7 +24,7 @@ const ArtifactRenderer: React.FC<ArtifactRenderProps> = ({ paths }) => {
   // 定宽不限列，自动换行，gap 8px 间距
   const gridStyle = {
     display: 'grid',
-    gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))',
+    gridTemplateColumns: 'repeat(auto-fill, 350px)',
     gap: 8,
   };
 

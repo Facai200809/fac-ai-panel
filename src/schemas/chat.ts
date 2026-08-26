@@ -208,6 +208,15 @@ interface ResumeEntry {
 // 会话（对应 openapi Conversation schema，字段 snake_case）
 // ════════════════════════════════════════════
 
+
+interface Artifact {
+  path: string
+  suffix: string
+  size: string
+}
+
+
+
 /** 会话实体（后端裸返回，不经 ApiResponse 包装） */
 interface Conversation {
   id: string;
@@ -223,7 +232,10 @@ interface Conversation {
   created_at: number;
   updated_at: number;
   system_prompt?: string | null;
+  artifacts?: Artifact[];
 }
+
+
 
 /** 创建会话请求（对应 openapi CreateConversationRequest） */
 interface CreateConversationRequest {
@@ -290,4 +302,5 @@ export type {
   ChatAcceptResponse,
   ChatStopInput,
   ChatStopResponse,
+  Artifact,
 };

@@ -47,7 +47,8 @@ interface RunFinishedPayload {
   outcome: RunOutcome;
 }
 interface RunErrorPayload {
-  runId: string;
+  /** run 启动即失败（如模型不合法）时后端可能不携带 runId（run 尚未分配 runId） */
+  runId?: string;
   message?: string;
 }
 interface TextMessageStartedPayload {

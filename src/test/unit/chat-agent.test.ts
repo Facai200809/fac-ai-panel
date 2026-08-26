@@ -222,6 +222,20 @@ describe('ChatAgent 传输层', () => {
     expect(agent.isRunning).toBe(false);
   });
 
+  it('RUN_ERROR 不带 runId（run 启动即失败，如模型不合法）仍上抛 onRunErrorEvent', async () => {
+    const agent = new ChatAgent({ threadId: 'c1', token: 'tok' });
+    const sub = makeSubscriber();
+    frames.push(
+      'data: {"type":"RUN_ERROR","message":"unsupported model","sequence":2,"sessionId":"s1","turn":0}\n\n',
+    );
+
+    await agent.runAgent({}, sub);
+    await flush();
+
+    expect(sub.onRunErrorEvent).toHaveBeenCalledWith({ runId: undefined, message: 'unsupported model' });
+    expect(agent.isRunning).toBe(false);
+  });
+
   it('非法 JSON / RUN_FINISHED 不带 runId / 未知事件类型均静默忽略不抛错', async () => {
     const agent = new ChatAgent({ threadId: 'c1', token: 'tok' });
     const sub = makeSubscriber();

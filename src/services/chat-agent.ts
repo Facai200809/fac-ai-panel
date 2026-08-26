@@ -345,10 +345,12 @@ class ChatAgent implements ChatAgentSurface {
         break;
       }
       case 'RUN_ERROR': {
-        if (typeof raw.runId !== 'string') break;
+        // runId 可能缺失（run 启动即失败，尚未分配 runId，如模型不合法）：仍须上抛错误，
+        // 否则 UI 会停留在 generating；hook 侧 runId 守卫已容忍缺失（仅活跃 run 非空且不匹配时剔除）。
+        const runId = typeof raw.runId === 'string' ? raw.runId : undefined;
         this.isRunning = false;
         const message = typeof raw.message === 'string' ? raw.message : undefined;
-        sub.onRunErrorEvent?.({ runId: raw.runId, message });
+        sub.onRunErrorEvent?.({ runId, message });
         break;
       }
       case 'TEXT_MESSAGE_START':
