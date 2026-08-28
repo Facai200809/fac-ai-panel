@@ -21,6 +21,8 @@ const LayoutPage: React.FC = () => {
     const role = useAuthStore((s) => s.user?.role ?? null);
     const pageItems = visibleItems(PAGE_ITEMS, role);
     const operationItems = visibleItems(OPERATION_ITEMS, role);
+    // 获取当前页面路径
+    const currentPath = window.location.pathname;
 
     return (
         <div className={styles.container}>
@@ -32,7 +34,8 @@ const LayoutPage: React.FC = () => {
                     {pageItems.map((item) => (
                         <Tooltip key={item.itemKey} content={item.text} position='right'>
                             <Button
-                                theme='borderless'
+                                key={item.itemKey}
+                                theme={currentPath === item.itemKey ? 'solid' : 'borderless'}
                                 icon={item.icon}
                                 onClick={() => navigate(item.itemKey)}
                             />

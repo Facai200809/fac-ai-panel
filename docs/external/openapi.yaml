@@ -652,7 +652,7 @@ paths:
     post:
       tags:
       - conversation
-      description: 创建对话
+      description: 创建对话（可选绑定 agent，ADR-032）
       requestBody:
         content:
           application/json:
@@ -932,6 +932,320 @@ paths:
       security:
       - bearer_jwt: []
       x-auth: admin
+  /llm/models:
+    get:
+      tags:
+      - llm
+      description: 分页查询 LLM 模型列表
+      parameters:
+      - name: page
+        in: query
+        required: false
+        schema:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          minimum: 0
+      - name: per_page
+        in: query
+        required: false
+        schema:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          minimum: 0
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedResult'
+        '422':
+          description: 参数反序列化失败
+        '500':
+          description: 内部错误
+      security:
+      - bearer_jwt: []
+      x-auth: super_admin
+    post:
+      tags:
+      - llm
+      description: 创建 LLM 模型（关联 provider_id）
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateModelRequest'
+        required: true
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModelMeta'
+        '422':
+          description: 参数反序列化失败
+        '500':
+          description: 内部错误
+      security:
+      - bearer_jwt: []
+      x-auth: super_admin
+  /llm/models/{id}:
+    get:
+      tags:
+      - llm
+      description: 查询单个 LLM 模型详情
+      parameters:
+      - name: id
+        in: path
+        description: 路径参数
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModelMeta'
+        '422':
+          description: 参数反序列化失败
+        '500':
+          description: 内部错误
+      security:
+      - bearer_jwt: []
+      x-auth: super_admin
+    put:
+      tags:
+      - llm
+      description: 更新 LLM 模型
+      parameters:
+      - name: id
+        in: path
+        description: 路径参数
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateModelRequest'
+        required: true
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModelMeta'
+        '422':
+          description: 参数反序列化失败
+        '500':
+          description: 内部错误
+      security:
+      - bearer_jwt: []
+      x-auth: super_admin
+    delete:
+      tags:
+      - llm
+      description: 删除 LLM 模型（软删）
+      parameters:
+      - name: id
+        in: path
+        description: 路径参数
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModelMeta'
+        '422':
+          description: 参数反序列化失败
+        '500':
+          description: 内部错误
+      security:
+      - bearer_jwt: []
+      x-auth: super_admin
+  /llm/models/{id}/default:
+    post:
+      tags:
+      - llm
+      description: 设为全局默认兜底模型（事务先清后置）
+      parameters:
+      - name: id
+        in: path
+        description: 路径参数
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModelMeta'
+        '422':
+          description: 参数反序列化失败
+        '500':
+          description: 内部错误
+      security:
+      - bearer_jwt: []
+      x-auth: super_admin
+  /llm/providers:
+    get:
+      tags:
+      - llm
+      description: 分页查询 LLM 提供方列表
+      parameters:
+      - name: page
+        in: query
+        required: false
+        schema:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          minimum: 0
+      - name: per_page
+        in: query
+        required: false
+        schema:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          minimum: 0
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedResult'
+        '422':
+          description: 参数反序列化失败
+        '500':
+          description: 内部错误
+      security:
+      - bearer_jwt: []
+      x-auth: super_admin
+    post:
+      tags:
+      - llm
+      description: 创建 LLM 提供方（公钥加密 api-key 落库）
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateProviderRequest'
+        required: true
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProviderMeta'
+        '422':
+          description: 参数反序列化失败
+        '500':
+          description: 内部错误
+      security:
+      - bearer_jwt: []
+      x-auth: super_admin
+  /llm/providers/{id}:
+    get:
+      tags:
+      - llm
+      description: 查询单个 LLM 提供方详情
+      parameters:
+      - name: id
+        in: path
+        description: 路径参数
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProviderMeta'
+        '422':
+          description: 参数反序列化失败
+        '500':
+          description: 内部错误
+      security:
+      - bearer_jwt: []
+      x-auth: super_admin
+    put:
+      tags:
+      - llm
+      description: 更新 LLM 提供方（可选重加密 api-key）
+      parameters:
+      - name: id
+        in: path
+        description: 路径参数
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateProviderRequest'
+        required: true
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProviderMeta'
+        '422':
+          description: 参数反序列化失败
+        '500':
+          description: 内部错误
+      security:
+      - bearer_jwt: []
+      x-auth: super_admin
+    delete:
+      tags:
+      - llm
+      description: 删除 LLM 提供方（软删；需先处理其模型）
+      parameters:
+      - name: id
+        in: path
+        description: 路径参数
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProviderMeta'
+        '422':
+          description: 参数反序列化失败
+        '500':
+          description: 内部错误
+      security:
+      - bearer_jwt: []
+      x-auth: super_admin
   /mcp/create:
     post:
       tags:
@@ -1160,7 +1474,7 @@ paths:
     get:
       tags:
       - media
-      description: 下载 conversation 的 workspace 产物文件（JWT 鉴权 + 会话归属校验 + 路径越界防护 + 类型白名单）。path 为 workspace 相对路径（如 data.json），与 artifact 事件/artifact_paths 存储一致。
+      description: 下载 conversation 的 workspace 产物文件（JWT 鉴权 + 会话归属校验 + 路径越界防护 + 类型白名单）。path 为 workspace 相对路径（如 data.json），与 artifact 事件/conversation.artifacts 存储一致。
       operationId: media_get
       parameters:
       - name: conversation_id
@@ -1783,6 +2097,26 @@ paths:
           description: 参数反序列化失败
         '500':
           description: 内部错误
+      security:
+      - bearer_jwt: []
+      x-auth: jwt
+  /models:
+    get:
+      tags:
+      - llm
+      description: 登录用户可见的精简模型列表（三字段：model_id / model_name / provider_name，ADR-033 决策 4）。供前端模型选择控件使用；不走 /llm 超管前缀。
+      operationId: llm_list_model_options
+      responses:
+        '200':
+          description: 模型选项列表
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ModelOption'
+        '401':
+          description: 未登录
       security:
       - bearer_jwt: []
       x-auth: jwt
@@ -2446,7 +2780,7 @@ components:
       - name
       - description
       - system_prompt
-      - model
+      - model_id
       - max_turns
       - max_cost_usd
       - enabled
@@ -2465,9 +2799,9 @@ components:
           type: integer
           format: int32
           description: 预算：轮次上限（0 = 无限制）
-        model:
+        model_id:
           type: string
-          description: provider/model
+          description: 绑定的 model_id（ADR-033 决策 5）
         name:
           type: string
         owner_user_id:
@@ -2475,7 +2809,7 @@ components:
           description: 个人 owner（ADR-031）：0 = 平台虚拟用户 0（系统保留）
         system_prompt:
           type: string
-          description: custom_system_prompt（指导主体段，注入完整 system_prompt 最末段）
+          description: Custom system prompt（指导主体段，注入完整 system_prompt 最末段）
         tenant_id:
           type: string
     AgentSkillBrief:
@@ -2655,7 +2989,8 @@ components:
 
           仅用于前端展示与历史回放；构建推理上下文时**必须过滤**（ADR-028 决策 6），
           不注入 LLM（provider 序列化未知块类型可能报错）。
-          序列化 tag = `artifact`：`{ "type": "artifact", "path": "data.json" }`
+          序列化 tag = `artifact`：`{ "type": "artifact", "path": "data.json", "suffix": "json", "size": "1B" }`
+          `suffix` / `size` 为可选字段（`#[serde(default)]`）——旧数据（仅 path）反序列化兼容。
         required:
         - path
         - type
@@ -2663,6 +2998,12 @@ components:
           path:
             type: string
             description: workspace 相对路径（前端拼 media URL 用，ADR-028 Q3）
+          size:
+            type: string
+            description: 文件大小智能单位字符串（如 "50B" / "32K" / "64M"）
+          suffix:
+            type: string
+            description: 文件扩展名（去点小写，如 "json"；无扩展名为空串）
           type:
             type: string
             enum:
@@ -2680,21 +3021,25 @@ components:
       - tenant_id
       - user_id
       - title
-      - model
+      - model_id
       - status
       - max_turns
       - max_cost_usd
       - total_turns
       - total_cost_usd
-      - artifact_paths
+      - artifacts
+      - agent_id
       - created_at
       - updated_at
       properties:
-        artifact_paths:
+        agent_id:
+          type: string
+          description: 绑定 agent 定义 ID（ADR-032 决策 1：每个对话绑定一次；None = 未绑定，走现状装配）
+        artifacts:
           type: array
           items:
-            type: string
-          description: 会话级产物路径索引（text[]，write_file 成功追加；默认空数组，ADR-028 决策 2）
+            $ref: '#/components/schemas/ConversationArtifact'
+          description: 会话级产物索引（jsonb 数组，元素 {path, suffix, size}；默认空数组，ADR-028 决策 5 修订）
         created_at:
           type: integer
           format: int64
@@ -2706,8 +3051,9 @@ components:
         max_turns:
           type: integer
           format: int32
-        model:
+        model_id:
           type: string
+          description: 绑定的 model_id（ADR-033 决策 5；为 0 / 兜底时走 llm_models.is_default）
         status:
           type: string
         system_prompt:
@@ -2730,6 +3076,26 @@ components:
           format: int64
         user_id:
           type: string
+    ConversationArtifact:
+      type: object
+      description: |-
+        会话产物条目（`chat_conversations.artifacts` jsonb 数组元素）
+
+        字段与 artifact raw 事件 payload / [`ContentBlock::Artifact`] 对齐（ADR-028 决策 5）：
+        `path` workspace 相对路径、`suffix` 文件扩展名（去点小写）、`size` 智能单位字符串。
+        `suffix` / `size` 为可选字段（`#[serde(default)]`）——旧数据 / 兼容反序列化。
+      required:
+      - path
+      properties:
+        path:
+          type: string
+          description: workspace 相对路径（前端拼 media URL 用，ADR-028 Q3）
+        size:
+          type: string
+          description: 文件大小智能单位字符串（如 "50B" / "32K" / "64M"）
+        suffix:
+          type: string
+          description: 文件扩展名（去点小写，如 "json"；无扩展名为空串）
     CreateAgentRequest:
       type: object
       description: 创建 agent 定义请求体。
@@ -2737,7 +3103,6 @@ components:
       - name
       - description
       - system_prompt
-      - model
       properties:
         description:
           type: string
@@ -2749,15 +3114,18 @@ components:
           type: integer
           format: int32
           description: 预算：轮次上限（默认 0 = 无限制）
-        model:
-          type: string
-          description: provider/model
+        model_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: 绑定的 model_id（ADR-033 决策 5）
         name:
           type: string
           description: agent 名（同租户 + 同 owner 下唯一）
         system_prompt:
           type: string
-          description: custom_system_prompt（指导主体段）
+          description: Custom system prompt（指导主体段）
     CreateConversationRequest:
       type: object
       description: |-
@@ -2766,10 +3134,19 @@ components:
         不含 `user_id`——归属用户由 JWT `AuthUser.user_id` 自动填充（ADR-016）。
       required:
       - title
-      - model
       properties:
-        model:
-          type: string
+        agent_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: 绑定 agent 定义 ID（ADR-032 决策 1：每个对话绑定一次；None = 未绑定，走现状装配）
+        model_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: 绑定的 model_id（ADR-033 决策 5；None = 走 is_default 兜底）
         system_prompt:
           type:
           - string
@@ -2851,6 +3228,36 @@ components:
           - integer
           - 'null'
           format: int32
+    CreateModelRequest:
+      type: object
+      description: 创建模型请求体。
+      required:
+      - model_name
+      - provider_id
+      properties:
+        model_name:
+          type: string
+        provider_id:
+          type: integer
+          format: int64
+    CreateProviderRequest:
+      type: object
+      description: 创建提供方请求体（api-key 为明文，仅入参；落库前用 RSA 公钥加密）。
+      required:
+      - name
+      - base_url
+      - provider
+      - api_key
+      properties:
+        api_key:
+          type: string
+          description: api-key 明文，gateway 侧加密后落库
+        base_url:
+          type: string
+        name:
+          type: string
+        provider:
+          type: string
     CreateTenantRequest:
       type: object
       description: 创建租户请求
@@ -3231,6 +3638,38 @@ components:
         updated_at:
           type: integer
           format: int64
+    ModelMeta:
+      type: object
+      description: 模型 DTO（超管读写用）。
+      required:
+      - id
+      - model_name
+      - provider_id
+      - is_default
+      properties:
+        id:
+          type: string
+        is_default:
+          type: boolean
+          description: 全局默认兜底模型标记
+        model_name:
+          type: string
+        provider_id:
+          type: string
+    ModelOption:
+      type: object
+      description: 登录用户可见的精简模型项（ADR-033 决策 4：仅三字段，供前端模型选择控件）。
+      required:
+      - model_id
+      - model_name
+      - provider_name
+      properties:
+        model_id:
+          type: string
+        model_name:
+          type: string
+        provider_name:
+          type: string
     PaginatedResult:
       type: object
       description: 分页查询结果
@@ -3259,22 +3698,40 @@ components:
           type: integer
           format: int64
           minimum: 0
+    ProviderMeta:
+      type: object
+      description: 提供方 DTO（超管读写用；响应不含 api-key 明文）。
+      required:
+      - id
+      - name
+      - base_url
+      - provider
+      properties:
+        base_url:
+          type: string
+        id:
+          type: string
+        name:
+          type: string
+        provider:
+          type: string
+          description: provider 适配名
     RebindUserRequest:
       type: object
       description: |-
         变更用户租户绑定请求（仅超级管理员，跨租户平台操作）。
 
         仅修改 `tenant_id`，不涉及角色等其它字段（角色仍走 `PUT /user/{id}` 单独设置）。
+        `user_id` / `tenant_id` 收雪花 ID 字符串（前端 JS 无法精确表示 19 位 i64，见 ADR-015），
+        由 handler 内部解析为 i64 再落库查询。
       required:
       - user_id
       - tenant_id
       properties:
         tenant_id:
-          type: integer
-          format: int64
+          type: string
         user_id:
-          type: integer
-          format: int64
+          type: string
     ResumeEntry:
       type: object
       description: AG-UI 中断恢复条目（对应 RUN_FINISHED.outcome.interrupts 的 resume 回复）
@@ -3495,10 +3952,11 @@ components:
           - integer
           - 'null'
           format: int32
-        model:
+        model_id:
           type:
-          - string
+          - integer
           - 'null'
+          format: int64
         name:
           type:
           - string
@@ -3511,10 +3969,11 @@ components:
       type: object
       description: 更新对话请求（所有字段可选，未提供的不更新）
       properties:
-        model:
+        model_id:
           type:
-          - string
+          - integer
           - 'null'
+          format: int64
         system_prompt:
           type:
           - string
@@ -3575,6 +4034,40 @@ components:
           - integer
           - 'null'
           format: int32
+    UpdateModelRequest:
+      type: object
+      description: 更新模型请求体（全字段可选）。
+      properties:
+        model_name:
+          type:
+          - string
+          - 'null'
+        provider_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+    UpdateProviderRequest:
+      type: object
+      description: 更新提供方请求体（全字段可选，更新传入的非空字段）。
+      properties:
+        api_key:
+          type:
+          - string
+          - 'null'
+          description: api-key 明文（提供时重新加密落库；None = 不更新密钥）
+        base_url:
+          type:
+          - string
+          - 'null'
+        name:
+          type:
+          - string
+          - 'null'
+        provider:
+          type:
+          - string
+          - 'null'
     UpdateTenantRequest:
       type: object
       description: 更新租户请求（所有字段可选，未提供的不更新）
@@ -3745,6 +4238,8 @@ tags:
   description: MCP server 管理接口
 - name: agent
   description: Agent 定义管理接口
+- name: llm
+  description: LLM 资源管理接口（超管）
 - name: chat
   description: AG-UI 协议入口（发送触发 + 事件订阅）+ 协作式停止
 - name: media

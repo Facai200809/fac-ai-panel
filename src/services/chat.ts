@@ -26,6 +26,8 @@ interface ListConversationsParams {
 interface CreateAgentOptions {
   /** 惰性建会话成功后回调（pages 用它把新会话挂进 store 列表并高亮） */
   onConversationCreated?: (conv: Conversation) => void;
+  /** 会话绑定的模型（超管配置的 model_id，经 pages 从 modelService.listOptions() 选中注入；覆盖 DEFAULT_MODEL） */
+  model?: string;
 }
 
 const chatService = {
@@ -96,8 +98,8 @@ const chatService = {
     return new ChatAgent({
       threadId: conversationId,
       token,
-      // 注入业务默认实现（闭包引本文件 createConversation，避免 chat-agent.ts 反向依赖本文件形成循环）
-      createConversation: () => chatService.createConversation(),
+      // 闭包捕获 options.model：惰性建会话时用选中模型（覆盖 DEFAULT_MODEL），chat-agent.ts 零感知 model
+      createConversation: () => chatService.createConversation(options?.model ? { model: options.model } : undefined),
       onConversationCreated: options?.onConversationCreated,
     });
   },

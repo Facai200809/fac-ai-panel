@@ -1,7 +1,7 @@
 // MessageRecord[] → Semi Message[] 适配（按 batch 聚合）。
 // 纯函数，无副作用，便于单元测试。
 // 决策依据：spec/chat.md（历史消息适配规则）。
-import type { ContentBlock, MessageRecord, AskUserArgs } from '@/schemas/chat';
+import type { Artifact, ContentBlock, MessageRecord, AskUserArgs } from '@/schemas/chat';
 import { sortContentItems } from '@/components/f-ai-chat/ag-ui-adapter';
 
 /** 后端 MessageRecord.role 映射到 Semi 前端 role（tool 按 assistant 处理） */
@@ -32,8 +32,8 @@ export type AdaptedContentItem = {
   result?: string;
   /** reasoning 聚合时的轮数标记 */
   count?: number;
-  /** artifact（产物）专用：产物路径列表（同 batch 聚合，对齐 tool_call_group） */
-  paths?: string[];
+  /** artifact（产物）专用：产物条目列表（同 batch 聚合，对齐 tool_call_group；元素 {path,suffix,size}） */
+  artifacts?: Artifact[];
   // ── ask_user 专用（ADR-005）──
   /** = tool_use_id = call_id（AskUserMessage.id） */
   id?: string;
@@ -102,7 +102,7 @@ function parseAskUserArgs(input: unknown): AskUserArgs {
  * - reasoning 块 → 收集到 reasonings（flush 时聚合为一条 type:'reasoning' ContentItem，标注 count 轮数）
  * - tool_result 块 → 跨 batch 匹配全局索引中 call_id 对应的 tool_use，附加 result 字段
  * - text 块 → type:'message' ContentItem
- * - artifact 块 → 收集到 artifacts（flush 时聚合为一个 type:'artifact' ContentItem，携带 paths 数组）
+ * - artifact 块 → 收集到 artifacts（flush 时聚合为一个 type:'artifact' ContentItem，携带 artifacts 数组）
  * - content 展示顺序（flush 时排序）：reasoning → tool_call_group → ask_user → message → artifact
  * - system 消息跳过（不展示在对话区）
  */
@@ -122,7 +122,7 @@ export function adaptMessages(records: MessageRecord[]): AdaptedMessage[] {
     items: AdaptedContentItem[];
     toolCalls: AdaptedContentItem[];
     reasonings: AdaptedContentItem[];
-    artifacts: string[];
+    artifacts: Artifact[];
     createdAt: number;
   } | null = null;
 
@@ -153,11 +153,11 @@ export function adaptMessages(records: MessageRecord[]): AdaptedMessage[] {
           children: currentBatch.toolCalls,
         });
       }
-      // ── artifact：同一 batch 聚合为一个，携带 paths 数组（对齐 tool_call_group 分组展示）──
+      // ── artifact：同一 batch 聚合为一个，携带 artifacts 数组（对齐 tool_call_group 分组展示）──
       if (currentBatch.artifacts.length > 0) {
         allItems.push({
           type: 'artifact',
-          paths: currentBatch.artifacts,
+          artifacts: currentBatch.artifacts,
         });
       }
       if (allItems.length > 0) {
@@ -258,8 +258,11 @@ export function adaptMessages(records: MessageRecord[]): AdaptedMessage[] {
             currentBatch.items.push(orphanGroup);
           }
         } else if (block.type === 'artifact') {
-          // ── 产物块：收集到 artifacts（flush 时聚合为一个 type:'artifact' ContentItem，携带 paths）──
-          currentBatch.artifacts.push(block.path);
+          // ── 产物块：收集到 artifacts（flush 时聚合为一个 type:'artifact' ContentItem，携带完整 {path,suffix,size}）──
+          const art: Artifact = { path: block.path };
+          if (block.suffix !== undefined) art.suffix = block.suffix;
+          if (block.size !== undefined) art.size = block.size;
+          currentBatch.artifacts.push(art);
         }
       }
     }

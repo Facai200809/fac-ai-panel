@@ -19,6 +19,7 @@
   --ppt-color: 241 127 83;
   --txt-color: 75 191 235;
   --word-color: 255 215 0;
+  --unknown-color: 97 127 155;
 }
 
 @font-face {

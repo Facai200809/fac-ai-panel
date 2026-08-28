@@ -8,7 +8,10 @@ import { List, Empty, Spin, Typography, Toast, Space, Button, Divider, Modal, In
 import styles from './index.module.less';
 import FCard from '@/components/f-card';
 import FAiChat from '@/components/f-ai-chat';
+import { ArtifactCardItem } from '@/components/f-ai-chat/renderers/artifact-renderer';
 import { chatService } from '@/services/chat';
+import { modelService } from '@/services/model';
+import type { ModelSelectOption } from '@/schemas/model';
 import { useChatStore } from '@/stores/chat';
 import { useAuthStore } from '@/stores/auth';
 import type { Artifact, Conversation, ConversationStatus } from '@/schemas/chat';
@@ -41,6 +44,18 @@ const ChatPage: React.FC = () => {
 
     // ── auth store（取 token 注入 agent）──
     const token = useAuthStore((s) => s.token);
+
+    // ── 模型选择（ADR-011 §5）：推一次 /models 精简列表 + 记录选中 model_id（用于会话创建，覆盖 DEFAULT_MODEL）──
+    const [modelOptions, setModelOptions] = useState<ModelSelectOption[]>([]);
+    const [modelId, setModelId] = useState<string>('');
+
+    // 挂载时拉一次 /models（不随会话切换重拉）
+    useEffect(() => {
+        const t = setTimeout(() => {
+            void modelService.listOptions().then(setModelOptions);
+        }, 0);
+        return () => clearTimeout(t);
+    }, []);
 
     // 挂载加载会话列表（内部默认选中首个并加载其历史消息）
     useEffect(() => {
@@ -84,13 +99,18 @@ const ChatPage: React.FC = () => {
         [refreshConversation],
     );
 
-    // agent 由 chatKey 驱动（null = 草稿态）；token 存在即构造（草稿态也能直接输入发首条消息）
+    // agent 由 chatKey 驱动（null = 草稿态）；token 存在即构造（草稿态也能直接输入发首条消息）。
+    // model 选项：惰性建会话时用选中 modelId 覆盖 DEFAULT_MODEL（ADR-011 §5）；modelId 变化重建 agent 使闭包捕获最新值，
+    // 但 chatKey 不变 → 对话区不重挂载，保住草稿首轮流式。
     const agent = useMemo(
         () =>
             token
-                ? chatService.createAgent(chatKey, token, { onConversationCreated: handleConversationCreated })
+                ? chatService.createAgent(chatKey, token, {
+                      onConversationCreated: handleConversationCreated,
+                      model: modelId || undefined,
+                  })
                 : null,
-        [token, chatKey, handleConversationCreated],
+        [token, chatKey, handleConversationCreated, modelId],
     );
 
     // 历史消息适配（刷新后引用变化 → syncedMessages 触发 hook 整体替换）
@@ -239,18 +259,6 @@ const ChatPage: React.FC = () => {
         )
     }
 
-    const renderArtifactItem = (item: Artifact) => {
-        return (
-            <div key={item.path}>
-                <Typography.Text strong>{item.path}</Typography.Text>
-                <br />
-                <Typography.Text type="tertiary" size="small">
-                    {item.suffix} · {item.size}
-                </Typography.Text>
-            </div>
-        )
-    }
-
     const [historyVisible, setHistoryVisible] = useState(true);
 
     const [filesVisible, setFilesVisible] = useState(false);
@@ -308,6 +316,9 @@ const ChatPage: React.FC = () => {
                         placeholder="输入消息，Enter 发送"
                         conversationStatus={conversationStatus}
                         onError={handleError}
+                        modelOptions={modelOptions}
+                        selectedModelId={modelId}
+                        onModelSelect={setModelId}
                     />
                 ) : (
                     <div className={styles.center}>
@@ -331,18 +342,20 @@ const ChatPage: React.FC = () => {
                 </FCard>
             )}
 
-            {/* 右：产物（跨全高） */}
+            {/* 右：产物（跨全高）——卡片样式复用对话区 ArtifactRenderer */}
             {filesVisible && (
                 <FCard className={styles.history} title="产物列表">
                     {loadingConversations ? (
                         <div className={styles.center}><Spin /></div>
-                    ) : (
+                    ) : (currentConversation?.artifacts?.length ? (
                         <List<Artifact>
-                            dataSource={currentConversation?.artifacts || []}
-                            renderItem={renderArtifactItem}
+                            dataSource={currentConversation.artifacts}
+                            renderItem={(item, index) => <ArtifactCardItem artifact={item} index={index} />}
                             emptyContent={<Empty description="暂无产物" />}
                         />
-                    )}
+                    ) : (
+                        <Empty description="暂无产物" />
+                    ))}
                 </FCard>
             )}
 

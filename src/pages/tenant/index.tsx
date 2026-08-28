@@ -22,6 +22,7 @@ import type {
 import { tenantService } from '@/services/tenant';
 import FStatusTag from '@/components/f-status-tag';
 import { FEmpty } from '@/components/f-empty';
+import { FModalForm } from '@/components/f-modal-form';
 
 const PER_PAGE = 10;
 
@@ -197,46 +198,41 @@ const TenantPage: React.FC = () => {
       </div>
 
       {/* 新增/编辑共用 Modal+Form：name 必填，status 下拉必选 */}
-      <Modal
+      <FModalForm<TenantFormValues>
         key={formKey}
-        title={editor.record ? `编辑租户 - ${editor.record.name}` : '新增租户'}
-        visible={editor.visible}
-        onCancel={() => setEditor({ visible: false, record: null })}
-        footer={null}
-        maskClosable={false}
-        width={440}
-      >
-        <Form<TenantFormValues>
-          onSubmit={(v) => void handleSubmit(v)}
-          labelPosition="left"
-          initValues={editor.record ? formFromRecord(editor.record) : emptyForm()}
-        >
-          <Form.Input
-            field="name"
-            label="名称"
-            rules={[{ required: true, message: '请输入租户名' }]}
-            showClear
-          />
-          <Form.Select
-            field="status"
-            label="状态"
-            style={{ width: '100%' }}
-            optionList={[
-              { value: 'active', label: '生效中' },
-              { value: 'inactive', label: '已停用' },
-              { value: 'suspended', label: '已冻结' },
-            ]}
-          />
-          <div style={{ textAlign: 'right', marginTop: 16 }}>
-            <Button theme="borderless" onClick={() => setEditor({ visible: false, record: null })}>
-              取消
-            </Button>
-            <Button htmlType="submit" theme="solid" loading={submitting} style={{ marginLeft: 8 }}>
-              确定
-            </Button>
-          </div>
-        </Form>
-      </Modal>
+        modalProps={{
+          title: editor.record ? `编辑租户 - ${editor.record.name}` : '新增租户',
+          visible: editor.visible,
+          onCancel: () => setEditor({ visible: false, record: null }),
+          confirmLoading: submitting,
+          maskClosable: false,
+          width: 440,
+        }}
+        formProps={{
+          onSubmit: (v) => void handleSubmit(v),
+          initValues: editor.record ? formFromRecord(editor.record) : emptyForm(),
+          children: (
+            <>
+              <Form.Input
+                field="name"
+                label="名称"
+                rules={[{ required: true, message: '请输入租户名' }]}
+                showClear
+              />
+              <Form.Select
+                field="status"
+                label="状态"
+                style={{ width: '100%' }}
+                optionList={[
+                  { value: 'active', label: '生效中' },
+                  { value: 'inactive', label: '已停用' },
+                  { value: 'suspended', label: '已冻结' },
+                ]}
+              />
+            </>
+          ),
+        }}
+      />
     </div>
   );
 };

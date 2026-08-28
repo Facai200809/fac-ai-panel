@@ -92,14 +92,18 @@ function buildContentItemRenderer(
         count: extractReasoningCount(item),
       });
   }
-  // ── artifact → ArtifactRenderer（产物文件展示，同 batch 聚合为 paths 列表）──
+  // ── artifact → ArtifactRenderer（产物文件展示，同 batch 聚合为 artifacts 列表）──
   if (renderers.artifact) {
     map['artifact'] = (item) => {
-      const artifact = item as { type?: string; paths?: unknown };
-      const paths = Array.isArray(artifact.paths)
-        ? artifact.paths.filter((p): p is string => typeof p === 'string')
-        : [];
-      return renderers.artifact!({ paths });
+      const artifact = item as { type?: string; artifacts?: unknown };
+      const artifacts = (Array.isArray(artifact.artifacts) ? artifact.artifacts : []).filter(
+        (a): a is { path: string; suffix?: string; size?: string } => {
+          if (typeof a !== 'object' || a === null) return false;
+          const p = (a as { path?: unknown }).path;
+          return typeof p === 'string';
+        },
+      );
+      return renderers.artifact!({ artifacts });
     };
   }
   // ── ask_user → AskUserCard（ADR-005 §5）──
@@ -160,6 +164,10 @@ const FAiChat: React.FC<FAiChatProps> = (props) => {
     style,
     // 中断交互
     conversationStatus = 'active',
+    // 模型选择（ADR-011 §5，pages 注入 /models 列表）
+    modelOptions,
+    selectedModelId,
+    onModelSelect,
   } = props;
 
   // ── 默认角色配置：user 角色名取当前登录用户的登录名（未登录回退 '我'），自定义 roleConfig 时优先 ──
@@ -263,7 +271,13 @@ const FAiChat: React.FC<FAiChatProps> = (props) => {
         className="f-card-box"
         generating={inputLocked}
         placeholder={placeholder}
-        renderConfigureArea={() => <InputConfigureArea />}
+        renderConfigureArea={() => (
+          <InputConfigureArea
+            modelOptions={modelOptions}
+            value={selectedModelId}
+            onChange={onModelSelect}
+          />
+        )}
         onMessageSend={(content) => {
           const text = extractTextFromContent(content);
           if (text) {

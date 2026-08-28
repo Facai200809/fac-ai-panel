@@ -12,7 +12,7 @@
   - `use-ag-ui-chat.ts`：内部 hook，消费 `AgentSubscriber`（自 `schemas/agent`）维护消息 / 生成状态，落地防御式增量模型与终态刷新。
   - `ag-ui-adapter.ts`：内部纯函数，ag-ui 事件 → Semi `Message` / `ContentItem`（文本内容项携带 `messageId` 供查找；思考内容项流式聚合为单条带 `count`）。
   - `types.ts`：组件 props / 配置类型（仅依赖 `@/schemas` 与 Semi 类型，agent 表面来自 `schemas/agent`）。
-  - `input-configure-area.tsx`：输入框配置区（`AIChatInput.renderConfigureArea` 渲染入口）：选模型 / 选 MCP / 选技能 / 选 Agent 四个控件。当前为**纯页面占位版本**（不接数据，选项为静态占位数据）。
+  - `input-configure-area.tsx`：输入框配置区（`AIChatInput.renderConfigureArea` 渲染入口）：选模型 / 选 MCP / 选技能 / 选 Agent 四个控件。模型控件已接入后端 `/models` 精简列表（ADR-011 §5，选项经 `FAiChatProps.modelOptions` 注入）；MCP / 技能 / Agent 仍为占位（静态数据，非本期范围）。
   - `renderers/*`：自定义渲染子组件（简陋版：工具调用 / 思考块 / 步骤）。
 
 ## 对外导出（契约标识符）
@@ -136,10 +136,14 @@
 ### 输入框配置区（选模型 / MCP / 技能 / Agent）
 
 - **MUST** `AIChatInput` 内置 `renderConfigureArea`（渲染 `InputConfigureArea`）——输入框配置区提供**选模型 / 选 MCP / 选技能 / 选 Agent** 四个控件，参考 Semi 官方 AIChatInput 配置区示例（`Configure.Select` / `Configure.Mcp`）。
-- **MUST** 当前为**纯页面占位版本**：选项为静态占位数据（模型 `gpt-4o`/`claude-3.5`、MCP `feishu`/`github`/`figma`、技能 `code-review`/`doc-draft`、Agent `agent-basic`/`agent-super`），**不接后端数据、不发请求、不产生副作用**；选择值由 `AIChatInput.Configure` 内部状态托管。
-- **MUST** 每个 `Configure.Select` 以 `field` 唯一标识（`model` / `skill` / `agent`），模型控件带 `initValue` 默认选中；`Configure.Mcp` 对齐 `McpOption`（`value` / `label` / `icon`），`showConfigure=false` 不展示配置按钮。
-- **MUST** 占位选项数据在 `input-configure-area.tsx` 顶部集中定义并导出常量（`MODEL_OPTIONS` / `MCP_OPTIONS` / `SKILL_OPTIONS` / `AGENT_OPTIONS`），便于后续替换为后端真实列表。
-- **MUST NOT** 组件内直接调用数据层 / service 获取真实选项；真实数据接入（模型 / MCP / 技能 / Agent 列表接口）留待后续迭代，届时经 props 或配置注入，保持 `f-ai-chat/` 不反向依赖 `services`。
+- **MUST** 模型控件接入后端 `/models` 精简列表（ADR-011 §5，见步骤 6 / 步骤 7 契约同步）：
+  - 选项经 `FAiChatProps.modelOptions` 注入（类型 `ModelSelectOption[]`），`InputConfigureArea` 仅消费 props，**不** import services。
+  - 空数组 / 缺省 → **不渲染**模型控件（不再有 `gpt-4o` / `claude-3.5` 静态占位）；模型控件为**受控**：`value`（`selectedModelId`）回读选中、`onChange`（`onModelSelect`）上报变更。
+  - 数据来源：pages 挂载时 `modelService.listOptions()` 拉取一次 `/models`，选中 `modelId` 注入 `FAiChatProps`（`modelOptions` / `selectedModelId` / `onModelSelect`）；选中 `modelId` 作为惰性建会话的 `createConversation.model`（覆盖 `DEFAULT_MODEL`，见 `services/chat.ts`）。
+- **MUST** 每个 `Configure.Select` 以 `field` 唯一标识（`model` / `skill` / `agent`）；`Configure.Mcp` 对齐 `McpOption`（`value` / `label` / `icon`），`showConfigure=false` 不展示配置按钮。
+- **MUST** 占位选项数据在 `input-configure-area.tsx` 顶部集中定义并导出常量（`MCP_OPTIONS` / `SKILL_OPTIONS` / `AGENT_OPTIONS`，模型控件已无静态选项），便于后续替换为后端真实列表。
+- **MUST NOT** 组件内直接调用数据层 / service 获取真实选项；保留经 props 注入，保持 `f-ai-chat/` 不反向依赖 `services`（ADR-011 §5）。
+- **MUST NOT** 平台支持 BYOK：`/models` 仅返回超管启用的模型且不含任何密钥，前端选择控件无个人 api-key 输入项。
 
 ## 边界条件
 
@@ -158,4 +162,4 @@
 - Generative UI、多模态（image/audio/video/document）内容渲染。
 - ~~断线重连~~（已由 [ADR-006](../decisions/006-chat-transport-split.md) / `ChatAgent` 落地：指数退避重连 + 孤儿事件静默丢弃）；消息反馈（点赞/点踩/复制/删除/重置）业务落地。
 - 性能优化（增量渲染节流、虚拟列表）。
-- 输入框配置区**真实数据接入**：当前为纯页面占位（静态选项）；待后端提供模型 / MCP / 技能 / Agent 列表接口后，经 props / 配置注入真实选项，并将选择值（模型 / 启用 MCP / 技能 / Agent）传入 `runParameters`（`tools` / `context` / `forwardedProps`）参与 run。
+- ~~输入框配置区接入后端模型列表~~（模型已接入 `/models`，见 ADR-011 §5 与「输入框配置区」）；MCP / 技能 / Agent 配置区仍为占位，待后端提供对应列表接口后经 props / 配置注入真实选项，并将选择值（启用 MCP / 技能 / Agent）传入 `runParameters`（`tools` / `context` / `forwardedProps`）参与 run。

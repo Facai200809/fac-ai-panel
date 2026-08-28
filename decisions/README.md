@@ -16,6 +16,7 @@
 | 008 | [Skill 自己的管理接入](./008-skill-management.md) | Accepted | 2026-08-22 | Skill 自身 list/get/delete 接入，agent 绑定另建 ADR |
 | 009 | [Agent 自身管理接入](./009-agent-management.md) | Accepted | 2026-08-24 | Agent 全 CRUD(list/get/create/update/delete)+启停，含 mcp/skill 装配绑定/解绑 |
 | 010 | [租户与用户管理接入](./010-tenant-user-management.md) | Accepted | 2026-08-23 | 租户(仅 super_admin)+用户(admin) 两页 CRUD；排除用户组/日志 |
+| 011 | [LLM 模型管理接入](./011-llm-model-management.md) | Accepted | 2026-08-27 | super_admin「模型管理」单页左右布局(Provider+Model)；不支持 BYOK，chat 模型选择切真实 /models |
 
 ## 状态约定
 

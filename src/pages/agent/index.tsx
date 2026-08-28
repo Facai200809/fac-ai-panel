@@ -31,6 +31,7 @@ import { agentService } from '@/services/agent';
 import { mcpService } from '@/services/mcp';
 import { skillService } from '@/services/skill';
 import { FEmpty } from '@/components/f-empty';
+import { FModalForm } from '@/components/f-modal-form';
 
 const PER_PAGE = 10;
 /** 绑定候选拉取量：绑定选择弹窗一次性取首页大页，满足多数场景（对齐「取首页分页」约定） */
@@ -491,61 +492,56 @@ const AgentPage: React.FC = () => {
       </div>
 
       {/* 新增/编辑共用 Modal+Form：name/model/description/system_prompt 必填；编辑态追加 enabled Switch */}
-      <Modal
+      <FModalForm<AgentFormValues>
         key={formKey}
-        title={editor.record ? `编辑 Agent - ${editor.record.name}` : '新增 Agent'}
-        visible={editor.visible}
-        onCancel={() => setEditor({ visible: false, record: null })}
-        footer={null}
-        maskClosable={false}
-        width={520}
-      >
-        <Form<AgentFormValues>
-          onSubmit={(v) => void handleSubmit(v)}
-          labelPosition="left"
-          initValues={editor.record ? formFromRecord(editor.record) : emptyForm()}
-        >
-          <Form.Input
-            field="name"
-            label="名称"
-            rules={[{ required: true, message: '请输入名称' }]}
-            showClear
-          />
-          <Form.Input
-            field="model"
-            label="模型 (provider/model)"
-            rules={[{ required: true, message: '请输入模型' }]}
-            showClear
-            placeholder="如 openai/gpt-4o"
-          />
-          <Form.Input
-            field="description"
-            label="描述"
-            rules={[{ required: true, message: '请输入描述' }]}
-            showClear
-          />
-          <Form.TextArea
-            field="system_prompt"
-            label="System Prompt"
-            rules={[{ required: true, message: '请输入 System Prompt' }]}
-            placeholder="指导主体段，会注入完整 system_prompt 最末段"
-            autosize={{ minRows: 3, maxRows: 6 }}
-          />
-          <Form.InputNumber field="max_turns" label="轮次上限 (0=无限制)" min={0} />
-          <Form.InputNumber field="max_cost_usd" label="成本上限 (USD, 0=无限制)" min={0} />
-          {editor.record && (
-            <Form.Switch field="enabled" label="启用" extraText="Agent 启停的唯一入口，提交后经更新接口生效" />
-          )}
-          <div style={{ textAlign: 'right', marginTop: 16 }}>
-            <Button theme="borderless" onClick={() => setEditor({ visible: false, record: null })}>
-              取消
-            </Button>
-            <Button htmlType="submit" theme="solid" loading={submitting} style={{ marginLeft: 8 }}>
-              确定
-            </Button>
-          </div>
-        </Form>
-      </Modal>
+        modalProps={{
+          title: editor.record ? `编辑 Agent - ${editor.record.name}` : '新增 Agent',
+          visible: editor.visible,
+          onCancel: () => setEditor({ visible: false, record: null }),
+          confirmLoading: submitting,
+          maskClosable: false,
+          width: 520,
+        }}
+        formProps={{
+          onSubmit: (v) => void handleSubmit(v),
+          initValues: editor.record ? formFromRecord(editor.record) : emptyForm(),
+          children: (
+            <>
+              <Form.Input
+                field="name"
+                label="名称"
+                rules={[{ required: true, message: '请输入名称' }]}
+                showClear
+              />
+              <Form.Input
+                field="model"
+                label="模型 (provider/model)"
+                rules={[{ required: true, message: '请输入模型' }]}
+                showClear
+                placeholder="如 openai/gpt-4o"
+              />
+              <Form.Input
+                field="description"
+                label="描述"
+                rules={[{ required: true, message: '请输入描述' }]}
+                showClear
+              />
+              <Form.TextArea
+                field="system_prompt"
+                label="System Prompt"
+                rules={[{ required: true, message: '请输入 System Prompt' }]}
+                placeholder="指导主体段，会注入完整 system_prompt 最末段"
+                autosize={{ minRows: 3, maxRows: 6 }}
+              />
+              <Form.InputNumber field="max_turns" label="轮次上限 (0=无限制)" min={0} />
+              <Form.InputNumber field="max_cost_usd" label="成本上限 (USD, 0=无限制)" min={0} />
+              {editor.record && (
+                <Form.Switch field="enabled" label="启用" extraText="Agent 启停的唯一入口，提交后经更新接口生效" />
+              )}
+            </>
+          ),
+        }}
+      />
 
       {/* 详情 Modal：Descriptions 全字段 + mcp/skill 装配绑定/解绑（绑定集经 getById 刷新） */}
       <Modal

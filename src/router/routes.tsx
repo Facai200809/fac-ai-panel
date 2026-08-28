@@ -9,6 +9,7 @@ import SkillPage from '@/pages/skill';
 import McpPage from '@/pages/mcp';
 import TenantPage from '@/pages/tenant';
 import UserPage from '@/pages/user';
+import ModelPage from '@/pages/model';
 import SettingsPage from '@/pages/settings';
 import LoginRoute from './LoginRoute';
 import RequireAuth from './RequireAuth';
@@ -45,6 +46,14 @@ const routes: RouteObject[] = [
         element: (
           <RequireRole roles={['super_admin', 'tenant_admin']}>
             <UserPage />
+          </RequireRole>
+        ),
+      },
+      {
+        path: 'model',
+        element: (
+          <RequireRole roles={['super_admin']}>
+            <ModelPage />
           </RequireRole>
         ),
       },

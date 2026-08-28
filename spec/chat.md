@@ -60,7 +60,7 @@
 - `chatService.createConversation(req?: Partial<CreateConversationRequest>)`（`title` / `model` 缺省时由 service 补默认：title=`新会话 <时间戳>`、model=`DEFAULT_MODEL`（`gpt-4o-mini`，随 service 导出）；后端仍要求 title+model 必填，service 层保证满足；返回 `Conversation`）
 - `chatService.getConversation(id)`（返回 `Conversation`）
 - `chatService.listMessages(conversationId)`（返回 `PaginatedResult<MessageRecord>`，page=1 / per_page=100，取首页覆盖常规对话长度）
-- `chatService.createAgent(conversationId: string | null, token, options?: CreateAgentOptions)`（构造并返回 `ChatAgentSurface`（自建 `ChatAgent`，两段式传输：POST 发送 + GET SSE 通道）；`conversationId` **可空 = 草稿态**——首条消息发送时 agent 内部惰性建会话（复用 `createConversation` 默认 title/model），成功后回调 `options.onConversationCreated(conv)`；`token` 由 pages 从 auth-store 注入，经 agent fetch headers 带 `Authorization: Bearer <token>`；事件分发由 `FAiChat` 组件消费；`@ag-ui/client` 运行时依赖已移除（ADR-006 决策 3））
+- `chatService.createAgent(conversationId: string | null, token, options?: CreateAgentOptions)`（构造并返回 `ChatAgentSurface`（自建 `ChatAgent`，两段式传输：POST 发送 + GET SSE 通道）；`conversationId` **可空 = 草稿态**——首条消息发送时 agent 内部惰性建会话（复用 `createConversation` 默认 title），成功后回调 `options.onConversationCreated(conv)`；`options.model?`（ADR-011 §5）为选中的 model_id，惰性建会话时作为 `createConversation.model`（缺省回退 `DEFAULT_MODEL`），`ChatAgent` 侧零感知 model；`token` 由 pages 从 auth-store 注入，经 agent fetch headers 带 `Authorization: Bearer <token>`；事件分发由 `FAiChat` 组件消费；`@ag-ui/client` 运行时依赖已移除（ADR-006 决策 3））
 
 > 已移除（后端无对应接口）：`getMessages` / `stopGeneration` / `removeConversation`。
 
@@ -142,7 +142,7 @@
 - **删除会话 / 会话管理**：后端本批无 DELETE 接口；待后端补充。
 - **消息分页加载（更多历史）**：当前只取首页（per_page=100）；待后端确认游标分页协议后接入"加载更多"。
 - **分页扩展**：当前首屏取首页；「加载更多 / 无限滚动」留待真实使用反馈。
-- **模型选择 UI**：当前 `createConversation` 由 service 给默认 model；待接入模型选择 UI 后由调用方显式传入。
+- **模型选择 UI**：已接入后端 `/models` 精简列表（ADR-011 §5）：pages 挂载时拉取选项注入 `FAiChat.modelOptions`，选中 `model_id` 经 `onModelSelect` 回传，作为 `createAgent` 的 `options.model` 传入惰性建会话闭包，覆盖 `DEFAULT_MODEL` 兜底；平台不支持 BYOK，前端无个人 api-key 配置入口。
 - ag-ui 传输与事件消费的**具体实现**（两段式 `ChatAgent`、事件协议适配、防御式增量状态机、断线重连）已由 `services/chat-agent.ts` + `FAiChat` 封装组件落地（见 [spec/f-ai-chat.md](./f-ai-chat.md)）。
 - `GET /chat/health`（可用性探测）仅声明端点，前端暂不消费（心跳留待后续）。
 - 富文本附件（图片 / 文件）上传与会话内 `ContentItem[]` 结构化内容（首版 `content` 为纯文本）。

@@ -5,6 +5,7 @@ import type { UserRole } from '@/schemas/user';
 import FChatIcon from '@/components/f-icon/FChatIcon';
 import FAgentIcon from '@/components/f-icon/FAgentIcon';
 import { FMcpIcon, FSkillIcon } from '@/components/f-icon';
+import FLlmManageIcon from '@/components/f-icon/FLlmManageIcon copy';
 
 export interface MenuItem {
   itemKey: string;
@@ -33,6 +34,12 @@ export const PAGE_ITEMS: MenuItem[] = [
     text: '用户管理',
     icon: <IconUserListStroked size='large' />,
     roles: ['super_admin', 'tenant_admin'],
+  },
+  {
+    itemKey: '/model',
+    text: '模型管理',
+    icon: <FLlmManageIcon bold={0.2} size='large' />,
+    roles: ['super_admin'],
   },
 ];
 

@@ -1,87 +1,129 @@
 // renderers/artifact-renderer.tsx
-// selfcheck:ignore-contract -- 本次仅清理未使用 import 与调整图标尺寸，可观测行为不变。
-// 产物渲染：展示产物文件路径列表（同 batch 聚合）。样式从简（占位），后续手调样式。
+// 产物渲染：卡片化展示产物条目列表（同 batch 聚合或会话产物列表共用）。
+// 数据元素为 { path, suffix?, size? }（对齐 openapi ConversationArtifact / ContentBlock::Artifact）。
+// 优先使用后端返回的 suffix/size；旧数据缺省时才从 path 推导后缀、size 缺省则省略展示。
 import React from 'react';
 import { Typography, Space } from '@douyinfe/semi-ui';
+import type { Artifact } from '@/schemas/chat';
+import {
+  FCsvIcon,
+  FExcelIcon,
+  FHtmlIcon,
+  FJsonIcon,
+  FMdIcon,
+  FPdfIcon,
+  FPptIcon,
+  FTxtIcon,
+  FWordIcon,
+} from '@/components/f-icon';
 import { IconChevronRight } from '@douyinfe/semi-icons';
-import type { ArtifactRenderProps } from '../types';
-import FHtmlIcon from '@/components/f-icon/FHtmlIcon';
-import FJsonIcon from '@/components/f-icon/FJsonIcon';
-import FMdIcon from '@/components/f-icon/FMdIcon';
-import FPptIcon from '@/components/f-icon/FPptIcon';
-import { FTxtIcon } from '@/components/f-icon';
+import FUnknownIcon from '@/components/f-icon/FUnknownIcon';
 
+interface IconMeta {
+  color: string;
+  icon: React.ReactNode;
+}
 
-/**
- * 产物渲染。
- * 数据源自 adaptMessages（type:'artifact' 的 ContentItem 携带 paths 数组）或运行时产物事件。
- * 当前仅注册数据渲染（逐个展示路径），样式留待调用方手调。
- */
-const ArtifactRenderer: React.FC<ArtifactRenderProps> = ({ paths }) => {
+/** 文件后缀 → 卡片样式（图标 + 主题色）；颜色变量见 index.css `--*-color` */
+const IconSize = 48;
+const TYPE_MAP: Record<string, IconMeta> = {
+  csv: { color: 'csv-color', icon: <FCsvIcon style={{ fontSize: IconSize }} /> },
+  excel: { color: 'excel-color', icon: <FExcelIcon style={{ fontSize: IconSize }} /> },
+  html: { color: 'html-color', icon: <FHtmlIcon style={{ fontSize: IconSize }} /> },
+  json: { color: 'json-color', icon: <FJsonIcon style={{ fontSize: IconSize }} /> },
+  md: { color: 'md-color', icon: <FMdIcon style={{ fontSize: IconSize }} /> },
+  pdf: { color: 'pdf-color', icon: <FPdfIcon style={{ fontSize: IconSize }} /> },
+  ppt: { color: 'ppt-color', icon: <FPptIcon style={{ fontSize: IconSize }} /> },
+  txt: { color: 'txt-color', icon: <FTxtIcon style={{ fontSize: IconSize }} /> },
+  word: { color: 'word-color', icon: <FWordIcon style={{ fontSize: IconSize }} /> },
+  unknown: { color: 'unknown-color', icon: <FUnknownIcon style={{ fontSize: IconSize }} /> },
+};
 
-  if (!paths || paths.length === 0) return null;
+/** 默认兜底样式（未能识别后缀时） */
+const DEFAULT_META: IconMeta = { color: 'unknown-color', icon: <FUnknownIcon style={{ fontSize: IconSize }} /> };
 
-  // 定宽不限列，自动换行，gap 8px 间距
-  const gridStyle = {
-    display: 'grid',
-    gridTemplateColumns: 'repeat(auto-fill, 350px)',
-    gap: 8,
+/** 从 path 推导后缀（去点小写；无扩展名返回空串） */
+function deriveSuffix(path: string): string {
+  const base = path.split('/').pop() ?? path;
+  const idx = base.lastIndexOf('.');
+  if (idx <= 0 || idx === base.length - 1) return '';
+  return base.slice(idx + 1).toLowerCase();
+}
+
+/** 从 path 推导展示标题（取文件名去扩展名；缺省用 path 本身兜底） */
+function deriveTitle(path: string): string {
+  const base = path.split('/').pop() ?? path;
+  const idx = base.lastIndexOf('.');
+  if (idx <= 0) return base;
+  return base.slice(0, idx) || base;
+}
+
+/** 归一化单个产物条目：{ suffix, size } 取真实值，缺省走 path 推导 / 省略 */
+function resolveArtifact(item: Artifact): { title: string; suffix: string; size?: string; meta: IconMeta } {
+  const suffix = item.suffix ?? deriveSuffix(item.path);
+  const meta = TYPE_MAP[suffix] ?? DEFAULT_META;
+  return {
+    title: deriveTitle(item.path),
+    suffix: suffix || 'file',
+    size: item.size,
+    meta,
+  };
+}
+
+const renderArtifactCard = (item: Artifact, i: number) => {
+  const { title, suffix, size, meta } = resolveArtifact(item);
+  const { color, icon } = meta;
+
+  const boxStyle: React.CSSProperties = {
+    padding: 16,
+    borderRadius: 'var(--semi-border-radius-medium)',
+    backgroundColor: `rgba(var(--${color}) / .2)`,
+    borderLeft: `4px solid rgba(var(--${color}) / .8)`,
+    color: `rgb(var(--${color}))`,
+    cursor: 'pointer',
   };
 
-  const typeMap: Record<string, { color: string, icon: React.ReactNode }> = {
-    'html': {
-      color: 'html-color',
-      icon: <FHtmlIcon style={{ fontSize: 48 }} />,
-    },
-    'json': {
-      color: 'json-color',
-      icon: <FJsonIcon style={{ fontSize: 48 }} />,
-    },
-    'md': {
-      color: 'md-color',
-      icon: <FMdIcon style={{ fontSize: 48 }} />,
-    },
-    'ppt': {
-      color: 'ppt-color',
-      icon: <FPptIcon style={{ fontSize: 48 }} />,
-    },
-    'txt': {
-      color: 'txt-color',
-      icon: <FTxtIcon style={{ fontSize: 48 }} />,
-    }
-  }
-
-  const renderArtifactCardItem = (path: string, i: number) => {
-
-    let suffix = path.split('.').pop() || 'html';
-    if (!Object.keys(typeMap).includes(suffix)) suffix = 'html';
-    const { color, icon } = typeMap[suffix];
-    let title = path.split('.').shift() || 'artifact';
-
-    const boxStyle: React.CSSProperties = {
-      padding: 16,
-      borderRadius: 'var(--semi-border-radius-medium)',
-      backgroundColor: `rgba(var(--${color}) / .2)`,
-      borderLeft: `4px solid rgba(var(--${color}) / .8)`,
-      color: `rgb(var(--${color}))`,
-      cursor: 'pointer',
-    }
-
-    return <div key={`artifact-${i}`} style={boxStyle}>
+  return (
+    <div key={`artifact-${i}`} style={boxStyle}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        {icon}
-        <Space vertical align='start'>
-          <Typography.Title heading={6} ellipsis style={{ color: `rgb(var(--${color}))` }}>{title}</Typography.Title>
-          <Typography.Text ellipsis style={{ color: `rgb(var(--${color}))` }}>{suffix} · 32k</Typography.Text>
+        <Space spacing={24} style={{ maxWidth: 'calc(100% - 48px)' }}>
+          {icon}
+          <Space vertical align="start" style={{ minWidth: 0 }}>
+            <Typography.Title heading={6} ellipsis style={{ color: `rgb(var(--${color}))`, margin: 0, maxWidth: '100%' }}>
+              {title}
+            </Typography.Title>
+            <Typography.Text ellipsis style={{ color: `rgb(var(--${color}))` }}>
+              {size ? `${suffix} · ${size}` : suffix}
+            </Typography.Text>
+          </Space>
         </Space>
-        <IconChevronRight style={{ marginLeft: 16 }} />
+        <IconChevronRight style={{ color: `rgb(var(--${color}))` }} size={'large'} />
       </div>
     </div>
-  }
+  );
+};
+
+export const ArtifactCardItem: React.FC<{ artifact: Artifact, index: number }> = ({ artifact, index }) => {
+  return renderArtifactCard(artifact, index);
+};
+
+/**
+ * 产物渲染。数据源自 adaptMessages（type:'artifacts' 的 ContentItem 携带 artifacts 数组）或会话产物列表。
+ * 点击下载暂不接入（后端 /media/{conversation_id}/{path} 需 JWT，待后续设计）。
+ */
+const ArtifactRenderer: React.FC<{ artifacts: Artifact[] }> = ({ artifacts }) => {
+  const items = artifacts ?? [];
+  if (items.length === 0) return null;
 
   return (
-    <div style={gridStyle}>
-      {paths.map(renderArtifactCardItem)}
+    <div
+      style={{
+        display: 'grid',
+        gridTemplateColumns: 'repeat(auto-fill, 350px)',
+        gap: 8,
+      }}
+    >
+      {items.map(renderArtifactCard)}
     </div>
   );
 };

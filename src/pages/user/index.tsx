@@ -30,6 +30,7 @@ import { tenantService } from '@/services/tenant';
 import { useAuthStore } from '@/stores/auth';
 import FStatusTag from '@/components/f-status-tag';
 import { FEmpty } from '@/components/f-empty';
+import { FModalForm } from '@/components/f-modal-form';
 
 const PER_PAGE = 10;
 /** 调整租户弹窗的租户候选拉取量：一次性取首页大页，满足多数场景（对齐「取首页分页」约定） */
@@ -302,68 +303,63 @@ const UserPage: React.FC = () => {
       </div>
 
       {/* 新增/编辑共用 Modal+Form：username/password/role/status 新增必填；编辑时 password 留空即不改密 */}
-      <Modal
+      <FModalForm<UserFormValues>
         key={formKey}
-        title={editor.record ? `编辑用户 - ${editor.record.username}` : '新增用户'}
-        visible={editor.visible}
-        onCancel={() => setEditor({ visible: false, record: null })}
-        footer={null}
-        maskClosable={false}
-        width={520}
-      >
-        <Form<UserFormValues>
-          onSubmit={(v) => void handleSubmit(v)}
-          labelPosition="left"
-          initValues={editor.record ? formFromRecord(editor.record) : emptyForm()}
-        >
-          <Form.Input
-            field="username"
-            label="用户名"
-            rules={[{ required: true, message: '请输入用户名' }]}
-            showClear
-            disabled={!!editor.record}
-          />
-          <Form.Input
-            field="password"
-            label="密码"
-            mode="password"
-            rules={editor.record ? [] : [{ required: true, message: '请输入初始密码' }]}
-            extraText={editor.record ? '留空则不修改密码' : undefined}
-            showClear
-          />
-          <Form.Select
-            field="role"
-            label="角色"
-            style={{ width: '100%' }}
-            optionList={[
-              { value: 'super_admin', label: ROLE_LABELS.super_admin },
-              { value: 'tenant_admin', label: ROLE_LABELS.tenant_admin },
-              { value: 'user', label: ROLE_LABELS.user },
-            ]}
-          />
-          <Form.Select
-            field="status"
-            label="状态"
-            style={{ width: '100%' }}
-            optionList={[
-              { value: 'active', label: '生效中' },
-              { value: 'inactive', label: '已停用' },
-              { value: 'suspended', label: '已冻结' },
-            ]}
-          />
-          <Form.Input field="display_name" label="显示名" showClear />
-          <Form.Input field="email" label="邮箱" showClear />
-          <Form.Input field="phone" label="手机号" showClear />
-          <div style={{ textAlign: 'right', marginTop: 16 }}>
-            <Button theme="borderless" onClick={() => setEditor({ visible: false, record: null })}>
-              取消
-            </Button>
-            <Button htmlType="submit" theme="solid" loading={submitting} style={{ marginLeft: 8 }}>
-              确定
-            </Button>
-          </div>
-        </Form>
-      </Modal>
+        modalProps={{
+          title: editor.record ? `编辑用户 - ${editor.record.username}` : '新增用户',
+          visible: editor.visible,
+          onCancel: () => setEditor({ visible: false, record: null }),
+          confirmLoading: submitting,
+          maskClosable: false,
+          width: 520,
+        }}
+        formProps={{
+          onSubmit: (v) => void handleSubmit(v),
+          initValues: editor.record ? formFromRecord(editor.record) : emptyForm(),
+          children: (
+            <>
+              <Form.Input
+                field="username"
+                label="用户名"
+                rules={[{ required: true, message: '请输入用户名' }]}
+                showClear
+                disabled={!!editor.record}
+              />
+              <Form.Input
+                field="password"
+                label="密码"
+                mode="password"
+                rules={editor.record ? [] : [{ required: true, message: '请输入初始密码' }]}
+                extraText={editor.record ? '留空则不修改密码' : undefined}
+                showClear
+              />
+              <Form.Select
+                field="role"
+                label="角色"
+                style={{ width: '100%' }}
+                optionList={[
+                  { value: 'super_admin', label: ROLE_LABELS.super_admin },
+                  { value: 'tenant_admin', label: ROLE_LABELS.tenant_admin },
+                  { value: 'user', label: ROLE_LABELS.user },
+                ]}
+              />
+              <Form.Select
+                field="status"
+                label="状态"
+                style={{ width: '100%' }}
+                optionList={[
+                  { value: 'active', label: '生效中' },
+                  { value: 'inactive', label: '已停用' },
+                  { value: 'suspended', label: '已冻结' },
+                ]}
+              />
+              <Form.Input field="display_name" label="显示名" showClear />
+              <Form.Input field="email" label="邮箱" showClear />
+              <Form.Input field="phone" label="手机号" showClear />
+            </>
+          ),
+        }}
+      />
 
       {/* 调整租户弹窗（仅 super_admin 可见入口；跨租户平台操作，仅修改用户 tenant_id） */}
       <Modal

@@ -19,6 +19,7 @@ import { IconGridView, IconListView, IconPlus } from '@douyinfe/semi-icons';
 import styles from './index.module.less';
 import type { McpApiDTO, CreateMcpRequest } from '@/schemas/mcp';
 import { mcpService } from '@/services/mcp';
+import { FModalForm } from '@/components/f-modal-form';
 
 const PER_PAGE = 10;
 
@@ -309,47 +310,45 @@ const McpPage: React.FC = () => {
         )}
       </div>
 
-      <Modal
+      <FModalForm<CreateMcpRequest>
         key={formKey}
-        title="新增 MCP server"
-        visible={visible}
-        onCancel={() => setVisible(false)}
-        footer={null}
-        maskClosable={false}
-        width={480}
-      >
-        <Form<CreateMcpRequest> onSubmit={(v) => void handleCreate(v)} labelPosition="left">
-          <Form.Input
-            field="name"
-            label="名称"
-            rules={[{ required: true, message: '请输入名称' }]}
-            showClear
-          />
-          <Form.Input
-            field="endpoint"
-            label="端点"
-            rules={[{ required: true, message: '请输入端点' }]}
-            showClear
-            placeholder="http(s) 或 stdio 端点"
-          />
-          <Form.Input field="description" label="描述" showClear />
-          <Form.Input field="auth_type" label="认证类型" showClear placeholder="如 bearer / api_key" />
-          <Form.Input
-            field="auth_secret"
-            label="认证密钥"
-            mode="password"
-            extraText="仅提交时使用，服务端加密存储，不会回读"
-          />
-          <div style={{ textAlign: 'right', marginTop: 16 }}>
-            <Button theme="borderless" onClick={() => setVisible(false)}>
-              取消
-            </Button>
-            <Button htmlType="submit" theme="solid" loading={submitting} style={{ marginLeft: 8 }}>
-              确定
-            </Button>
-          </div>
-        </Form>
-      </Modal>
+        modalProps={{
+          title: '新增 MCP server',
+          visible,
+          onCancel: () => setVisible(false),
+          confirmLoading: submitting,
+          maskClosable: false,
+          width: 480,
+        }}
+        formProps={{
+          onSubmit: (v) => void handleCreate(v),
+          children: (
+            <>
+              <Form.Input
+                field="name"
+                label="名称"
+                rules={[{ required: true, message: '请输入名称' }]}
+                showClear
+              />
+              <Form.Input
+                field="endpoint"
+                label="端点"
+                rules={[{ required: true, message: '请输入端点' }]}
+                showClear
+                placeholder="http(s) 或 stdio 端点"
+              />
+              <Form.Input field="description" label="描述" showClear />
+              <Form.Input field="auth_type" label="认证类型" showClear placeholder="如 bearer / api_key" />
+              <Form.Input
+                field="auth_secret"
+                label="认证密钥"
+                mode="password"
+                extraText="仅提交时使用，服务端加密存储，不会回读"
+              />
+            </>
+          ),
+        }}
+      />
     </div>
   );
 };

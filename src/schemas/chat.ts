@@ -70,8 +70,12 @@ interface ReasoningBlock {
 /** 产物内容块（后端落库的记录载体，如生成的教程/文件） */
 interface ArtifactBlock {
   type: 'artifact';
-  /** 产物路径（如 "bubble-sort-tutorial.html"） */
+  /** 产物路径（workspace 相对路径，如 "bubble-sort-tutorial.html"） */
   path: string;
+  /** 文件大小智能单位字符串（如 "50B" / "32K" / "64M"；可选，旧数据缺省） */
+  size?: string;
+  /** 文件扩展名（去点小写，如 "json"；无扩展名为空串；可选，旧数据缺省） */
+  suffix?: string;
 }
 
 /** 消息内容块（判别联合，type 为判别字段） */
@@ -209,10 +213,14 @@ interface ResumeEntry {
 // ════════════════════════════════════════════
 
 
+/** 会话产物条目（对应 openapi ConversationArtifact；suffix/size 可选，旧数据缺省） */
 interface Artifact {
-  path: string
-  suffix: string
-  size: string
+  /** workspace 相对路径（下载/展示用，如 "data.json"） */
+  path: string;
+  /** 文件扩展名（去点小写，如 "json"；无扩展名为空串） */
+  suffix?: string;
+  /** 文件大小智能单位字符串（如 "50B" / "32K" / "64M"） */
+  size?: string;
 }
 
 

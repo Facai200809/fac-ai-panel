@@ -5,7 +5,8 @@ import type { AgentMessage, ChatAgentSurface, RunAgentParameters } from '@/schem
 // Semi 原生组件 props 类型从 lib/es 深路径导入（包 exports 已声明，类型稳定）
 import type { AIChatDialogueProps } from '@douyinfe/semi-ui/lib/es/aiChatDialogue/interface';
 import type { AIChatInputProps } from '@douyinfe/semi-ui/lib/es/aiChatInput/interface';
-import type { AskUserArgs, ConversationStatus, ToolCallMessageGroup } from '@/schemas/chat';
+import type { Artifact, AskUserArgs, ConversationStatus, ToolCallMessageGroup } from '@/schemas/chat';
+import type { ModelSelectOption } from '@/schemas/model';
 // 本地 svg 资源：Vite 编译为 URL 字符串（avatar 字段接受 url）
 import AssistantAvatar from '@/assets/svgs/black-rect-logo.svg';
 
@@ -46,8 +47,8 @@ interface ReasoningRenderProps {
 
 /** 产物渲染 props */
 interface ArtifactRenderProps {
-  /** 产物路径列表（同 batch 聚合） */
-  paths: string[];
+  /** 产物条目列表（同 batch 聚合；元素 {path,suffix,size}） */
+  artifacts: Artifact[];
 }
 
 /** 步骤渲染 props */
@@ -167,6 +168,14 @@ interface FAiChatProps {
   // ── 中断交互（ADR-005）──
   /** 当前会话状态，用于驱动 AskUserCard disable 逻辑 + 输入框锁定 */
   conversationStatus?: ConversationStatus;
+
+  // ── 模型选择（ADR-011 §5，接真实 /models 列表）──
+  /** 模型选择选项（登录用户可见精简列表；由 pages 从 services/model.listOptions() 拉取注入）。空/缺省时不渲染模型控件 */
+  modelOptions?: ModelSelectOption[];
+  /** 当前选中模型（受控：pages 把 value/model_id 回读，作为会话创建的 model 参数覆盖 DEFAULT_MODEL） */
+  selectedModelId?: string;
+  /** 模型选中值变更回调（pages 据此刻录选中 model_id） */
+  onModelSelect?: (modelId: string) => void;
 }
 
 // ════════════════════════════════════════════
