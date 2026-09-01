@@ -4,6 +4,7 @@ import type {
   AgentApiDTO,
   AgentDetail,
   AgentListDTO,
+  AgentSelectOption,
   CreateAgentRequest,
   UpdateAgentRequest,
 } from '@/schemas/agent-management';
@@ -35,6 +36,14 @@ const agentService = {
   /** 删除 agent 定义（软删） */
   remove(id: string): Promise<AgentApiDTO> {
     return agentApi.remove(id);
+  },
+
+  /** 登录用户 agent 选项（供 chat 输入框配置区）；拉取 /agent/list 仅保留已启用项，映射为 Select 选项 */
+  async listOptions(): Promise<AgentSelectOption[]> {
+    const res = await agentApi.list({ page: 1, per_page: 200 });
+    return res.items
+      .filter((a) => a.enabled)
+      .map((a) => ({ value: a.id, label: a.name, description: a.description || undefined }));
   },
 
   /** 绑定 mcp server 到 agent */

@@ -168,6 +168,10 @@ const FAiChat: React.FC<FAiChatProps> = (props) => {
     modelOptions,
     selectedModelId,
     onModelSelect,
+    // agent 选择（ADR-032，pages 注入 /agent/list 已启用列表）
+    agentOptions,
+    selectedAgentId,
+    onAgentSelect,
   } = props;
 
   // ── 默认角色配置：user 角色名取当前登录用户的登录名（未登录回退 '我'），自定义 roleConfig 时优先 ──
@@ -271,11 +275,15 @@ const FAiChat: React.FC<FAiChatProps> = (props) => {
         className="f-card-box"
         generating={inputLocked}
         placeholder={placeholder}
+        round={false}
         renderConfigureArea={() => (
           <InputConfigureArea
             modelOptions={modelOptions}
             value={selectedModelId}
             onChange={onModelSelect}
+            agentOptions={agentOptions}
+            agentValue={selectedAgentId}
+            onAgentChange={onAgentSelect}
           />
         )}
         onMessageSend={(content) => {

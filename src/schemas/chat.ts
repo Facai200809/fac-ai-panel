@@ -231,7 +231,9 @@ interface Conversation {
   tenant_id: string;
   user_id: string;
   title: string;
-  model: string;
+  model_id: string;
+  /** 绑定 agent 定义 ID（ADR-032 决策 1：每个对话绑定一次；None = 未绑定，走现状装配） */
+  agent_id?: string | null;
   status: ConversationStatus;
   max_turns: number;
   max_cost_usd: number;
@@ -245,17 +247,20 @@ interface Conversation {
 
 
 
-/** 创建会话请求（对应 openapi CreateConversationRequest） */
+/** 创建会话请求（对应 openapi CreateConversationRequest；model_id 可空，None = 后端 is_default 兜底） */
 interface CreateConversationRequest {
   title: string;
-  model: string;
+  /** 绑定的 model_id（openapi CreateConversationRequest.model_id 可空；未选不传，后端 is_default 兜底）——雪花 ID 字符串 */
+  model_id?: string | null;
+  /** 绑定 agent 定义 ID（ADR-032 决策 1：每个对话绑定一次；None = 未绑定，走现状装配） */
+  agent_id?: string | null;
   system_prompt?: string | null;
 }
 
 /** 更新会话请求（对应 openapi UpdateConversationRequest，所有字段可选，未提供的不更新） */
 interface UpdateConversationRequest {
   title?: string;
-  model?: string;
+  model_id?: string;
   system_prompt?: string | null;
 }
 

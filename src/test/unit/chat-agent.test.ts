@@ -12,7 +12,7 @@ function makeConversation(id: string): Conversation {
     tenant_id: 't1',
     user_id: 'u1',
     title: '新会话',
-    model: 'gpt-4o-mini',
+    model_id: 'gpt-4o-mini',
     status: 'active',
     max_turns: 50,
     max_cost_usd: 1,

@@ -13,9 +13,6 @@ import type { PaginatedResult } from '@/schemas/common';
 import { conversationApi } from '@/apis/conversation';
 import { messageApi } from '@/apis/message';
 
-/** 默认模型（后端 createConversation 必填 model，前端给默认值，后续接入模型选择 UI 后改显式传入） */
-const DEFAULT_MODEL = 'gpt-4o-mini';
-
 /** 列表查询参数（透传给 apis/conversation.ts） */
 interface ListConversationsParams {
   page?: number;
@@ -26,8 +23,10 @@ interface ListConversationsParams {
 interface CreateAgentOptions {
   /** 惰性建会话成功后回调（pages 用它把新会话挂进 store 列表并高亮） */
   onConversationCreated?: (conv: Conversation) => void;
-  /** 会话绑定的模型（超管配置的 model_id，经 pages 从 modelService.listOptions() 选中注入；覆盖 DEFAULT_MODEL） */
-  model?: string;
+  /** 会话绑定的模型 model_id（超管配置，经 pages 从 modelService.listOptions() 选中注入；未选则不传，后端走 is_default 兜底） */
+  model_id?: string;
+  /** 会话绑定的 agent_id（可选，经 pages 从 agentService.listOptions() 选中注入；ADR-032 决策 1，惰性建会话时绑定） */
+  agent_id?: string;
 }
 
 const chatService = {
@@ -70,16 +69,17 @@ const chatService = {
   },
 
   /**
-   * 新建会话。后端 title + model 必填：
-   * - title 缺省给默认值「新会话」+ 时间戳
-   * - model 缺省取 DEFAULT_MODEL
-   * 调用方也可显式传入完整 req 覆盖默认。
+   * 新建会话。title 缺省给默认值「新会话」+ 时间戳；model_id / agent_id / system_prompt 均按显式传入才注入：
+   * - model_id 未选时不传（openapi CreateConversationRequest.model_id 可空，None = 后端 is_default 兜底；
+   *   前端不再塞虚拟测试模型，避免把假 model_id 当真实数据下发）
+   * - agent_id 可选（ADR-032 决策 1，绑定时注入）
    */
   async createConversation(req?: Partial<CreateConversationRequest>): Promise<Conversation> {
     const payload: CreateConversationRequest = {
       title: req?.title ?? `新会话 ${Date.now()}`,
-      model: req?.model ?? DEFAULT_MODEL,
+      ...(req?.model_id !== undefined ? { model_id: req.model_id } : {}),
       ...(req?.system_prompt !== undefined ? { system_prompt: req.system_prompt } : {}),
+      ...(req?.agent_id !== undefined ? { agent_id: req.agent_id } : {}),
     };
     return conversationApi.create(payload);
   },
@@ -88,7 +88,7 @@ const chatService = {
    * 构造并返回 ChatAgent（两段式传输：GET 建 SSE 通道 + POST 仅发送）。
    *
    * - conversationId：会话 ID；**可传 null**（草稿态）——首条消息发送时 agent 内部
-   *   先经 chatService.createConversation() 惰性建会话（默认 title/model 同 createConversation）
+   *   先经 chatService.createConversation() 惰性建会话（默认 title 同 createConversation；model/agent 透传选中项）
    * - token：Bearer 鉴权头，由 pages 从 auth-store 取传入（ADR-004 §7，不走 axios）
    * - onConversationCreated：惰性建会话成功后回调（页面把新会话挂进列表 + 高亮）
    *
@@ -98,12 +98,21 @@ const chatService = {
     return new ChatAgent({
       threadId: conversationId,
       token,
-      // 闭包捕获 options.model：惰性建会话时用选中模型（覆盖 DEFAULT_MODEL），chat-agent.ts 零感知 model
-      createConversation: () => chatService.createConversation(options?.model ? { model: options.model } : undefined),
+      // 闭包捕获 options.model_id / options.agent_id：惰性建会话时用选中模型与 agent 绑定（未选则不带），
+      // chat-agent.ts 零感知 model_id/agent_id。
+      createConversation: () => chatService.createConversation(createConversationOverrides(options)),
       onConversationCreated: options?.onConversationCreated,
     });
   },
 };
 
-export { chatService, DEFAULT_MODEL };
+/** 组装惰性建会话的覆盖项：仅当显式选中 model_id / agent_id 时注入，缺省回退 createConversation 默认值 */
+function createConversationOverrides(options?: CreateAgentOptions): Partial<CreateConversationRequest> | undefined {
+  const overrides: Partial<CreateConversationRequest> = {};
+  if (options?.model_id) overrides.model_id = options.model_id;
+  if (options?.agent_id) overrides.agent_id = options.agent_id;
+  return Object.keys(overrides).length ? overrides : undefined;
+}
+
+export { chatService };
 export type { ListConversationsParams, CreateAgentOptions };

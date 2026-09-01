@@ -15,13 +15,14 @@
 
 ### schemas
 
-- `AgentApiDTO`（interface：`id` / `tenant_id` / `owner_user_id` / `name` / `description` / `system_prompt` / `model` / `max_turns` / `max_cost_usd` / `enabled`）
+- `AgentApiDTO`（interface：`id` / `tenant_id` / `owner_user_id` / `name` / `description` / `system_prompt` / `model_id` / `max_turns` / `max_cost_usd` / `enabled`；`model_id` 为绑定的模型雪花 ID 十进制字符串，ADR-033 决策 5）
 - `AgentMcpBrief`（interface：`id` / `name` / `description` / `endpoint` / `enabled`；列表入口的 MCP 轻量展示项）
 - `AgentSkillBrief`（interface：`id` / `name` / `description` / `enabled`；列表入口的 skill 轻量展示项）
 - `AgentListDTO`（interface `extends AgentApiDTO`：`mcps?` / `skills?`；列表项带绑定 brief 集）
 - `AgentDetail`（interface `extends AgentApiDTO`：`mcps` / `skills`；详情响应含完整绑定集）
-- `CreateAgentRequest`（interface：`name` / `description` / `system_prompt` / `model` 必填，`max_turns?` / `max_cost_usd?` 可选）
-- `UpdateAgentRequest`（interface：`description?` / `enabled?` / `max_cost_usd?` / `max_turns?` / `model?` / `name?` / `system_prompt?` 全部可空）
+- `CreateAgentRequest`（interface：`name` / `description` / `system_prompt` 必填，`model_id?` 可空（未选走后端 is_default 兜底，ADR-033 决策 5）、`max_turns?` / `max_cost_usd?` 可选）
+- `UpdateAgentRequest`（interface：`description?` / `enabled?` / `max_cost_usd?` / `max_turns?` / `model_id?` / `name?` / `system_prompt?` 全部可空）
+- `AgentSelectOption`（interface：`value`（agent_id 十进制字符串）/ `label`（agent 名）/ `description?`；chat 输入框配置区 agent 下拉选项，由 `agentService.listOptions()` 从 `/agent/list` 已启用项转换而来）
 
 ### apis
 
@@ -69,7 +70,7 @@
 
 ### 页面交互
 
-- **MUST** 新增 / 编辑共用 `Modal + Form`：`name` / `model` / `description` / `system_prompt` 必填，`max_turns` / `max_cost_usd` 数字输入（0 = 无限制）。
+- **MUST** 新增 / 编辑共用 `Modal + Form`：`name` / `model_id` / `description` / `system_prompt` 必填，`max_turns` / `max_cost_usd` 数字输入（0 = 无限制）；`model_id` 用 `Form.Select` 选择，选项来源 `modelService.listOptions()`（`/models` 精简列表，按 provider 分组，对齐会话模型选择），提交以 `model_id` 透传。
 - **MUST** 新增不提交 `enabled`（openapi `CreateAgentRequest` 无 enabled 字段）；编辑态才渲染 `Switch` 并经 `update` 提交启停。
 - **MUST** `enabled` 在列表 / 卡片侧只读 `Tag` 展示（避免高频整行 PUT）。
 - **MUST** 删除需 `Modal.confirm` 二次确认，成功后 `loadList()` 刷新以对齐服务端权威状态；失败 `Toast.error` 不刷新。
@@ -94,3 +95,7 @@
 - **租户筛选**：页面保留筛选外壳，本期不联动数据（`/agent/list` 无按租户过滤出参，登录态暂缺租户上下文）。
 - **加载更多 / 无限滚动**：仅首屏首页 + 手动翻页。
 - **绑定候选翻页/搜索**：绑定选择弹窗仅首页大页 100，不做候选分页与关键字搜索。
+
+| 标识符 | 描述 |
+|-------|------|
+| `AgentSelectOption` | 待补充（自动修补） |

@@ -28,14 +28,19 @@ import type {
 import type { McpApiDTO } from '@/schemas/mcp';
 import type { SkillApiDTO } from '@/schemas/skill';
 import { agentService } from '@/services/agent';
+import { modelService } from '@/services/model';
 import { mcpService } from '@/services/mcp';
 import { skillService } from '@/services/skill';
+import type { ModelSelectOption } from '@/schemas/model';
 import { FEmpty } from '@/components/f-empty';
 import { FModalForm } from '@/components/f-modal-form';
 
 const PER_PAGE = 10;
 /** 绑定候选拉取量：绑定选择弹窗一次性取首页大页，满足多数场景（对齐「取首页分页」约定） */
 const BIND_CANDIDATE_PAGE_SIZE = 100;
+
+/** 无 provider_name 的模型归入的分组标题（对齐输入框配置区「其他」分组） */
+const MODEL_GROUP_FALLBACK = '其他';
 
 /** 详情弹窗绑定项的最小展示契约：列表 brief（AgentMcpBrief/AgentSkillBrief）与详情完整 DTO（McpApiDTO/SkillApiDTO）均满足 */
 interface BoundView {
@@ -54,7 +59,7 @@ interface DetailView {
   name: string;
   description: string;
   system_prompt: string;
-  model: string;
+  model_id: string;
   max_turns: number;
   max_cost_usd: number;
   enabled: boolean;
@@ -65,7 +70,7 @@ interface DetailView {
 /** 表单值：新增/编辑共用；enabled 仅在编辑态提交（openapi CreateAgentRequest 无 enabled 字段） */
 interface AgentFormValues {
   name: string;
-  model: string;
+  model_id: string;
   description: string;
   system_prompt: string;
   max_turns: number;
@@ -83,7 +88,7 @@ interface BindModalState {
 
 const emptyForm = (): AgentFormValues => ({
   name: '',
-  model: '',
+  model_id: '',
   description: '',
   system_prompt: '',
   max_turns: 0,
@@ -112,6 +117,8 @@ const AgentPage: React.FC = () => {
     loading: false,
     selectedIds: [],
   });
+  // 模型选项（对齐会话模型选择，ADR-033 决策 5）：挂载时拉一次 /models 精简列表供表单 Select / 展示映射
+  const [modelOptions, setModelOptions] = useState<ModelSelectOption[]>([]);
 
   const loadList = useCallback(
     async (targetPage?: number) => {
@@ -129,6 +136,14 @@ const AgentPage: React.FC = () => {
     },
     [page],
   );
+
+  // 挂载时拉一次 /models（不随翻页重拉），供表单模型下拉与列表/详情模型名展示
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void modelService.listOptions().then(setModelOptions);
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, []);
 
   useEffect(() => {
     // 初始加载延迟一帧再触发，避免在 effect 内同步 setState（react-hooks/set-state-in-effect）；
@@ -156,7 +171,7 @@ const AgentPage: React.FC = () => {
       if (editor.record) {
         const payload: UpdateAgentRequest = {
           name: values.name,
-          model: values.model,
+          model_id: values.model_id,
           description: values.description,
           system_prompt: values.system_prompt,
           max_turns: values.max_turns,
@@ -168,7 +183,7 @@ const AgentPage: React.FC = () => {
       } else {
         const payload: CreateAgentRequest = {
           name: values.name,
-          model: values.model,
+          model_id: values.model_id,
           description: values.description,
           system_prompt: values.system_prompt,
           max_turns: values.max_turns,
@@ -317,7 +332,7 @@ const AgentPage: React.FC = () => {
             </Typography.Title>
             <Tag color={item.enabled ? 'green' : 'grey'}>{item.enabled ? '启用' : '停用'}</Tag>
           </div>
-          <div className={styles.gridCardModel}>{item.model}</div>
+          <div className={styles.gridCardModel}>{modelLabelOf(item.model_id, modelOptions)}</div>
           <div className={styles.gridCardMeta}>
             <span className={styles.gridCardMetaItem}>轮次 {item.max_turns}</span>
             <span className={styles.gridCardMetaItem}>上限 ${item.max_cost_usd}</span>
@@ -353,7 +368,7 @@ const AgentPage: React.FC = () => {
   const listContent = () => {
     const cols = [
       { title: '名称', dataIndex: 'name' },
-      { title: '模型', dataIndex: 'model' },
+      { title: '模型', dataIndex: 'model_id', render: (_t: string, record: AgentApiDTO) => modelLabelOf(record.model_id, modelOptions) },
       {
         title: '启用',
         dataIndex: 'enabled',
@@ -513,13 +528,24 @@ const AgentPage: React.FC = () => {
                 rules={[{ required: true, message: '请输入名称' }]}
                 showClear
               />
-              <Form.Input
-                field="model"
-                label="模型 (provider/model)"
-                rules={[{ required: true, message: '请输入模型' }]}
-                showClear
-                placeholder="如 openai/gpt-4o"
-              />
+              {/* 模型选择：对接 /models 精简列表，按 provider 分组（对齐会话模型选择）；value=model_id，未命中回退显示 ID */}
+              <Form.Select
+                field="model_id"
+                label="模型"
+                rules={[{ required: true, message: '请选择模型' }]}
+                placeholder="选择模型"
+                style={{ width: '100%' }}
+              >
+                {groupedModelOptions(modelOptions).map(([groupName, groupOptions]) => (
+                  <Select.OptGroup key={groupName} label={groupName}>
+                    {groupOptions.map((o) => (
+                      <Select.Option key={o.value} value={o.value}>
+                        {o.label}
+                      </Select.Option>
+                    ))}
+                  </Select.OptGroup>
+                ))}
+              </Form.Select>
               <Form.Input
                 field="description"
                 label="描述"
@@ -559,7 +585,7 @@ const AgentPage: React.FC = () => {
               size="small"
               data={[
                 { key: '名称', value: detail.name },
-                { key: '模型', value: detail.model },
+                { key: '模型', value: modelLabelOf(detail.model_id, modelOptions) },
                 { key: '状态', value: detail.enabled ? '启用' : '停用' },
                 { key: '轮次上限', value: detail.max_turns },
                 { key: '成本上限(USD)', value: detail.max_cost_usd },
@@ -648,13 +674,30 @@ const AgentPage: React.FC = () => {
 function formFromRecord(record: AgentApiDTO): AgentFormValues {
   return {
     name: record.name,
-    model: record.model,
+    model_id: record.model_id,
     description: record.description,
     system_prompt: record.system_prompt,
     max_turns: record.max_turns,
     max_cost_usd: record.max_cost_usd,
     enabled: record.enabled,
   };
+}
+
+/** model_id → 可读模型名：从 /models 选项按 value 命中返回 label；未命中（已下架/未加载）回退展示 ID */
+function modelLabelOf(modelId: string, options: ModelSelectOption[]): string {
+  return options.find((o) => o.value === modelId)?.label ?? modelId;
+}
+
+/** 按 provider（group）分组模型选项，供 Form.Select 的 OptGroup/Option 渲染（对齐输入框配置区分组逻辑） */
+function groupedModelOptions(options: ModelSelectOption[]): Array<[string, ModelSelectOption[]]> {
+  const map = new Map<string, ModelSelectOption[]>();
+  for (const o of options) {
+    const g = o.group || MODEL_GROUP_FALLBACK;
+    const list = map.get(g) ?? [];
+    list.push(o);
+    map.set(g, list);
+  }
+  return [...map.entries()];
 }
 
 export default AgentPage;

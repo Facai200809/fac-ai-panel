@@ -85,31 +85,33 @@ describe('modelService', () => {
     expect(modelApi.setDefault).toHaveBeenCalledWith('6');
   });
 
-  it('listOptions 应把 ModelOption 转换为 ModelSelectOption（value=model_id，label 附 provider 名）', async () => {
+  it('listOptions 应把 ModelOption 转换为 ModelSelectOption（value=model_id；label 仅模型名；provider 名移到 group）', async () => {
     const raw: ModelOption[] = [
       { model_id: '1', model_name: 'gpt-4o', provider_name: 'OpenAI' },
       { model_id: '2', model_name: 'deepseek-chat', provider_name: 'DeepSeek' },
+      { model_id: '3', model_name: 'legacy-model', provider_name: '' },
     ];
     vi.mocked(modelApi.listOptions).mockResolvedValue(raw);
 
     await expect(modelService.listOptions()).resolves.toEqual([
-      { value: '1', label: 'gpt-4o (OpenAI)' },
-      { value: '2', label: 'deepseek-chat (DeepSeek)' },
+      { value: '1', label: 'gpt-4o', group: 'OpenAI' },
+      { value: '2', label: 'deepseek-chat', group: 'DeepSeek' },
+      { value: '3', label: 'legacy-model', group: undefined },
     ]);
   });
 
-  it('createAgent 的 model 选项经闭包注入惰性建会话（显式 model 覆盖默认，缺省回退 DEFAULT_MODEL）', async () => {
+  it('createAgent 的 model_id 选项经闭包注入惰性建会话（显式 model_id 注入；缺省不带）', async () => {
     vi.mocked(conversationApi.create).mockResolvedValue({} as never);
 
-    // createAgent 的惰性建会话闭包等价于 chatService.createConversation(options.model ? { model } : undefined)
-    // 显式选中 model_id → createConversation 收到该 model
-    await chatService.createConversation({ model: '1001' });
+    // createAgent 的惰性建会话闭包等价于 chatService.createConversation(options.model_id ? { model_id } : undefined)
+    // 显式选中 model_id → createConversation 收到该 model_id
+    await chatService.createConversation({ model_id: '1001' });
     const payload = vi.mocked(conversationApi.create).mock.calls[0][0] as CreateConversationRequest;
-    expect(payload.model).toBe('1001');
+    expect(payload.model_id).toBe('1001');
 
-    // 缺省（未选模型）→ 回退 DEFAULT_MODEL
+    // 缺省（未选模型）→ 不带 model_id（可空，后端 is_default 兜底）
     await chatService.createConversation();
     const fallback = vi.mocked(conversationApi.create).mock.calls[1][0] as CreateConversationRequest;
-    expect(fallback.model).toBe('gpt-4o-mini');
+    expect(fallback.model_id).toBeUndefined();
   });
 });

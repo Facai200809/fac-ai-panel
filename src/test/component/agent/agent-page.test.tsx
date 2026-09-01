@@ -27,6 +27,11 @@ vi.mock('@/services/skill', () => ({
   skillService: { list: vi.fn() },
 }));
 
+// modelService：表单模型下拉与列表/详情模型名映射的数据源
+vi.mock('@/services/model', () => ({
+  modelService: { listOptions: vi.fn() },
+}));
+
 // 桩 Semi UI：仅覆盖 AgentPage 用到的组件；Table 渲染 dataSource 行并触发操作列 render，
 // 支持 rowSelection（候选表多选）以驱动完整绑定流程。
 vi.mock('@douyinfe/semi-ui', () => {
@@ -79,6 +84,7 @@ vi.mock('@douyinfe/semi-ui', () => {
   const Toast = { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() };
   const Form: any = () => <form />;
   Form.Input = () => null;
+  Form.Select = () => null;
   Form.TextArea = () => null;
   Form.InputNumber = () => null;
   Form.Switch = () => null;
@@ -112,6 +118,7 @@ vi.mock('@/components/f-empty', () => ({
 import AgentPage from '@/pages/agent';
 import { agentService } from '@/services/agent';
 import { mcpService } from '@/services/mcp';
+import { modelService } from '@/services/model';
 import { Modal } from '@douyinfe/semi-ui';
 import type { AgentApiDTO, AgentDetail } from '@/schemas/agent-management';
 import type { McpApiDTO } from '@/schemas/mcp';
@@ -125,7 +132,7 @@ function makeAgentDto(id = '1'): AgentApiDTO {
     name: '客服助手',
     description: '处理客户咨询',
     system_prompt: '你是一名客服助手',
-    model: 'openai/gpt-4o',
+    model_id: '3001',
     max_turns: 0,
     max_cost_usd: 0,
     enabled: true,
@@ -185,6 +192,11 @@ function mockListResolved(items: AgentApiDTO[] = [makeAgentDto()]): void {
 describe('AgentPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    // 默认：返回两个模型选项（含 provider 分组），供表单下拉与模型名展示
+    vi.mocked(modelService.listOptions).mockResolvedValue([
+      { value: '3001', label: 'gpt-4o', group: 'openai' },
+      { value: '3002', label: 'claude-3.5', group: 'anthropic' },
+    ]);
   });
 
   it('挂载后应调用 agentService.list 并渲染网格卡片名称', async () => {

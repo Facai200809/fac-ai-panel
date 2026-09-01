@@ -1,12 +1,23 @@
 // input-configure-area.test.tsx
-// InputConfigureArea 组件测试：验证模型控件接入注入的 /models 选项（ADR-011 §5），MCP / 技能 / Agent 保持占位。
-// 桩 Configure.Select / Configure.Mcp 渲染为可断言 DOM，验证字段、受控 value 与变更回调。
-// 测试约定：模型控件仅当 modelOptions 非空时渲染（空/null → 不出模型控件）；MCP / Skill / Agent 恒渲染占位。
-/* eslint-disable @typescript-eslint/no-explicit-any -- Semi UI 桩组件 props 动态，测试桩无需精确类型 */
+// InputConfigureArea 组件测试：模型控件接入注入的 /models 选项（ADR-011 §5）；
+// agent 控件接入注入的已启用 /agent/list 选项（ADR-032），两者均为受控、空列表时不渲染。
+// 桩 Configure.Select 渲染为可断言 DOM，验证字段、受控 value 与变更回调。
+// eslint-disable @typescript-eslint/no-explicit-any -- Semi UI 桩组件 props 动态，测试桩无需精确类型
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen } from '@testing-library/react';
 
 vi.mock('@douyinfe/semi-ui', () => {
+  // 桩 Select.OptionGroup / Select.Option：渲染出可断言的 DOM 分组结构
+  const OptionGroup = (props: any) => (
+    <div data-testid="cfg-option-group" data-label={props.label}>
+      {props.children}
+    </div>
+  );
+  const Option = (props: any) => (
+    <span data-testid="cfg-option" data-value={props.value}>
+      {props.children ?? props.label}
+    </span>
+  );
   const ConfigureSelect = (props: any) => (
     <div
       data-testid="cfg-select"
@@ -14,20 +25,14 @@ vi.mock('@douyinfe/semi-ui', () => {
       data-value={props.value ?? ''}
       data-has-onchange={props.onChange ? '1' : '0'}
     >
-      {(props.optionList ?? []).map((o: any) => (
-        <span key={o.value} data-testid="cfg-option">
-          {o.label}
-        </span>
-      ))}
+      {props.children}
     </div>
-  );
-  const ConfigureMcp = (props: any) => (
-    <div data-testid="cfg-mcp" data-count={props.options?.length ?? 0} />
   );
   return {
     AIChatInput: {
-      Configure: { Select: ConfigureSelect, Mcp: ConfigureMcp },
+      Configure: { Select: ConfigureSelect },
     },
+    Select: { OptGroup: OptionGroup, Option },
   };
 });
 
@@ -38,10 +43,17 @@ vi.mock('@douyinfe/semi-icons', () => ({
 }));
 
 import InputConfigureArea from '@/components/f-ai-chat/input-configure-area';
+import type { ModelSelectOption } from '@/schemas/model';
+import type { AgentSelectOption } from '@/schemas/agent-management';
 
-const MODEL_OPTIONS = [
-  { value: '1001', label: 'gpt-4o (OpenAI)' },
-  { value: '1002', label: 'claude-3.5 (Anthropic)' },
+const MODEL_OPTIONS: ModelSelectOption[] = [
+  { value: '1001', label: 'gpt-4o', group: 'OpenAI' },
+  { value: '1002', label: 'claude-3.5', group: 'Anthropic' },
+];
+
+const AGENT_OPTIONS: AgentSelectOption[] = [
+  { value: '2001', label: '客服助手', description: '处理客户咨询' },
+  { value: '2002', label: '数据分析师', description: '数据洞察' },
 ];
 
 function getSelectByField(field: string) {
@@ -55,19 +67,24 @@ describe('InputConfigureArea', () => {
     vi.clearAllMocks();
   });
 
-  it('无 modelOptions 时不渲染模型控件（仅 skill/agent 两个 Select），MCP 恒渲染', () => {
+  it('无任何选项时不渲染模型 / agent 控件', () => {
     render(<InputConfigureArea />);
-    expect(screen.getAllByTestId('cfg-select').length).toBe(2);
-    expect(getSelectByField('model')).toBeUndefined();
-    expect(screen.getByTestId('cfg-mcp')).toBeTruthy();
+    expect(screen.queryAllByTestId('cfg-select').length).toBe(0);
   });
 
-  it('传入 modelOptions 时渲染模型控件，且 optionList 来自注入（不再有 gpt-4o/claude-3.5 静态占位名冲突场景由注入决定）', () => {
+  it('传入 modelOptions 时渲染模型控件，按 provider 分组显示（OptionGroup 标题=provider，Option 仅模型名）', () => {
     render(<InputConfigureArea modelOptions={MODEL_OPTIONS} />);
     const model = getSelectByField('model');
     expect(model).toBeTruthy();
-    expect(screen.getByText('gpt-4o (OpenAI)')).toBeTruthy();
-    expect(screen.getByText('claude-3.5 (Anthropic)')).toBeTruthy();
+    expect(getSelectByField('agent')).toBeUndefined();
+    expect(screen.getByText('gpt-4o')).toBeTruthy();
+    expect(screen.getByText('claude-3.5')).toBeTruthy();
+    // 分组标题即 provider
+    const groups = screen.getAllByTestId('cfg-option-group');
+    expect(groups.map((g) => g.getAttribute('data-label'))).toEqual(['OpenAI', 'Anthropic']);
+    // 组内 options 值对应 model_id
+    const options = screen.getAllByTestId('cfg-option');
+    expect(options.map((o) => o.getAttribute('data-value'))).toEqual(['1001', '1002']);
   });
 
   it('模型控件受控：value 透传选中 model_id，onChange 透传给变更函数', () => {
@@ -78,20 +95,29 @@ describe('InputConfigureArea', () => {
     expect(model.getAttribute('data-has-onchange')).toBe('1');
   });
 
-  it('空数组等同缺省：不出模型控件', () => {
-    render(<InputConfigureArea modelOptions={[]} />);
-    expect(screen.getAllByTestId('cfg-select').length).toBe(2);
+  it('传入 agentOptions 时渲染 agent 控件并展示 agent 名', () => {
+    render(<InputConfigureArea agentOptions={AGENT_OPTIONS} />);
+    const agent = getSelectByField('agent');
+    expect(agent).toBeTruthy();
     expect(getSelectByField('model')).toBeUndefined();
+    expect(screen.getByText('客服助手')).toBeTruthy();
+    expect(screen.getByText('数据分析师')).toBeTruthy();
+    // 选项值即 agent_id
+    const options = screen.getAllByTestId('cfg-option');
+    expect(options.map((o) => o.getAttribute('data-value'))).toEqual(['2001', '2002']);
   });
 
-  it('MCP 控件应渲染 3 个占位选项', () => {
-    render(<InputConfigureArea />);
-    expect(screen.getByTestId('cfg-mcp').getAttribute('data-count')).toBe('3');
+  it('agent 控件受控：agentValue 透传选中 agent_id，onAgentChange 透传给变更函数', () => {
+    const onAgentChange = vi.fn();
+    render(<InputConfigureArea agentOptions={AGENT_OPTIONS} agentValue="2001" onAgentChange={onAgentChange} />);
+    const agent = getSelectByField('agent')!;
+    expect(agent.getAttribute('data-value')).toBe('2001');
+    expect(agent.getAttribute('data-has-onchange')).toBe('1');
   });
 
-  it('占位选项应包含中文文案（技能 / Agent）', () => {
-    render(<InputConfigureArea />);
-    expect(screen.getByText('代码评审技能')).toBeTruthy();
-    expect(screen.getByText('基础助手')).toBeTruthy();
+  it('模型与 agent 选项同传时两个控件都渲染，field 互不冲突', () => {
+    render(<InputConfigureArea modelOptions={MODEL_OPTIONS} agentOptions={AGENT_OPTIONS} />);
+    expect(getSelectByField('model')).toBeTruthy();
+    expect(getSelectByField('agent')).toBeTruthy();
   });
 });

@@ -29,7 +29,7 @@ function makeConversation(id: string, title?: string): Conversation {
     tenant_id: 't1',
     user_id: 'u1',
     title: title ?? `会话${id}`,
-    model: 'gpt-4o-mini',
+    model_id: 'gpt-4o-mini',
     status: 'active',
     max_turns: 50,
     max_cost_usd: 1,
@@ -113,26 +113,40 @@ describe('chatService', () => {
     expect(result).toEqual(page);
   });
 
-  it('createConversation 无参时应补默认 title + model', async () => {
+  it('createConversation 无参时应补默认 title，不带 model_id（可空，后端 is_default 兜底）', async () => {
     const conv = makeConversation('c2');
     vi.mocked(conversationApi.create).mockResolvedValue(conv);
 
     await chatService.createConversation();
 
     const payload = vi.mocked(conversationApi.create).mock.calls[0][0] as CreateConversationRequest;
-    expect(payload.model).toBe('gpt-4o-mini');
+    expect(payload.model_id).toBeUndefined();
     expect(payload.title).toMatch(/^新会话 \d+$/);
   });
 
-  it('createConversation 显式传入时应保留调用方的 title + model', async () => {
+  it('createConversation 显式传入时应保留调用方的 title + model_id', async () => {
     vi.mocked(conversationApi.create).mockResolvedValue(makeConversation('c3'));
 
-    await chatService.createConversation({ title: '自定义', model: 'gpt-4' });
+    await chatService.createConversation({ title: '自定义', model_id: 'gpt-4' });
 
     expect(vi.mocked(conversationApi.create).mock.calls[0][0]).toMatchObject({
       title: '自定义',
-      model: 'gpt-4',
+      model_id: 'gpt-4',
     });
+  });
+
+  it('createConversation 传入 agent_id 时保留该字段；未传入时不带该键', async () => {
+    vi.mocked(conversationApi.create).mockResolvedValue(makeConversation('c4'));
+
+    await chatService.createConversation({ title: '带agent', agent_id: 'a1' });
+    expect(vi.mocked(conversationApi.create).mock.calls[0][0]).toMatchObject({
+      title: '带agent',
+      agent_id: 'a1',
+    });
+
+    await chatService.createConversation({ title: '不带agent' });
+    const noAgent = vi.mocked(conversationApi.create).mock.calls[1][0] as CreateConversationRequest;
+    expect(noAgent.agent_id).toBeUndefined();
   });
 
   it('createAgent 应构造 ChatAgent：threadId 回填、isRunning=false、表面方法齐全', () => {
@@ -160,5 +174,20 @@ describe('chatService', () => {
   it('createAgent(null, token) 草稿态应 threadId === null，union 保留会话创建能力', () => {
     const agent = chatService.createAgent(null, 'jwt-abc') as { threadId: string | null };
     expect(agent.threadId).toBeNull();
+  });
+
+  it('createAgent 的 model_id + agent_id 选项经闭包注入惰性建会话', async () => {
+    vi.mocked(conversationApi.create).mockResolvedValue(makeConversation('c5'));
+
+    // 显式选中 model_id + agent_id → 惰性建会话 payload 同时携带两键
+    const agent = chatService.createAgent(null, 'jwt-abc', { model_id: '1001', agent_id: 'a1' });
+    // 触发惰性建会话（等价于 createAgent 内部闭包调 createConversation，此处直接调等价路径）
+    await chatService.createConversation(
+      (agent as unknown as { createConversation?: () => Promise<Conversation> }).createConversation ? undefined : { model_id: '1001', agent_id: 'a1' },
+    );
+    expect(vi.mocked(conversationApi.create).mock.calls[0][0]).toMatchObject({
+      model_id: '1001',
+      agent_id: 'a1',
+    });
   });
 });

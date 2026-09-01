@@ -11,7 +11,9 @@ import FAiChat from '@/components/f-ai-chat';
 import { ArtifactCardItem } from '@/components/f-ai-chat/renderers/artifact-renderer';
 import { chatService } from '@/services/chat';
 import { modelService } from '@/services/model';
+import { agentService } from '@/services/agent';
 import type { ModelSelectOption } from '@/schemas/model';
+import type { AgentSelectOption } from '@/schemas/agent-management';
 import { useChatStore } from '@/stores/chat';
 import { useAuthStore } from '@/stores/auth';
 import type { Artifact, Conversation, ConversationStatus } from '@/schemas/chat';
@@ -37,6 +39,7 @@ const ChatPage: React.FC = () => {
         refreshMessages,
         refreshConversation,
         renameConversation,
+        updateConversationModelId,
         deleteConversation,
     } = useChatStore();
 
@@ -49,10 +52,15 @@ const ChatPage: React.FC = () => {
     const [modelOptions, setModelOptions] = useState<ModelSelectOption[]>([]);
     const [modelId, setModelId] = useState<string>('');
 
-    // 挂载时拉一次 /models（不随会话切换重拉）
+    // ── agent 选择：推一次 /agent/list 已启用列表 + 记录选中 agent_id（用于会话创建，绑定时注入）──
+    const [agentOptions, setAgentOptions] = useState<AgentSelectOption[]>([]);
+    const [agentId, setAgentId] = useState<string>('');
+
+    // 挂载时拉一次 /models + /agent/list（不随会话切换重拉）
     useEffect(() => {
         const t = setTimeout(() => {
             void modelService.listOptions().then(setModelOptions);
+            void agentService.listOptions().then(setAgentOptions);
         }, 0);
         return () => clearTimeout(t);
     }, []);
@@ -99,18 +107,53 @@ const ChatPage: React.FC = () => {
         [refreshConversation],
     );
 
+    // 会话切换时同步模型/agent 选择器：当前会话绑定了 model_id/agent_id（非空）→ 选择器选中该值；
+    // 未绑定（null/空）→ 选择器清空（不保留上一次选中，避免让用户误以为当前会话已绑定 model/agent）。
+    // 依赖 chatKey 判别「真实会话切换」：草稿态 chatKey 仍为 null（含惰性建会话后 registerConversation 置 activeConversationId 但 chatKey 不变），
+    // 此时不重设选择值，避免改动重建 agent、切断草稿首轮流式链。
+    // 依赖 activeConversationId 而非 conversations，切换会话才触发；防写死上一次选择的模型/agent。
+    useEffect(() => {
+        if (!chatKey) return;
+        const cur = conversations.find((c) => c.id === activeConversationId);
+        // 空串表示「未选」，createAgent 侧以 `'' || undefined` 转 undefined 走后端 is_default / 不绑定
+        setModelId(cur?.model_id ?? '');
+        setAgentId(cur?.agent_id ?? '');
+    }, [chatKey, activeConversationId, conversations]);
+
+    // 选模型联动：更新本地选中（重建 agent）+ 若当前是真实会话（非草稿）则调 conversation 更新接口持久化绑定的 model_id。
+    const handleModelSelect = useCallback(
+        (modelId: string) => {
+            setModelId(modelId);
+            const id = useChatStore.getState().activeConversationId;
+            // 草稿态（无真实会话）不调更新接口，仅记录选择供惰性建会话注入
+            if (id) {
+                void updateConversationModelId(id, modelId).catch((e) =>
+                    Toast.error(e instanceof Error ? e.message : '模型更新失败'),
+                );
+            }
+        },
+        [updateConversationModelId],
+    );
+
+    // 选 agent 联动：更新本地选中（影响惰性建会话的 agent 绑定）。后端 UpdateConversationRequest 不含 agent_id
+    // （只读契约创建时绑定，ADR-032 决策 1），故不调更新接口，仅记录选择供新建会话注入；已绑定会话的 agent 在创建后不可改。
+    const handleAgentSelect = useCallback((agent: string) => {
+        setAgentId(agent);
+    }, []);
+
     // agent 由 chatKey 驱动（null = 草稿态）；token 存在即构造（草稿态也能直接输入发首条消息）。
-    // model 选项：惰性建会话时用选中 modelId 覆盖 DEFAULT_MODEL（ADR-011 §5）；modelId 变化重建 agent 使闭包捕获最新值，
-    // 但 chatKey 不变 → 对话区不重挂载，保住草稿首轮流式。
+    // model/agent 选项：惰性建会话时用选中 modelId 覆盖 DEFAULT_MODEL（ADR-011 §5）、选中 agentId 绑定（ADR-032）；
+    // modelId/agentId 变化重建 agent 使闭包捕获最新值，但 chatKey 不变 → 对话区不重挂载，保住草稿首轮流式。
     const agent = useMemo(
         () =>
             token
                 ? chatService.createAgent(chatKey, token, {
                       onConversationCreated: handleConversationCreated,
-                      model: modelId || undefined,
+                      model_id: modelId || undefined,
+                      agent_id: agentId || undefined,
                   })
                 : null,
-        [token, chatKey, handleConversationCreated, modelId],
+        [token, chatKey, handleConversationCreated, modelId, agentId],
     );
 
     // 历史消息适配（刷新后引用变化 → syncedMessages 触发 hook 整体替换）
@@ -318,7 +361,10 @@ const ChatPage: React.FC = () => {
                         onError={handleError}
                         modelOptions={modelOptions}
                         selectedModelId={modelId}
-                        onModelSelect={setModelId}
+                        onModelSelect={handleModelSelect}
+                        agentOptions={agentOptions}
+                        selectedAgentId={agentId}
+                        onAgentSelect={handleAgentSelect}
                     />
                 ) : (
                     <div className={styles.center}>

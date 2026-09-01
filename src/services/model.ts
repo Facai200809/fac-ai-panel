@@ -46,11 +46,12 @@ const modelService = {
   },
 };
 
-/** ModelOption → Select 选项：value=model_id(字符串，勿转 Number)；label 附 provider 名提升同名模型辨识 */
+/** ModelOption → Select 选项：value=model_id(字符串，勿转 Number)；label 仅模型名；provider 名移到 group 作为分组标题 */
 function toSelectOption(o: ModelOption): ModelSelectOption {
   return {
     value: o.model_id,
-    label: o.provider_name ? `${o.model_name} (${o.provider_name})` : o.model_name,
+    label: o.model_name,
+    group: o.provider_name || undefined,
   };
 }
 

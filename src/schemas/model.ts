@@ -30,12 +30,15 @@ export interface UpdateModelRequest {
 
 /**
  * chat 输入框配置区模型选择控件选项。
- * value 用 model_id（雪花 ID 十进制字符串，禁止转 Number）；label 拼 provider 名提升同名模型辨识。
- * 由 services/model.listOptions() 将 /models 精简列表（ModelOption）转换为 {value,label} 供 components 消费。
+ * value 用 model_id（雪花 ID 十进制字符串，禁止转 Number）；label 为模型名（provider 名移到 group，
+ * 由组件以 Select.OptionGroup 分组标题展示，避免选项文案冗余）。
+ * 由 services/model.listOptions() 将 /models 精简列表（ModelOption）转换为 {value,label,group} 供 components 消费。
  */
 export interface ModelSelectOption {
   /** 模型 ID（十进制字符串） */
   value: string;
-  /** 展示文案（形如 `model_name (provider_name)`） */
+  /** 展示文案（仅模型名，如 `gpt-4o`） */
   label: string;
+  /** 所属提供方名（可选；作为 Select 分组标题。缺失时组件归入「其他」） */
+  group?: string;
 }

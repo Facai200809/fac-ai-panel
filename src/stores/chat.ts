@@ -42,6 +42,8 @@ interface ChatState {
   syncConversationStatus: (conversationId: string, status: ConversationStatus) => void;
   /** 重命名会话（改列表内对应项 title） */
   renameConversation: (id: string, title: string) => Promise<void>;
+  /** 更新会话绑定的模型：调后端 update 改 model_id，成功后在列表原位替换（模型选择器联动） */
+  updateConversationModelId: (id: string, modelId: string) => Promise<void>;
   /** 删除会话：成功后移除列表；若删除的是当前会话则切到剩余首个，无则回草稿态 */
   deleteConversation: (id: string) => Promise<void>;
 }
@@ -142,6 +144,14 @@ const useChatStore = create<ChatState>()((set, get) => ({
   // 重命名会话：后端更新成功后在列表原位替换 title
   async renameConversation(id, title) {
     const conv = await chatService.updateConversation(id, { title });
+    set((s) => ({
+      conversations: s.conversations.map((c) => (c.id === id ? { ...c, ...conv } : c)),
+    }));
+  },
+
+  // 更新会话绑定模型：后端改 model_id 成功后在列表原位替换（不切换会话，模型选择器由 pages 联动选中）
+  async updateConversationModelId(id, modelId) {
+    const conv = await chatService.updateConversation(id, { model_id: modelId });
     set((s) => ({
       conversations: s.conversations.map((c) => (c.id === id ? { ...c, ...conv } : c)),
     }));

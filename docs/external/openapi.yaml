@@ -677,7 +677,7 @@ paths:
     get:
       tags:
       - conversation
-      description: 分页查询对话列表
+      description: 分页查询对话列表（仅返回本人名下、本租户内的对话）
       parameters:
       - name: page
         in: query
@@ -691,12 +691,6 @@ paths:
         required: false
         schema:
           type: integer
-      - name: user_id
-        in: query
-        description: 过滤字段（等值匹配）
-        required: false
-        schema:
-          type: string
       responses:
         '200':
           description: 成功
@@ -2663,7 +2657,8 @@ components:
           - 'null'
           format: int64
         id:
-          type: string
+          $ref: '#/components/schemas/SnowflakeId'
+          description: 雪花 ID 类型
         ip:
           type: string
         method:
@@ -2674,12 +2669,14 @@ components:
           type: integer
           format: int32
         tenant_id:
-          type: string
+          $ref: '#/components/schemas/SnowflakeId'
+          description: 雪花 ID 类型
         updated_at:
           type: integer
           format: int64
         user_id:
-          type: string
+          $ref: '#/components/schemas/SnowflakeId'
+          description: 操作者雪花 ID
     AgentDef:
       type: object
       description: |-
@@ -2733,12 +2730,14 @@ components:
       - updated_at
       properties:
         conversation_id:
-          type: string
+          $ref: '#/components/schemas/SnowflakeId'
+          description: 会话雪花 ID
         created_at:
           type: integer
           format: int64
         id:
-          type: string
+          $ref: '#/components/schemas/SnowflakeId'
+          description: 雪花 ID 类型
         level:
           type: string
         message:
@@ -2746,7 +2745,8 @@ components:
         module:
           type: string
         tenant_id:
-          type: string
+          $ref: '#/components/schemas/SnowflakeId'
+          description: 雪花 ID 类型
         updated_at:
           type: integer
           format: int64
@@ -2767,7 +2767,8 @@ components:
         endpoint:
           type: string
         id:
-          type: string
+          $ref: '#/components/schemas/SnowflakeId'
+          description: 雪花 ID 类型
         name:
           type: string
     AgentMeta:
@@ -2790,7 +2791,7 @@ components:
         enabled:
           type: boolean
         id:
-          type: string
+          $ref: '#/components/schemas/SnowflakeId'
         max_cost_usd:
           type: number
           format: double
@@ -2800,18 +2801,18 @@ components:
           format: int32
           description: 预算：轮次上限（0 = 无限制）
         model_id:
-          type: string
+          $ref: '#/components/schemas/SnowflakeId'
           description: 绑定的 model_id（ADR-033 决策 5）
         name:
           type: string
         owner_user_id:
-          type: string
+          $ref: '#/components/schemas/SnowflakeId'
           description: 个人 owner（ADR-031）：0 = 平台虚拟用户 0（系统保留）
         system_prompt:
           type: string
           description: Custom system prompt（指导主体段，注入完整 system_prompt 最末段）
         tenant_id:
-          type: string
+          $ref: '#/components/schemas/SnowflakeId'
     AgentSkillBrief:
       type: object
       description: 绑定 skill 的轻量展示项（列表入口用，含雪花 ID 供解绑/详情定位）。
@@ -2826,7 +2827,7 @@ components:
         enabled:
           type: boolean
         id:
-          type: string
+          $ref: '#/components/schemas/SnowflakeId'
         name:
           type: string
     AguiMessage:
@@ -2857,10 +2858,10 @@ components:
       - jobType
       properties:
         conversationId:
-          type: string
+          $ref: '#/components/schemas/SnowflakeId'
           description: 会话 ID（雪花 ID，序列化为 string，ADR-015）
         jobId:
-          type: string
+          $ref: '#/components/schemas/SnowflakeId'
           description: 入队 job ID（雪花 ID，序列化为 string，ADR-015）——前端排障 / 追踪句柄
         jobType:
           type: string
@@ -3021,20 +3022,20 @@ components:
       - tenant_id
       - user_id
       - title
-      - model_id
       - status
       - max_turns
       - max_cost_usd
       - total_turns
       - total_cost_usd
       - artifacts
-      - agent_id
       - created_at
       - updated_at
       properties:
         agent_id:
-          type: string
-          description: 绑定 agent 定义 ID（ADR-032 决策 1：每个对话绑定一次；None = 未绑定，走现状装配）
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/SnowflakeId'
+            description: 绑定 agent 定义 ID（ADR-032 决策 1：每个对话绑定一次；None = 未绑定，走现状装配）
         artifacts:
           type: array
           items:
@@ -3044,7 +3045,7 @@ components:
           type: integer
           format: int64
         id:
-          type: string
+          $ref: '#/components/schemas/SnowflakeId'
         max_cost_usd:
           type: number
           format: double
@@ -3052,8 +3053,10 @@ components:
           type: integer
           format: int32
         model_id:
-          type: string
-          description: 绑定的 model_id（ADR-033 决策 5；为 0 / 兜底时走 llm_models.is_default）
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/SnowflakeId'
+            description: 绑定的 model_id（ADR-033 决策 5；None = 未显式绑定，走 llm_models.is_default 兜底）
         status:
           type: string
         system_prompt:
@@ -3061,7 +3064,7 @@ components:
           - string
           - 'null'
         tenant_id:
-          type: string
+          $ref: '#/components/schemas/SnowflakeId'
         title:
           type: string
         total_cost_usd:
@@ -3075,7 +3078,7 @@ components:
           type: integer
           format: int64
         user_id:
-          type: string
+          $ref: '#/components/schemas/SnowflakeId'
     ConversationArtifact:
       type: object
       description: |-
@@ -3115,11 +3118,10 @@ components:
           format: int32
           description: 预算：轮次上限（默认 0 = 无限制）
         model_id:
-          type:
-          - integer
-          - 'null'
-          format: int64
-          description: 绑定的 model_id（ADR-033 决策 5）
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/SnowflakeId'
+            description: 绑定的 model_id（ADR-033 决策 5）——雪花 ID 类型，接受 string/number
         name:
           type: string
           description: agent 名（同租户 + 同 owner 下唯一）
@@ -3136,17 +3138,15 @@ components:
       - title
       properties:
         agent_id:
-          type:
-          - integer
-          - 'null'
-          format: int64
-          description: 绑定 agent 定义 ID（ADR-032 决策 1：每个对话绑定一次；None = 未绑定，走现状装配）
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/SnowflakeId'
+            description: 绑定 agent 定义 ID（ADR-032 决策 1：每个对话绑定一次；None = 未绑定，走现状装配）——雪花 ID 类型
         model_id:
-          type:
-          - integer
-          - 'null'
-          format: int64
-          description: 绑定的 model_id（ADR-033 决策 5；None = 走 is_default 兜底）
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/SnowflakeId'
+            description: 绑定的 model_id（ADR-033 决策 5；None = 走 is_default 兜底）——雪花 ID 类型，接受 string/number
         system_prompt:
           type:
           - string
@@ -3198,8 +3198,8 @@ components:
       - value
       properties:
         entity_id:
-          type: integer
-          format: int64
+          $ref: '#/components/schemas/SnowflakeId'
+          description: 实体雪花 ID——雪花 ID 类型，接受 string/number（JS 无法精确表示 19 位雪花 ID，见 ADR-015）
         entity_type:
           type: string
         key:
@@ -3219,8 +3219,8 @@ components:
           items:
             $ref: '#/components/schemas/ContentBlock'
         conversation_id:
-          type: integer
-          format: int64
+          $ref: '#/components/schemas/SnowflakeId'
+          description: 会话 ID——雪花 ID 类型：接受 string 或 number，wire 层统一按字符串传输（ADR-015）
         role:
           type: string
         token_count:
@@ -3238,8 +3238,8 @@ components:
         model_name:
           type: string
         provider_id:
-          type: integer
-          format: int64
+          $ref: '#/components/schemas/SnowflakeId'
+          description: provider 雪花 ID——雪花 ID 类型，接受 string/number
     CreateProviderRequest:
       type: object
       description: 创建提供方请求体（api-key 为明文，仅入参；落库前用 RSA 公钥加密）。
@@ -3287,10 +3287,10 @@ components:
           - string
           - 'null'
         group_id:
-          type:
-          - integer
-          - 'null'
-          format: int64
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/SnowflakeId'
+            description: 用户组雪花 ID——雪花 ID 类型，接受 string/number（JS 无法精确表示 19 位雪花 ID，见 ADR-015）
         password:
           type: string
         phone:
@@ -3321,11 +3321,13 @@ components:
           - string
           - 'null'
         id:
-          type: string
+          $ref: '#/components/schemas/SnowflakeId'
+          description: 雪花 ID 类型
         name:
           type: string
         tenant_id:
-          type: string
+          $ref: '#/components/schemas/SnowflakeId'
+          description: 雪花 ID 类型
         updated_at:
           type: integer
           format: int64
@@ -3385,7 +3387,8 @@ components:
         endpoint:
           type: string
         id:
-          type: string
+          $ref: '#/components/schemas/SnowflakeId'
+          description: 雪花 ID 类型
         last_error:
           type:
           - string
@@ -3463,9 +3466,8 @@ components:
           type: string
           description: server 名（1-64 字符，唯一约束 tenant_id + name + deleted_at）
         owner_user_id:
-          type: integer
-          format: int64
-          description: 个人 owner（ADR-031）：0 = 平台虚拟用户 0（系统保留）
+          $ref: '#/components/schemas/SnowflakeId'
+          description: 个人 owner（ADR-031）：0 = 平台虚拟用户 0（系统保留）——雪花 ID 类型，接受 string/number
         status:
           $ref: '#/components/schemas/McpServerStatus'
           description: 运行态
@@ -3546,15 +3548,16 @@ components:
           format: double
           description: cold 的置信度（warm / hot 为 None）
         conversation_id:
-          type:
-          - string
-          - 'null'
-          description: hot 的当前会话绑定（cold / warm 为 None）
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/SnowflakeId'
+            description: hot 的当前会话绑定（cold / warm 为 None，雪花 ID 类型）
         created_at:
           type: integer
           format: int64
         entity_id:
-          type: string
+          $ref: '#/components/schemas/SnowflakeId'
+          description: 关联实体的雪花 ID（entity_type 指定关联表）
         entity_type:
           type: string
         expires_at:
@@ -3564,16 +3567,18 @@ components:
           format: int64
           description: warm 的过期时间（cold / hot 为 None）
         id:
-          type: string
+          $ref: '#/components/schemas/SnowflakeId'
+          description: 雪花 ID 类型
         key:
           type: string
         source_conversation_id:
-          type:
-          - string
-          - 'null'
-          description: cold / warm 的来源溯源
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/SnowflakeId'
+            description: cold / warm 的来源溯源（雪花 ID 类型）
         tenant_id:
-          type: string
+          $ref: '#/components/schemas/SnowflakeId'
+          description: 雪花 ID 类型
         updated_at:
           type: integer
           format: int64
@@ -3614,16 +3619,16 @@ components:
           items:
             $ref: '#/components/schemas/ContentBlock'
         conversation_id:
-          type: string
+          $ref: '#/components/schemas/SnowflakeId'
         created_at:
           type: integer
           format: int64
         id:
-          type: string
+          $ref: '#/components/schemas/SnowflakeId'
         role:
           type: string
         tenant_id:
-          type: string
+          $ref: '#/components/schemas/SnowflakeId'
         token_count:
           type:
           - integer
@@ -3648,14 +3653,16 @@ components:
       - is_default
       properties:
         id:
-          type: string
+          $ref: '#/components/schemas/SnowflakeId'
+          description: 雪花 ID 类型
         is_default:
           type: boolean
           description: 全局默认兜底模型标记
         model_name:
           type: string
         provider_id:
-          type: string
+          $ref: '#/components/schemas/SnowflakeId'
+          description: provider 雪花 ID 类型
     ModelOption:
       type: object
       description: 登录用户可见的精简模型项（ADR-033 决策 4：仅三字段，供前端模型选择控件）。
@@ -3665,7 +3672,8 @@ components:
       - provider_name
       properties:
         model_id:
-          type: string
+          $ref: '#/components/schemas/SnowflakeId'
+          description: 模型雪花 ID
         model_name:
           type: string
         provider_name:
@@ -3710,7 +3718,8 @@ components:
         base_url:
           type: string
         id:
-          type: string
+          $ref: '#/components/schemas/SnowflakeId'
+          description: 雪花 ID 类型（JS 无法精确表示 19 位整数），wire 层恒为字符串
         name:
           type: string
         provider:
@@ -3828,7 +3837,8 @@ components:
         enabled:
           type: boolean
         id:
-          type: string
+          $ref: '#/components/schemas/SnowflakeId'
+          description: 雪花 ID 类型
         name:
           type: string
         source:
@@ -3879,9 +3889,8 @@ components:
           type: string
           description: 技能名（1-64 字符，小写字母数字+连字符，与目录名一致）
         owner_user_id:
-          type: integer
-          format: int64
-          description: 个人 owner（ADR-031）：0 = 平台虚拟用户 0（系统保留，内置/扫描技能归属）
+          $ref: '#/components/schemas/SnowflakeId'
+          description: 个人 owner（ADR-031）：0 = 平台虚拟用户 0（系统保留，内置/扫描技能归属）——雪花 ID 类型，接受 string/number
         source:
           $ref: '#/components/schemas/SkillSource'
           description: 来源
@@ -3908,6 +3917,9 @@ components:
       - high
       - medium
       - low
+    SnowflakeId:
+      type: string
+      description: 雪花 ID，十进制字符串（JS 无法精确表示 19 位整数，见 ADR-015）
     Tenant:
       type: object
       description: 租户（根实体，无 tenant_id）
@@ -3922,7 +3934,8 @@ components:
           type: integer
           format: int64
         id:
-          type: string
+          $ref: '#/components/schemas/SnowflakeId'
+          description: 雪花 ID 类型
         name:
           type: string
         status:
@@ -3953,10 +3966,10 @@ components:
           - 'null'
           format: int32
         model_id:
-          type:
-          - integer
-          - 'null'
-          format: int64
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/SnowflakeId'
+            description: model_id——雪花 ID 类型，接受 string/number
         name:
           type:
           - string
@@ -3970,10 +3983,10 @@ components:
       description: 更新对话请求（所有字段可选，未提供的不更新）
       properties:
         model_id:
-          type:
-          - integer
-          - 'null'
-          format: int64
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/SnowflakeId'
+            description: model_id——雪花 ID 类型，接受 string/number
         system_prompt:
           type:
           - string
@@ -3999,10 +4012,10 @@ components:
       description: 更新记忆请求（所有字段可选，未提供的不更新）
       properties:
         entity_id:
-          type:
-          - integer
-          - 'null'
-          format: int64
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/SnowflakeId'
+            description: 实体雪花 ID——雪花 ID 类型，接受 string/number
         entity_type:
           type:
           - string
@@ -4043,10 +4056,10 @@ components:
           - string
           - 'null'
         provider_id:
-          type:
-          - integer
-          - 'null'
-          format: int64
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/SnowflakeId'
+            description: provider 雪花 ID（可空）——雪花 ID 类型，接受 string/number
     UpdateProviderRequest:
       type: object
       description: 更新提供方请求体（全字段可选，更新传入的非空字段）。
@@ -4093,10 +4106,10 @@ components:
           - string
           - 'null'
         group_id:
-          type:
-          - integer
-          - 'null'
-          format: int64
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/SnowflakeId'
+            description: 用户组雪花 ID——雪花 ID 类型，接受 string/number
         password:
           type:
           - string
@@ -4152,11 +4165,13 @@ components:
           - string
           - 'null'
         group_id:
-          type:
-          - string
-          - 'null'
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/SnowflakeId'
+            description: 所属用户组雪花 ID
         id:
-          type: string
+          $ref: '#/components/schemas/SnowflakeId'
+          description: 雪花 ID 类型
         phone:
           type:
           - string
@@ -4166,7 +4181,8 @@ components:
         status:
           type: string
         tenant_id:
-          type: string
+          $ref: '#/components/schemas/SnowflakeId'
+          description: 雪花 ID 类型
         updated_at:
           type: integer
           format: int64

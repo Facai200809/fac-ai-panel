@@ -28,7 +28,7 @@ function makeAgentDto(id = '1'): AgentApiDTO {
     name: '客服助手',
     description: '处理客户咨询',
     system_prompt: '你是一名客服助手',
-    model: 'openai/gpt-4o',
+    model_id: '3001',
     max_turns: 0,
     max_cost_usd: 0,
     enabled: true,
@@ -70,7 +70,7 @@ describe('agentService', () => {
       name: '新助手',
       description: 'desc',
       system_prompt: 'prompt',
-      model: 'openai/gpt-4o',
+      model_id: '3001',
     };
     vi.mocked(agentApi.create).mockResolvedValue(makeAgentDto());
 

@@ -7,6 +7,7 @@ import type { AIChatDialogueProps } from '@douyinfe/semi-ui/lib/es/aiChatDialogu
 import type { AIChatInputProps } from '@douyinfe/semi-ui/lib/es/aiChatInput/interface';
 import type { Artifact, AskUserArgs, ConversationStatus, ToolCallMessageGroup } from '@/schemas/chat';
 import type { ModelSelectOption } from '@/schemas/model';
+import type { AgentSelectOption } from '@/schemas/agent-management';
 // 本地 svg 资源：Vite 编译为 URL 字符串（avatar 字段接受 url）
 import AssistantAvatar from '@/assets/svgs/black-rect-logo.svg';
 
@@ -176,6 +177,14 @@ interface FAiChatProps {
   selectedModelId?: string;
   /** 模型选中值变更回调（pages 据此刻录选中 model_id） */
   onModelSelect?: (modelId: string) => void;
+
+  // ── agent 选择（ADR-032，接 /agent/list 已启用列表）──
+  /** agent 选择选项（登录用户可见已启用列表；由 pages 从 services/agent.listOptions() 拉取注入）。空/缺省时不渲染 agent 控件 */
+  agentOptions?: AgentSelectOption[];
+  /** 当前选中 agent（受控：pages 把 value/agent_id 回读，作为会话创建绑定的 agent_id） */
+  selectedAgentId?: string;
+  /** agent 选中值变更回调（pages 据此刻录选中 agent_id） */
+  onAgentSelect?: (agentId: string) => void;
 }
 
 // ════════════════════════════════════════════

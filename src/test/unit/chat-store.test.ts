@@ -11,7 +11,6 @@ vi.mock('@/services/chat', () => ({
     createConversation: vi.fn(), // 返回 Conversation
     createAgent: vi.fn(),
   },
-  DEFAULT_MODEL: 'gpt-4o-mini',
 }));
 
 import { useChatStore } from '@/stores/chat';
@@ -36,7 +35,7 @@ function makeConversation(id: string, title?: string): Conversation {
     tenant_id: 't1',
     user_id: 'u1',
     title: title ?? `会话 ${id}`,
-    model: 'gpt-4o-mini',
+    model_id: 'gpt-4o-mini',
     status: 'active',
     max_turns: 50,
     max_cost_usd: 1.0,
