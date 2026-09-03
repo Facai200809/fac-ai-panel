@@ -40,6 +40,7 @@ function makeSubscriber(): AgentSubscriber {
     onToolCallResultEvent: vi.fn(),
     onStepStartedEvent: vi.fn(),
     onStepFinishedEvent: vi.fn(),
+    onArtifactUpdatedEvent: vi.fn(),
   };
 }
 
@@ -200,6 +201,28 @@ describe('ChatAgent 传输层', () => {
     expect(sub.onToolCallResultEvent).toHaveBeenCalledWith({ toolCallId: 't1', content: 'ok', isError: false });
     expect(sub.onRunFinishedEvent).toHaveBeenCalledWith({ runId: 'r1', outcome: { type: 'success' } });
     expect(agent.isRunning).toBe(false);
+  });
+
+  it('artifact-updated 事件归一化为 Artifact 条目（字段类型收窄），path 缺失/非法时忽略', async () => {
+    const agent = new ChatAgent({ threadId: 'c1', token: 'tok' });
+    const sub = makeSubscriber();
+    frames.push(
+      'data: {"type":"artifact-updated","path":"snake.html","size":"11.0K","suffix":"html"}\n\n' +
+        'data: {"type":"artifact-updated","path":"data.json","size":"2B"}\n\n' +
+        'data: {"type":"artifact-updated"}\n\n' + // path 缺失 → 忽略
+        'data: {"type":"artifact-updated","path":""}\n\n', // path 空串 → 忽略
+    );
+
+    await agent.runAgent({}, sub);
+    await flush();
+
+    expect(sub.onArtifactUpdatedEvent).toHaveBeenCalledTimes(2);
+    expect(sub.onArtifactUpdatedEvent).toHaveBeenNthCalledWith(1, {
+      artifact: { path: 'snake.html', size: '11.0K', suffix: 'html' },
+    });
+    expect(sub.onArtifactUpdatedEvent).toHaveBeenNthCalledWith(2, {
+      artifact: { path: 'data.json', size: '2B' },
+    });
   });
 
   it('RUN_ERROR 与带 interrupts 的 RUN_FINISHED 归一化', async () => {

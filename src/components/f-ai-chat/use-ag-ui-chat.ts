@@ -19,7 +19,8 @@ import {
   buildTextContentItem,
   appendToolCallToGroup,
   withToolCallResultInGroup,
-  withAggregatedReasoningRounds,
+  upsertReasoningRound,
+  withUpsertArtifact,
   withStatus,
   withSortedContent,
   mergeSyncedChats,
@@ -295,7 +296,7 @@ function useAgUiChat(params: UseAgUiChatParams): UseAgUiChatReturn {
         );
       },
 
-      // 思考 STARTED：登记本轮 buffer + 顺序；将消息内所有轮次聚合为单条思考项（标注 count）
+      // 思考 STARTED：登记本轮 buffer；按 messageId 平铺/折叠（首个平铺，相邻同族并入组）
       onReasoningMessageStartedEvent({ messageId }) {
         ensureAssistantMessage();
         const msgId = assistantMessageIdRef.current;
@@ -304,21 +305,20 @@ function useAgUiChat(params: UseAgUiChatParams): UseAgUiChatReturn {
           reasoningBuffersRef.current.set(messageId, '');
           reasoningOrderRef.current.push(messageId);
         }
-        const rounds = reasoningOrderRef.current.map((id) => ({ text: reasoningBuffersRef.current.get(id) ?? '' }));
+        const text = reasoningBuffersRef.current.get(messageId) ?? '';
         updateChats((prev) =>
-          prev.map((m) => (m.id === msgId ? withAggregatedReasoningRounds(m, rounds) : m)),
+          prev.map((m) => (m.id === msgId ? upsertReasoningRound(m, messageId, text) : m)),
         );
       },
 
-      // 思考 delta：累计到对应轮次 buffer，再整体重写聚合思考项
+      // 思考 delta：累计对应轮次 buffer，再原位更新该轮文本 + 重算 count
       onReasoningMessageContentEvent({ messageId, delta }) {
         const msgId = assistantMessageIdRef.current;
         if (!msgId) return; // 无活跃回合 → 丢弃（含孤儿 REASONING_CONTENT）
         const next = (reasoningBuffersRef.current.get(messageId) ?? '') + delta;
         reasoningBuffersRef.current.set(messageId, next);
-        const rounds = reasoningOrderRef.current.map((id) => ({ text: reasoningBuffersRef.current.get(id) ?? '' }));
         updateChats((prev) =>
-          prev.map((m) => (m.id === msgId ? withAggregatedReasoningRounds(m, rounds) : m)),
+          prev.map((m) => (m.id === msgId ? upsertReasoningRound(m, messageId, next) : m)),
         );
       },
 
@@ -327,11 +327,10 @@ function useAgUiChat(params: UseAgUiChatParams): UseAgUiChatReturn {
         const msgId = assistantMessageIdRef.current;
         if (!msgId) return;
         const final = reasoningMessageBuffer ?? reasoningBuffersRef.current.get(messageId) ?? '';
-        // 保留 buffer（勿 delete）：聚合项需持续引用该轮文本直到 run 终态清空
+        // 保留 buffer（勿 delete）：该轮文本需持续引用直到 run 终态清空
         reasoningBuffersRef.current.set(messageId, final);
-        const rounds = reasoningOrderRef.current.map((id) => ({ text: reasoningBuffersRef.current.get(id) ?? '' }));
         updateChats((prev) =>
-          prev.map((m) => (m.id === msgId ? withAggregatedReasoningRounds(m, rounds) : m)),
+          prev.map((m) => (m.id === msgId ? upsertReasoningRound(m, messageId, final) : m)),
         );
       },
 
@@ -406,6 +405,16 @@ function useAgUiChat(params: UseAgUiChatParams): UseAgUiChatReturn {
         if (!stepName) return;
         setSteps((prev) =>
           prev.map((s) => (s.stepName === stepName ? { ...s, isActive: false } : s)),
+        );
+      },
+
+      // 产物更新（artifact-updated）：按 path 在当前回合助手消息的 artifact 内容项中 upsert，
+      // 命中更新 size，未命中追加新产物（withUpsertArtifact 纯函数实现）。无活跃回合 → 静默丢弃。
+      onArtifactUpdatedEvent({ artifact }) {
+        const msgId = assistantMessageIdRef.current;
+        if (!msgId) return; // 无活跃回合 → 丢弃（含孤儿 ARTIFACT_UPDATED）
+        updateChats((prev) =>
+          prev.map((m) => (m.id === msgId ? withUpsertArtifact(m, artifact) : m)),
         );
       },
       // STATE_* / ACTIVITY_* / 其他事件：v1 不渲染（不报错）
@@ -520,13 +529,15 @@ function useAgUiChat(params: UseAgUiChatParams): UseAgUiChatReturn {
 
   /**
    * resume 恢复 run：构造 ResumeEntry[] 合并进 runParameters 经 agent.runAgent 发送。
-   * 由 AskUserCard 提交触发。仅 runState='waiting' 时有效。
+   * 由 AskUserCard 提交触发。内部 runState='waiting' 或后端原始 conversationStatus='waiting' 时有效。
    * resume 由组件内部状态机注入，叠加在 pages 提供的 runParameters（tools/context/forwardedProps）之上（ADR-005 §2）。
    */
   const resumeRun = useCallback(
     async (entries: ResumeEntry[]) => {
-      if (runState !== 'waiting') {
-        return; // 非 waiting 态不执行
+      // 可 resume：内部 waiting（活体中断事件已到位）或后端原始 status 已置 waiting（权威暂停态，
+      // 兜底中断事件未处理/漏收的情况）。两者皆满足时前端才能解锁卡片并允许提交。
+      if (runState !== 'waiting' && conversationStatus !== 'waiting') {
+        return;
       }
 
       // ── 乐观回填：将 entries 答案写入 chats 中对应的 AskUserMessage.result ──
@@ -572,7 +583,7 @@ function useAgUiChat(params: UseAgUiChatParams): UseAgUiChatReturn {
         resetRunContext();
       }
     },
-    [runState, agent, runParameters, buildSubscriber, onError, updateRunState, updateChats, resetRunContext],
+    [runState, conversationStatus, agent, runParameters, buildSubscriber, onError, updateRunState, updateChats, resetRunContext],
   );
 
   /**

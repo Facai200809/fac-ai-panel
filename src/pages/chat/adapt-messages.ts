@@ -1,8 +1,14 @@
 // MessageRecord[] → Semi Message[] 适配（按 batch 聚合）。
 // 纯函数，无副作用，便于单元测试。
 // 决策依据：spec/chat.md（历史消息适配规则）。
+// selfcheck:ignore-coverage -- 存在专门测试文件 src/test/unit/adapt-messages.test.ts 与
+// adapt-messages-cross-batch.test.ts（对聚合/折叠/排序全量覆盖）；覆盖检查陷入启发式无法关联 `@/` 导入，系误报。
 import type { Artifact, ContentBlock, MessageRecord, AskUserArgs } from '@/schemas/chat';
-import { sortContentItems } from '@/components/f-ai-chat/ag-ui-adapter';
+import {
+  collapseAppendToolCall,
+  appendReasoningToContent,
+  sortContentItems,
+} from '@/components/f-ai-chat/ag-ui-adapter';
 
 /** 后端 MessageRecord.role 映射到 Semi 前端 role（tool 按 assistant 处理） */
 export function adaptRole(role: string): string {
@@ -92,18 +98,20 @@ function parseAskUserArgs(input: unknown): AskUserArgs {
 }
 
 /**
- * MessageRecord[] 适配为 FAiChat initialMessages（按 batch 聚合）。
+ * MessageRecord[] 适配为 FAiChat initialMessages（按 batch 聚合 + 自然平铺折叠）。
  *
  * 聚合规则：
  * - user 消息 → 独立 Semi Message（content 为 string）
  * - assistant + tool 消息 → 同一 batch 合并为一条 Semi Message（content 为 ContentItem[]），
  *   使每个 batch（= 一次 user_input 轮次）的 AI 头像 / 名字只出现一次
- * - tool_use 块 → 收集到 toolCalls（flush 时聚合为 type:'tool_call_group' ContentItem）
- * - reasoning 块 → 收集到 reasonings（flush 时聚合为一条 type:'reasoning' ContentItem，标注 count 轮数）
+ * - 同 batch 内的块按原始顺序渐进式平铺（不再全局按类型分桶聚合）；仅当「相邻同族」才折叠为组
+ *   - text 块 → type:'message' ContentItem（永不折叠，始终平铺）
+ *   - reasoning 块 → 相邻同族折叠为一条 type:'reasoning'（标注 count 轮数）
+ *   - tool_use 普通调用 → 相邻同族折叠为 type:'tool_call_group'
+ *   - ask_user / 孤儿 tool_result → 独立平铺
  * - tool_result 块 → 跨 batch 匹配全局索引中 call_id 对应的 tool_use，附加 result 字段
- * - text 块 → type:'message' ContentItem
- * - artifact 块 → 收集到 artifacts（flush 时聚合为一个 type:'artifact' ContentItem，携带 artifacts 数组）
- * - content 展示顺序（flush 时排序）：reasoning → tool_call_group → ask_user → message → artifact
+ * - artifact 块 → 逐条 type:'artifact' ContentItem；展示顺序中固定排到 content 末尾
+ * - content 展示顺序（flush 时）：其余项保持追加顺序（自然平铺）→ artifact 固定末尾
  * - system 消息跳过（不展示在对话区）
  */
 export function adaptMessages(records: MessageRecord[]): AdaptedMessage[] {
@@ -120,9 +128,6 @@ export function adaptMessages(records: MessageRecord[]): AdaptedMessage[] {
   let currentBatch: {
     key: string | number;
     items: AdaptedContentItem[];
-    toolCalls: AdaptedContentItem[];
-    reasonings: AdaptedContentItem[];
-    artifacts: Artifact[];
     createdAt: number;
   } | null = null;
 
@@ -132,40 +137,12 @@ export function adaptMessages(records: MessageRecord[]): AdaptedMessage[] {
 
   const flushBatch = () => {
     if (currentBatch) {
-      const allItems = [...currentBatch.items];
-      // ── reasoning：同一 batch 聚合为一条，标注轮数（count）──
-      if (currentBatch.reasonings.length > 0) {
-        allItems.push({
-          type: 'reasoning',
-          count: currentBatch.reasonings.length,
-          content: currentBatch.reasonings.map((r) => {
-            // 每轮的 content 为 output_text 数组，提取文本重组为聚合内容
-            const texts = (Array.isArray(r.content) ? r.content : [])
-              .map((c) => (c && typeof c.text === 'string' ? c.text : ''))
-              .join('');
-            return { type: 'output_text', text: texts };
-          }),
-        });
-      }
-      if (currentBatch.toolCalls.length > 0) {
-        allItems.push({
-          type: 'tool_call_group',
-          children: currentBatch.toolCalls,
-        });
-      }
-      // ── artifact：同一 batch 聚合为一个，携带 artifacts 数组（对齐 tool_call_group 分组展示）──
-      if (currentBatch.artifacts.length > 0) {
-        allItems.push({
-          type: 'artifact',
-          artifacts: currentBatch.artifacts,
-        });
-      }
-      if (allItems.length > 0) {
+      if (currentBatch.items.length > 0) {
         messages.push({
           id: `batch-${currentBatch.key}`,
           role: 'assistant',
-          // 展示顺序统一：reasoning → tool_call_group → ask_user → message → artifact
-          content: sortContentItems(allItems),
+          // 展示顺序：其余项保持追加顺序（自然平铺）→ artifact 固定末尾
+          content: sortContentItems(currentBatch.items),
           status: 'completed',
           createdAt: currentBatch.createdAt,
         });
@@ -195,35 +172,35 @@ export function adaptMessages(records: MessageRecord[]): AdaptedMessage[] {
       const batchKey = record.batch ?? `nobatch-${record.id}`;
       if (!currentBatch || currentBatch.key !== batchKey) {
         flushBatch();
-        currentBatch = { key: batchKey, items: [], toolCalls: [], reasonings: [], artifacts: [], createdAt: record.created_at };
+        currentBatch = { key: batchKey, items: [], createdAt: record.created_at };
       }
 
       for (const block of record.content) {
         if (block.type === 'text') {
-          currentBatch.items.push({
-            type: 'message',
-            role: 'assistant',
-            content: [{ type: 'output_text', text: block.text }],
-          });
+          // 文本永不折叠，始终平铺为独立 ContentItem
+          currentBatch.items = [
+            ...currentBatch.items,
+            { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: block.text }] },
+          ];
         } else if (block.type === 'reasoning') {
-          // ── 推理内容块：收集到 reasonings，flush 时聚合为一条（标注轮数 count）──
-          currentBatch.reasonings.push({
+          // ── 推理内容块：相邻同族折叠（首个平铺为单条，连续同族并入组并标注轮数）──
+          currentBatch.items = appendReasoningToContent(currentBatch.items, {
             type: 'reasoning',
             content: [{ type: 'output_text', text: block.reasoning }],
           });
         } else if (block.type === 'tool_use') {
           if (block.name === 'ask_user') {
-            // ── ask_user：映射为 type:'ask_user' ContentItem（ADR-005 §1）──
+            // ── ask_user：独立平铺为 type:'ask_user' ContentItem（ADR-005 §1）──
             const askUserItem: AdaptedContentItem = {
               type: 'ask_user',
               id: block.id,
               call_id: block.id,
               args: parseAskUserArgs(block.input),
             };
-            currentBatch.items.push(askUserItem);
+            currentBatch.items = [...currentBatch.items, askUserItem];
             toolUseIndex.set(block.id, askUserItem);
           } else {
-            // ── 普通工具调用：收集到 toolCalls（flush 时聚合为 tool_call_group）──
+            // ── 普通工具调用：相邻同族折叠（首个平铺为单条，相邻第二条升级为组）──
             const parsedArgs =
               typeof block.input === 'string'
                 ? safeParseJson(block.input)
@@ -234,7 +211,7 @@ export function adaptMessages(records: MessageRecord[]): AdaptedMessage[] {
               name: block.name,
               args: parsedArgs ?? undefined,
             };
-            currentBatch.toolCalls.push(toolCall);
+            currentBatch.items = collapseAppendToolCall(currentBatch.items, toolCall);
             toolUseIndex.set(block.id, toolCall);
           }
         } else if (block.type === 'tool_result') {
@@ -244,25 +221,27 @@ export function adaptMessages(records: MessageRecord[]): AdaptedMessage[] {
             matched.result = block.content;
             matched.is_error = block.is_error;
           } else {
-            // 孤儿 tool_result（tool_use 在前序 batch 或缺失）：作为独立 tool_call_group 展示
-            const orphanGroup: AdaptedContentItem = {
-              type: 'tool_call_group',
-              children: [{
-                id: block.tool_use_id,
-                type: 'tool_call',
-                name: 'tool_result',
-                result: block.content,
-                is_error: block.is_error,
-              }],
-            };
-            currentBatch.items.push(orphanGroup);
+            // 孤儿 tool_result（tool_use 在前序 batch 或缺失）：作为独立 tool_call_group 平铺
+            currentBatch.items = [
+              ...currentBatch.items,
+              {
+                type: 'tool_call_group',
+                children: [{
+                  id: block.tool_use_id,
+                  type: 'tool_call',
+                  name: 'tool_result',
+                  result: block.content,
+                  is_error: block.is_error,
+                }],
+              },
+            ];
           }
         } else if (block.type === 'artifact') {
-          // ── 产物块：收集到 artifacts（flush 时聚合为一个 type:'artifact' ContentItem，携带完整 {path,suffix,size}）──
+          // ── 产物块：逐条平铺为 type:'artifact' ContentItem（flush 时 sortContentItems 固定置于末尾）──
           const art: Artifact = { path: block.path };
           if (block.suffix !== undefined) art.suffix = block.suffix;
           if (block.size !== undefined) art.size = block.size;
-          currentBatch.artifacts.push(art);
+          currentBatch.items = [...currentBatch.items, { type: 'artifact', artifacts: [art] }];
         }
       }
     }

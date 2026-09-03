@@ -97,7 +97,7 @@
 
 ### stores
 
-- `useChatStore`（Zustand hook），状态字段：`conversations` / `activeConversationId`（列表高亮）/ `chatKey`（对话区挂载会话，null = 草稿态）/ `loadingConversations` / `messages`（`MessageRecord[]`）/ `loadingMessages`；动作：`loadConversations` / `selectConversation` / `createConversation`（草稿）/ `registerConversation` / `refreshMessages`。
+- `useChatStore`（Zustand hook），状态字段：`conversations` / `activeConversationId`（列表高亮）/ `chatKey`（对话区挂载会话，null = 草稿态）/ `loadingConversations` / `messages`（`MessageRecord[]`）/ `loadingMessages` / `selectedArtifactPath`（当前选中产物路径，可空）/ `showArtifactPreview`（产物详情 SideSheet 是否显示，bool）；动作：`loadConversations` / `selectConversation` / `createConversation`（草稿）/ `registerConversation` / `refreshMessages` / `openArtifactPreview` / `closeArtifactPreview`。
 
   - `selectConversation` 为异步：切 `activeConversationId` + `chatKey`，经 `chatService.listMessages` 加载该会话历史消息（防竞态：仅在 `activeConversationId` 未变时写入）。
 
@@ -108,6 +108,10 @@
   - `registerConversation(conv)`：列表前置 + `activeConversationId=conv.id`（高亮），`chatKey` **保持不变**（对话区不重挂载，保住首轮流式展示）。
 
   - `refreshMessages(conversationId)`：run 终态后拉取该会话历史（补充决策 4，page=1 / per\_page=100），防竞态守卫同 `selectConversation`，**不置** `loadingMessages`（避免终态闪烁）。
+
+  - `openArtifactPreview(path)`：置 `selectedArtifactPath=path` + `showArtifactPreview=true`（全局单一驱动 SideSheet 显隐与内容，ADR-012 决策 3）；`closeArtifactPreview()`：仅置 `showArtifactPreview=false`（保留路径供重开）。
+
+  - **MUST** 会话切换 / 新建草稿 / 删除当前会话时**重置**产物预览状态（`selectedArtifactPath=null` + `showArtifactPreview=false`），避免 SideSheet 残留过期产物（ADR-012 负面后果缓解）。
 
   - **不含** `generating` / `sendUserMessage` / `stopGenerate`（运行中流式状态归 `FAiChat` 组件）。
 

@@ -124,16 +124,27 @@ describe('AskUserCard', () => {
     expect(textarea.value).toBe('张三');
   });
 
-  it('conversationStatus=running → disabled（即使无 result）', () => {
-    render(<AskUserCard {...baseProps({ conversationStatus: 'running' })} />);
-    expect(screen.queryByText('提交')).toBeNull();
+  it('conversationStatus=waiting → 可交互（ask_user 等待作答恰是解锁时机）', () => {
+    // waiting 是后端权威暂停态：正等用户回答，卡片表单/提交必须解锁，否则锁死无法提交。
+    render(<AskUserCard {...baseProps({ conversationStatus: 'waiting' })} />);
+    expect(screen.getByText('提交')).toBeDefined();
   });
 
-  it('submitting=true → 立即 disabled（无提交按钮，输入控件置灰）', () => {
-    render(<AskUserCard {...baseProps({ submitting: true })} />);
+  it('conversationStatus=running → disabled（即使无 result，agent 执行中后端会 422）', () => {
+    render(<AskUserCard {...baseProps({ conversationStatus: 'running' })} />);
     expect(screen.queryByText('提交')).toBeNull();
-    const textarea = screen.getByTestId('semi-textarea') as HTMLTextAreaElement;
-    expect(textarea.disabled).toBe(true);
+    expect((screen.getByTestId('semi-textarea') as HTMLTextAreaElement).disabled).toBe(true);
+  });
+
+  it('提交时 → 乐观锁（点击提交后立即 disabled，无提交按钮，输入控件置灰）', () => {
+    const onSubmit = vi.fn();
+    render(<AskUserCard {...baseProps({ onSubmit })} />);
+    fireEvent.change(screen.getByTestId('semi-textarea'), { target: { value: '李四' } });
+    fireEvent.click(screen.getByText('提交'));
+    expect(onSubmit).toHaveBeenCalledWith('李四');
+    // 局部 submitting 置灰：提交按钮消失，输入控件 disabled
+    expect(screen.queryByText('提交')).toBeNull();
+    expect((screen.getByTestId('semi-textarea') as HTMLTextAreaElement).disabled).toBe(true);
   });
 
   it('提交后不清空输入（onSubmit 触发但 textarea 保留已填内容）', () => {

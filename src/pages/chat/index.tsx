@@ -13,7 +13,7 @@ import { chatService } from '@/services/chat';
 import { modelService } from '@/services/model';
 import { agentService } from '@/services/agent';
 import type { ModelSelectOption } from '@/schemas/model';
-import type { AgentSelectOption } from '@/schemas/agent-management';
+import type { AgentApiDTO, AgentSelectOption } from '@/schemas/agent-management';
 import { useChatStore } from '@/stores/chat';
 import { useAuthStore } from '@/stores/auth';
 import type { Artifact, Conversation, ConversationStatus } from '@/schemas/chat';
@@ -21,7 +21,118 @@ import { adaptMessages } from './adapt-messages';
 import {
     IconComment, IconDelete, IconEdit, IconFolderOpen, IconHistory, IconMinusCircle, IconPlus, IconSpin, IconUploadError,
 } from '@douyinfe/semi-icons';
-import { NewConversationEmpty } from '@/components/f-empty';
+import { FEmpty } from '@/components/f-empty';
+import { useNavigate } from 'react-router-dom';
+
+
+
+const colors = [
+    'amber', 'blue', 'cyan', 'green',
+    'grey', 'indigo', 'light-blue', 'light-green',
+    'lime', 'orange', 'pink', 'purple',
+    'red', 'teal', 'violet', 'yellow'
+]
+
+
+const NewConversationEmpty = ({setAgentId}: {setAgentId: (id: string) => void}) => {
+
+    const [items, setItems] = useState<AgentApiDTO[]>([]);
+
+    const navigate = useNavigate();
+
+    const [page, setPage] = useState(1);
+
+    const [total, setTotal] = useState(0);
+
+    const loadList = useCallback(
+        async (targetPage?: number) => {
+            const p = targetPage ?? page;
+            const res = await agentService.list({ page: p, per_page: 9 });
+            setItems(res.items);
+            setTotal(res.total);
+            setPage(p);
+        },
+        [page],
+    );
+
+    const nextPage = useCallback(
+        () => {
+            if (page * 9 >= total) loadList(1);
+            else loadList(page + 1);
+        },
+        [page, loadList],
+    );
+
+
+    const agentGrid = () => {
+
+        const gridStyle = {
+            display: 'grid',
+            gridTemplateColumns: 'repeat(3, 1fr)',
+            gridTemplateRows: `repeat(${Math.ceil(items.length / 3)}, 1fr)`,
+            gap: 16,
+            width: '60vw',
+            maxWidth: 1000,
+            cursor: 'pointer',
+        }
+
+        const agentListItems = items.map((item) => ({
+            id: item.id,
+            name: item.name,
+            description: item.description,
+        }))
+
+        const renderAgentCard = (agent: typeof agentListItems[0], index: number) => {
+
+            const color = colors[index % colors.length]
+
+            const agentCardStyle: React.CSSProperties = {
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'flex-start',
+                justifyContent: 'flex-start',
+                backgroundColor: `rgba(var(--semi-${color}-0), 1)`,
+                borderLeft: `4px solid rgba(var(--semi-${color}-3), 1)`,
+                gap: 8,
+                padding: '8px 16px',
+                borderRadius: 12,
+            }
+
+            return <div style={agentCardStyle} onClick={()=>setAgentId(agent.id)}>
+                <Typography.Text style={{ color: `rgba(var(--semi-${color}-4), 1)` }} strong >{agent.name}</Typography.Text>
+                <Typography.Text style={{ color: `rgba(var(--semi-${color}-4), 1)` }} >{agent.description}</Typography.Text>
+            </div>
+        }
+
+        return (
+            <div style={gridStyle}>
+                {agentListItems.map((agent, index) => renderAgentCard(agent, index))}
+            </div>
+        )
+    }
+
+    // 挂载/翻页时加载 Agent 引导列表（per_page=9）。
+    // setTimeout+cleanup 去重：StrictMode 开发模式 setup→cleanup→setup 只保留最后一次挂载的定时器，
+    // 避免 /per_page=9 双发；loadList 随 page 变化重建，翻页时旧定时器同样被清理，无陈旧闭包。
+    useEffect(() => {
+        const t = setTimeout(() => { void loadList(); }, 0);
+        return () => clearTimeout(t);
+    }, [loadList]);
+
+    return <FEmpty
+        title="选择一个 Agent 开始新的会话!"
+        description={agentGrid()}
+        children={<Space spacing={'loose'} style={{ width: '100%', justifyContent: 'center' }}>
+            <Typography.Text link underline onClick={nextPage} disabled={total<=9}>换一批</Typography.Text>
+            <Divider layout="vertical" />
+            <Typography.Text link underline onClick={()=>navigate('/agent')}>Agent - 智能体</Typography.Text>
+            <Divider layout="vertical" />
+            <Typography.Text link underline onClick={()=>navigate('/skill')}>Skill - 技能</Typography.Text>
+            <Divider layout="vertical" />
+            <Typography.Text link underline onClick={()=>navigate('/mcp')}>Mcp - 拓展工具</Typography.Text>
+        </Space>} />;
+};
+
 
 const ChatPage: React.FC = () => {
     // ── chat store ──
@@ -66,8 +177,13 @@ const ChatPage: React.FC = () => {
     }, []);
 
     // 挂载加载会话列表（内部默认选中首个并加载其历史消息）
+    // setTimeout+cleanup 去重：StrictMode 开发模式 setup→cleanup→setup 会把第一次的定时器清掉，
+    // 只保留最后一次挂载生效，避免 /conversation/list 双发（与上方 /models 同款手法）
     useEffect(() => {
-        void loadConversations();
+        const t = setTimeout(() => {
+            void loadConversations();
+        }, 0);
+        return () => clearTimeout(t);
     }, [loadConversations]);
 
     // 草稿惰性创建成功 → 挂进列表 + 高亮（chatKey 不变 → 对话区不重挂载，保住首轮流式）
@@ -96,6 +212,13 @@ const ChatPage: React.FC = () => {
         const id = useChatStore.getState().activeConversationId;
         if (id) void refreshConversation(id);
     }, [refreshConversation]);
+
+    // 打开产物预览：仅在存在真实会话时允许（media URL 需 conversation_id；草稿态无会话则忽略点击）
+    const openArtifactPreview = useCallback((artifact: Artifact) => {
+        const id = useChatStore.getState().activeConversationId;
+        if (!id) return;
+        useChatStore.getState().openArtifactPreview(artifact.path);
+    }, []);
 
     // run 运行出错 → 同步会话列表 status（run_finished/error 事件）
     const handleError = useCallback(
@@ -145,18 +268,23 @@ const ChatPage: React.FC = () => {
     // model/agent 选项：惰性建会话时用选中 modelId 覆盖 DEFAULT_MODEL（ADR-011 §5）、选中 agentId 绑定（ADR-032）；
     // modelId/agentId 变化重建 agent 使闭包捕获最新值，但 chatKey 不变 → 对话区不重挂载，保住草稿首轮流式。
     const agent = useMemo(
-        () =>
-            token
+        () => {
+            const a = token
                 ? chatService.createAgent(chatKey, token, {
-                      onConversationCreated: handleConversationCreated,
-                      model_id: modelId || undefined,
-                      agent_id: agentId || undefined,
-                  })
-                : null,
+                    onConversationCreated: handleConversationCreated,
+                    model_id: modelId || undefined,
+                    agent_id: agentId || undefined,
+                })
+                : null;
+            return a;
+        },
         [token, chatKey, handleConversationCreated, modelId, agentId],
     );
 
-    // 历史消息适配（刷新后引用变化 → syncedMessages 触发 hook 整体替换）
+    // 历史消息适配（来源为 store.messages，随会话切换/终态刷新变化）。
+    // 同一份 initialMessages 喂给 FAiChat 两个 props：initialMessages（挂载时 state 播种）与
+    // syncedMessages（run 终态刷新后引用变化 → hook 在非流式时整体替换）。二者职责不同、缺一不可，
+    // 别以为「同值 = 冗余」而删掉其中一个。半受控模式（无 controlledChats）。
     const initialMessages = useMemo(() => adaptMessages(messages), [messages]);
 
     // ── 当前活跃会话的状态（驱动 AskUserCard disable + 输入框锁定，ADR-005 §3）──
@@ -305,7 +433,7 @@ const ChatPage: React.FC = () => {
     const [historyVisible, setHistoryVisible] = useState(true);
 
     const [filesVisible, setFilesVisible] = useState(false);
-    
+
 
     return (
         <div className={styles.container}>
@@ -357,6 +485,9 @@ const ChatPage: React.FC = () => {
                         onRunFinished={handleRunFinished}
                         onRunStarted={handleRunStarted}
                         placeholder="输入消息，Enter 发送"
+                        // 空态由页面注入：业务空态（选 Agent 引导，拉真实 agents + 分页）属页面职责，
+                        // 组件层不耦合具体空态实现（ADR-006 草稿态唯一入口）
+                        emptyState={<NewConversationEmpty setAgentId={setAgentId} />}
                         conversationStatus={conversationStatus}
                         onError={handleError}
                         modelOptions={modelOptions}
@@ -365,10 +496,11 @@ const ChatPage: React.FC = () => {
                         agentOptions={agentOptions}
                         selectedAgentId={agentId}
                         onAgentSelect={handleAgentSelect}
+                        onArtifactClick={openArtifactPreview}
                     />
                 ) : (
                     <div className={styles.center}>
-                        {loadingMessages ? <Spin /> : <NewConversationEmpty />}
+                        {loadingMessages ? <Spin /> : <NewConversationEmpty setAgentId={setAgentId} />}
                     </div>
                 )}
             </FCard>
@@ -396,7 +528,10 @@ const ChatPage: React.FC = () => {
                     ) : (currentConversation?.artifacts?.length ? (
                         <List<Artifact>
                             dataSource={currentConversation.artifacts}
-                            renderItem={(item, index) => <ArtifactCardItem artifact={item} index={index} />}
+                            renderItem={(item, index) => <>
+                                <ArtifactCardItem artifact={item} index={index} onClick={openArtifactPreview} />
+                                <div style={{ height: '16px', width: '100%' }} />
+                            </>}
                             emptyContent={<Empty description="暂无产物" />}
                         />
                     ) : (

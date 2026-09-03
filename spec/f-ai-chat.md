@@ -29,6 +29,8 @@
 
 - `AgUiRendererOverrides`（interface：自定义渲染覆盖项，可选注入）
 
+- `ArtifactRenderProps`（interface：产物渲染 props——`artifacts: Artifact[]` 产物条目列表 + `onArtifactClick?: (artifact: Artifact) => void` 点击回调）
+
 - `AgUiChatRunState`（type：`'idle' | 'running' | 'waiting' | 'error' | 'cancelled'`）
 
 - `DEFAULT_ROLE_CONFIG`（内置默认角色配置常量，允许 pages 引用 / 扩展）
@@ -56,6 +58,7 @@
 | 历史同步        | `syncedMessages`   | 否  | 外部适配的后端历史消息；引用变化时非受控模式**整体替换**内部 chats（终态刷新数据通道）                                                                          |
 | 渲染覆盖        | `renderers`        | 否  | `AgUiRendererOverrides`，覆盖工具/思考/步骤的简陋默认渲染                                                                                 |
 | 渲染覆盖        | `emptyState`       | 否  | 无消息空态节点，默认 Semi `Empty`                                                                                                   |
+| 渲染覆盖        | `onArtifactClick`  | 否  | `(artifact: Artifact) => void` 产物卡片点击回调（ADR-012 决策 3）；pages 注入打开全局 SideSheet 预览，默认无                                              |
 | 杂项          | `placeholder`      | 否  | 输入框占位符                                                                                                                    |
 
 ## 关键行为约定
@@ -179,6 +182,8 @@
 - **MUST** 工具调用 / 思考块 / 步骤提供简陋默认渲染（基于 Semi 组件 + 设计 token，不追求美观）。
 
 - **MUST** 工具调用组默认渲染（`renderers/tool-call-renderer.tsx`）：栅格布局每行 4 列；每个工具调用渲染为**状态标签**——无结果=loading（`IconLoading` + `light-blue`）、失败（`is_error`）=`IconClose` + `red`、成功=`IconTick` + `green`；折叠头显示工具名与调用数。
+
+- **MUST** 产物默认渲染（`renderers/artifact-renderer.tsx`）：卡片化展示产物条目（`Artifact`，`{path,suffix?,size?}`），图标/主题色按后缀映射；**MUST** 默认 artifact renderer 把 `onArtifactClick` 透传到每张卡片（卡片点击上抛该 artifact，pages 打开全局预览，ADR-012 决策 3）；用户经 `renderers.artifact` 自定义产物渲染时自行处理点击回调，组件不强制注入。
 
 - **MUST** 支持 `renderers`（`AgUiRendererOverrides`）覆盖上述三类渲染，pages 可注入精装版而不改核心。
 

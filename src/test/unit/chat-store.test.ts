@@ -10,6 +10,8 @@ vi.mock('@/services/chat', () => ({
     listMessages: vi.fn(), // 返回 PaginatedResult<MessageRecord>
     createConversation: vi.fn(), // 返回 Conversation
     createAgent: vi.fn(),
+    deleteConversation: vi.fn(),
+    updateConversation: vi.fn(),
   },
 }));
 
@@ -26,6 +28,8 @@ const INITIAL_STATE = {
   loadingConversations: false,
   messages: [],
   loadingMessages: false,
+  selectedArtifactPath: null,
+  showArtifactPreview: false,
 };
 
 /** 构造符合 Conversation schema（snake_case）的测试夹具 */
@@ -89,6 +93,25 @@ describe('useChatStore', () => {
     expect(state.loadingMessages).toBe(false);
   });
 
+  it('loadConversations 已选中会话时应恢复其消息、不落草稿（回页场景）', async () => {
+    const convs = [makeConversation('c1'), makeConversation('c2')];
+    vi.mocked(chatService.listConversations).mockResolvedValue(makePage(convs));
+    const msgs = [makeMessage('m1', 'user', 'hello')];
+    vi.mocked(chatService.listMessages).mockResolvedValue(makePage(msgs));
+    // 模拟切页再回来：store 保留此前选中的会话（chatKey/active 仍在），但 messages 待恢复
+    useChatStore.setState({ conversations: convs, activeConversationId: 'c2', chatKey: 'c2', messages: [] });
+
+    await useChatStore.getState().loadConversations();
+
+    const state = useChatStore.getState();
+    expect(state.activeConversationId).toBe('c2');
+    expect(state.chatKey).toBe('c2');
+    expect(chatService.listMessages).toHaveBeenCalledWith('c2');
+    // 消息被恢复 → 对话区不再落回草稿
+    expect(state.messages).toEqual(msgs);
+    expect(state.loadingConversations).toBe(false);
+  });
+
   it('loadConversations 无会话时应保持 activeConversationId=null 且不加载消息', async () => {
     vi.mocked(chatService.listConversations).mockResolvedValue(makePage([]));
 
@@ -146,7 +169,8 @@ describe('useChatStore', () => {
 
   it('registerConversation 应前置新会话、列表高亮但 chatKey 保持草稿（不重挂载）', () => {
     const existing = makeConversation('c1');
-    useChatStore.setState({ conversations: [existing] });
+    const draftMessages = [makeMessage('m1', 'user', '草稿首条')]; // 草稿首条流式已有内容
+    useChatStore.setState({ conversations: [existing], messages: draftMessages });
     const newConv = makeConversation('c2', '新会话');
 
     useChatStore.getState().registerConversation(newConv);
@@ -156,7 +180,9 @@ describe('useChatStore', () => {
     expect(state.activeConversationId).toBe('c2');
     // 核心：chatKey 保持草稿（null）→ 对话区不重挂载，保住首轮流式
     expect(state.chatKey).toBeNull();
-    expect(state.messages).toEqual([]);
+    // 不闪修复：保留现有 messages，而非清空 —— 首条 run 已结束（generating=false）时空数组
+    // 会被 syncedJustChanged 整体替换进 UI，造成草稿空态闪烁/卡死（bug1/2）
+    expect(state.messages).toEqual(draftMessages);
     expect(state.loadingMessages).toBe(false);
   });
 
@@ -221,5 +247,70 @@ describe('useChatStore', () => {
     expect(state.conversations[0].status).toBe('completed');
     expect(state.conversations[1].status).toBe('active');
     expect(chatService.getConversation).not.toHaveBeenCalled();
+  });
+
+  // ── 产物预览状态（ADR-012 决策 3）──
+  it('openArtifactPreview 应同时置选中路径与显隐为 true', () => {
+    useChatStore.getState().openArtifactPreview('a.csv');
+    const state = useChatStore.getState();
+    expect(state.selectedArtifactPath).toBe('a.csv');
+    expect(state.showArtifactPreview).toBe(true);
+  });
+
+  it('closeArtifactPreview 应关闭显隐但保留路径（重开同一产物可免重拉）', () => {
+    useChatStore.getState().openArtifactPreview('a.csv');
+    useChatStore.getState().closeArtifactPreview();
+    const state = useChatStore.getState();
+    expect(state.showArtifactPreview).toBe(false);
+    expect(state.selectedArtifactPath).toBe('a.csv');
+  });
+
+  it('selectConversation 应重置产物预览状态（会话变化旧路径失效）', async () => {
+    useChatStore.getState().openArtifactPreview('a.csv');
+    vi.mocked(chatService.listMessages).mockResolvedValue(makePage([]));
+
+    await useChatStore.getState().selectConversation('c2');
+
+    const state = useChatStore.getState();
+    expect(state.selectedArtifactPath).toBeNull();
+    expect(state.showArtifactPreview).toBe(false);
+  });
+
+  it('createConversation 回草稿态应重置产物预览状态', () => {
+    useChatStore.getState().openArtifactPreview('a.csv');
+
+    useChatStore.getState().createConversation();
+
+    const state = useChatStore.getState();
+    expect(state.selectedArtifactPath).toBeNull();
+    expect(state.showArtifactPreview).toBe(false);
+  });
+
+  it('deleteConversation 删除当前会话时应重置产物预览状态', async () => {
+    const c1 = makeConversation('c1');
+    useChatStore.setState({ conversations: [c1], activeConversationId: 'c1', chatKey: 'c1' });
+    useChatStore.getState().openArtifactPreview('a.csv');
+    vi.mocked(chatService.deleteConversation).mockResolvedValue(c1);
+    vi.mocked(chatService.listMessages).mockResolvedValue(makePage([]));
+
+    await useChatStore.getState().deleteConversation('c1');
+
+    const state = useChatStore.getState();
+    expect(state.selectedArtifactPath).toBeNull();
+    expect(state.showArtifactPreview).toBe(false);
+  });
+
+  it('deleteConversation 删除非当前会话时应保留产物预览状态', async () => {
+    const c1 = makeConversation('c1');
+    const c2 = makeConversation('c2');
+    useChatStore.setState({ conversations: [c1, c2], activeConversationId: 'c1', chatKey: 'c1' });
+    useChatStore.getState().openArtifactPreview('a.csv');
+    vi.mocked(chatService.deleteConversation).mockResolvedValue(c2);
+
+    await useChatStore.getState().deleteConversation('c2');
+
+    const state = useChatStore.getState();
+    expect(state.selectedArtifactPath).toBe('a.csv');
+    expect(state.showArtifactPreview).toBe(true);
   });
 });

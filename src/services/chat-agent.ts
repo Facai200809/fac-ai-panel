@@ -10,7 +10,7 @@ import type {
   AgentInterrupt,
   RunAgentParameters,
 } from '@/schemas/agent';
-import type { ChatAcceptResponse, Conversation } from '@/schemas/chat';
+import type { Artifact, ChatAcceptResponse, Conversation } from '@/schemas/chat';
 import { chatApi } from '@/apis/chat';
 
 /** 构造选项（业务解耦：惰性建会话与创建回调由 services/chat.ts 注入，避免本文件感知 store） */
@@ -421,6 +421,15 @@ class ChatAgent implements ChatAgentSurface {
           sub.onStepFinishedEvent?.({ stepId: raw.stepId, stepName: name });
         }
         break;
+      case 'artifact-updated': {
+        // 产物更新：path 必填，suffix/size 可选收窄为对应类型后归一化为 Artifact 条目
+        if (typeof raw.path !== 'string' || raw.path.length === 0) break;
+        const artifact: Artifact = { path: raw.path };
+        if (typeof raw.suffix === 'string') artifact.suffix = raw.suffix;
+        if (typeof raw.size === 'string') artifact.size = raw.size;
+        sub.onArtifactUpdatedEvent?.({ artifact });
+        break;
+      }
       default:
         // STATE_*/ACTIVITY_*/RAW/CUSTOM 等未知事件 → 忽略（不报错）
         break;

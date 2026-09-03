@@ -11,10 +11,30 @@ import type {
   Message as SemiMessage,
 } from '@douyinfe/semi-ui/lib/es/aiChatDialogue';
 import type { AgentInterrupt } from '@/schemas/agent';
-import type { AskUserMessage, ToolCallMessage, ToolCallMessageGroup } from '@/schemas/chat';
+import type { AskUserMessage, AskUserArgs, ToolCallMessage, ToolCallMessageGroup, Artifact } from '@/schemas/chat';
 
 // Semi ContentItem = Message.content 为数组时的元素类型
 type SemiContentItem = ContentItem;
+
+// ════════════════════════════════════════════
+// 相邻折叠通用结构（adapt / SSE 两通道共用的松结构）
+// ════════════════════════════════════════════
+
+/** 思考轮（reasoning 项 content 数组元素；text 可选，兼容 adapt 侧 text 可选结构） */
+type FoldRound = { type?: string; text?: string; messageId?: string };
+
+/** 可折叠内容项的松结构（多余字段忽略，用于数组级折叠助手） */
+type FoldItem = {
+  type?: string;
+  id?: string;
+  name?: string;
+  args?: Record<string, unknown> | AskUserArgs;
+  result?: string;
+  is_error?: boolean;
+  content?: FoldRound[];
+  children?: FoldItem[];
+  count?: number;
+};
 
 // 消息 ID 自增计数器（模块级，组件生命周期内足够；不追求全局唯一）
 let messageIdCounter = 0;
@@ -75,12 +95,73 @@ function buildTextContentItem(textBuffer: string, messageId?: string): SemiConte
 }
 
 /**
- * 工具调用：将 toolCall 追加到助手消息 content 中的最后一个 tool_call_group（无则新建）。
- * 由 TOOL_CALL_END 调用。按 toolCallId 幂等化：目标 group 的 children 已存在同名 id →
- * 仅原位更新该子项（name/args），不重复追加——防御重连导致的重复 TOOL_CALL_END 事件。
+ * 工具调用折叠数组级助手（adapt / SSE 两通道共用）。
+ * 规则：
+ *  - 末尾是 tool_call_group → 并入该组（children 按 toolCallId 幂等更新/追加以防重连重复事件）
+ *  - 末尾是单条 tool_call（且是新 id）→ 相邻第二条工具调用 → 升级为 tool_call_group{children:[旧,新]}
+ *  - 末尾是单条 tool_call（同 id）→ 原位更新（START/END 幂等）
+ *  - 末尾是其他类型（text/reasoning/ask_user/artifact）→ 平铺为单条 tool_call
+ * 首个工具调用平铺为单条；仅当「相邻同类」才建组聚合。
  */
-// Semi ContentItem 联合类型未收录 tool_call_group（自定义内容类型），
+function collapseAppendToolCall<T extends { type?: string }>(content: T[], item: FoldItem): T[] {
+  const next = content.slice();
+  const last = next[next.length - 1] as FoldItem | undefined;
+  if (!last) {
+    next.push(item as unknown as T);
+    return next;
+  }
+  const type = last.type;
+  const id = item.id ?? '';
+  if (type === 'tool_call_group') {
+    const children = last.children ?? [];
+    const i = children.findIndex((c) => c.id === id);
+    if (i === -1) {
+      // 追加新工具 → 保留既有 children 元素引用（供 adapt toolUseIndex 回填）
+      next[next.length - 1] = { ...last, type: 'tool_call_group', children: [...children, item] } as unknown as T;
+    } else {
+      // 幂等原位更新：仅在有值时更新 name/args，保留已回填 result/is_error
+      const prev = children[i];
+      const updated = {
+        ...prev,
+        ...(item.name ? { name: item.name } : {}),
+        ...(item.args && Object.keys(item.args).length > 0 ? { args: item.args } : {}),
+        ...(prev.result !== undefined ? { result: prev.result } : {}),
+        ...(prev.is_error !== undefined ? { is_error: prev.is_error } : {}),
+      };
+      next[next.length - 1] = {
+        ...last,
+        type: 'tool_call_group',
+        children: children.map((c, idx) => (idx === i ? updated : c)),
+      } as unknown as T;
+    }
+  } else if (type === 'tool_call') {
+    if (last.id === id) {
+      // 同 id 单条 → 原位更新（不含 result/is_error，单条工具调用尚未成组时 RESULT 由独立逻辑回填）
+      next[next.length - 1] = {
+        ...last,
+        ...(item.name ? { name: item.name } : {}),
+        ...(item.args && Object.keys(item.args).length > 0 ? { args: item.args } : {}),
+      } as unknown as T;
+    } else {
+      // 相邻第二条（新 id）→ 升级为 tool_call_group
+      next[next.length - 1] = { type: 'tool_call_group', children: [last, item] } as unknown as T;
+    }
+  } else {
+    // 相邻非同族 → 平铺为单条 tool_call
+    next.push(item as unknown as T);
+  }
+  return next;
+}
+
+/**
+ * 工具调用：将 toolCall 追加到助手消息 content，按「相邻同族折叠」规则排布。
+ * 由 TOOL_CALL_START / TOOL_CALL_END 调用。首个工具平铺为单条，仅相邻同类才并入组。
+ */
+// Semi ContentItem 联合类型未收录 tool_call / tool_call_group（自定义内容类型），
 // 在适配层收窄为唯一转换点——强制 `as unknown as` 的逃逸收敛到此一处。
+function asToolCallItem(toolCall: ToolCallMessage): SemiContentItem {
+  return toolCall as unknown as SemiContentItem;
+}
 function asContentItem(group: ToolCallMessageGroup): SemiContentItem {
   return group as unknown as SemiContentItem;
 }
@@ -90,46 +171,15 @@ function appendToolCallToGroup(
   toolCallName: string,
   args: Record<string, unknown>,
 ): SemiMessage {
+  const prevContent = Array.isArray(message.content) ? message.content : [];
   const newToolCall: ToolCallMessage = {
     id: toolCallId,
     type: 'tool_call',
     name: toolCallName,
-    args,
+    ...(Object.keys(args ?? {}).length > 0 ? { args } : {}),
   };
-  const prevContent = Array.isArray(message.content) ? message.content : [];
-  // 从尾部查找最后一个 tool_call_group
-  let groupIndex = -1;
-  for (let i = prevContent.length - 1; i >= 0; i -= 1) {
-    if (prevContent[i]?.type === 'tool_call_group') {
-      groupIndex = i;
-      break;
-    }
-  }
-  if (groupIndex === -1) {
-    // 无已有 group → 新建
-    return { ...message, content: [...prevContent, asContentItem({ type: 'tool_call_group', children: [newToolCall] })] };
-  }
-  // 后续在同一次调用里重入已存在 → 原位更新
-  const nextContent = prevContent.slice();
-  const group = nextContent[groupIndex] as { type: string; children: ToolCallMessage[] };
-  const existingIndex = group.children.findIndex((tc) => tc.id === toolCallId);
-  if (existingIndex !== -1) {
-    const nextChildren = group.children.slice();
-    // 合并保留已回填的 result / is_error，且仅在传入有值时更新 name/args：
-    // 防御「START 已建项 → 迟到 END 只带 toolCallId（name/args 兜底为空）覆盖把名称冲掉」。
-    const prev = nextChildren[existingIndex];
-    nextChildren[existingIndex] = {
-      ...prev,
-      ...(toolCallName ? { name: toolCallName } : {}),
-      ...(Object.keys(args ?? {}).length > 0 ? { args } : {}),
-      ...(prev.result !== undefined ? { result: prev.result } : {}),
-      ...(prev.is_error !== undefined ? { is_error: prev.is_error } : {}),
-    };
-    nextContent[groupIndex] = asContentItem({ type: 'tool_call_group', children: nextChildren });
-    return { ...message, content: nextContent };
-  }
-  nextContent[groupIndex] = asContentItem({ type: 'tool_call_group', children: [...group.children, newToolCall] });
-  return { ...message, content: nextContent };
+  const next = collapseAppendToolCall<SemiContentItem>(prevContent, newToolCall);
+  return withSortedContent({ ...message, content: next });
 }
 
 /**
@@ -145,6 +195,7 @@ function withToolCallResultInGroup(
   if (!Array.isArray(message.content)) return message;
   const content = message.content as SemiContentItem[];
   const nextContent = content.map((item) => {
+    // tool_call_group：匹配 children 中 toolCallId
     if (item.type === 'tool_call_group' && 'children' in item) {
       const group = item as { type: string; children: ToolCallMessage[] };
       const nextChildren = group.children.map((tc) =>
@@ -152,76 +203,148 @@ function withToolCallResultInGroup(
       );
       return asContentItem({ type: 'tool_call_group', children: nextChildren });
     }
+    // 平铺为单条 tool_call：匹配顶层 id（相邻未成组时结果回填到此）
+    if (item.type === 'tool_call' && item.id === toolCallId) {
+      const tc = item as unknown as ToolCallMessage;
+      return asToolCallItem({ ...tc, result, is_error: isError });
+    }
     return item;
   });
-  return { ...message, content: nextContent };
+  return withSortedContent({ ...message, content: nextContent });
 }
 
 /**
- * 思考块：将累积的 reasoningMessageBuffer 包装为 Semi Reasoning。
- * 由 REASONING_MESSAGE_CONTENT（增量）或 REASONING_MESSAGE_END（收尾）调用。
- * messageId 语义同 buildTextContentItem（仅运行时通道注入，作防御查找键）。
+ * 思考块：将累积的 reasoningMessageBuffer 包装为 Semi Reasoning（单条，平铺）。
+ * 与 buildTextContentItem 同构；messageId 作运行时查找键。
  */
 function buildReasoningContentItem(reasoningBuffer: string, messageId?: string): SemiContentItem {
   return {
     type: 'reasoning',
-    content: [{ type: 'output_text', text: reasoningBuffer }],
+    content: [{ type: 'output_text', text: reasoningBuffer, ...(messageId ? { messageId } : {}) }],
     ...(messageId ? { id: messageId } : {}),
   };
 }
 
 /**
- * 聚合思考块：把助手消息内多轮 reasoning 块合并为**单条** type:'reasoning' 内容项，
- * 标注轮数 count，content 为各轮 output_text 数组（与历史适配 adapt-messages 的聚合结构一致）。
- *
- * 流式多轮思考（各自独立 reasoningMessageId）时据此展示为「思考过程（N轮）」单组，
- * 而非多条独立思考块（实测 bug：流式拆成不同思考过程组）。message 中其他内容项原位保留。
+ * 思考块折叠数组级助手（adapt / SSE 共用）：
+ *  - 末尾是 reasoning（相邻同族）→ 合并组（content 追加本轮、count 重算）
+ *  - 末尾是其他类型（text/tool/ask_user/artifact）或空 → 平铺为单条 reasoning
+ * 首个思考平铺为单条；仅当「相邻同类」才聚合成组。
  */
-function withAggregatedReasoningRounds(
-  message: SemiMessage,
-  rounds: { text: string }[],
-): SemiMessage {
+function appendReasoningToContent<T extends { type?: string }>(content: T[], item: FoldItem): T[] {
+  const next = content.slice();
+  const last = next[next.length - 1] as FoldItem | undefined;
+  if (last && last.type === 'reasoning') {
+    const rounds = [...((last as { content?: FoldRound[] }).content ?? []), ...((item as { content?: FoldRound[] }).content ?? [])];
+    next[next.length - 1] = { ...last, type: 'reasoning', count: rounds.length, content: rounds } as unknown as T;
+  } else {
+    next.push(item as unknown as T);
+  }
+  return next;
+}
+
+/**
+ * 思考块 SSE 级折叠（按 messageId 定位/更新轮）：
+ * 运行时增量场景下，reaching 某轮的 START/CONTENT/END 都以 messageId 定位：
+ *  - 已有该轮（在单条或组中）→ 原位更新该轮文本 + count 重算
+ *  - 未有该轮 → 新轮：末尾是 reasoning 则并入组；否则平铺为单条
+ * 首个思考平铺；仅相邻同类才聚合。
+ */
+function upsertReasoningRound(message: SemiMessage, messageId: string, text: string): SemiMessage {
   const prevContent = Array.isArray(message.content) ? (message.content as SemiContentItem[]) : [];
-  // 剔除既有 reasoning 项，其余项原位保留（再经 withSortedContent 保持展示顺序）
-  const nextContent = prevContent.filter((item) => (item as { type?: string }).type !== 'reasoning');
-  if (rounds.length > 0) {
-    nextContent.push({
-      type: 'reasoning',
-      count: rounds.length,
-      content: rounds.map((r) => ({ type: 'output_text', text: r.text })),
+  // 定位含 messageId 轮次的 reasoning 项
+  let holderIdx = -1;
+  let roundIdx = -1;
+  for (let i = 0; i < prevContent.length; i += 1) {
+    const it = prevContent[i] as { type?: string; content?: FoldRound[] } | undefined;
+    if (!it || it.type !== 'reasoning') continue;
+    const rounds = it.content ?? [];
+    const r = rounds.findIndex((x) => x.messageId === messageId);
+    if (r !== -1) {
+      holderIdx = i;
+      roundIdx = r;
+      break;
+    }
+  }
+  const next = prevContent.slice();
+  if (holderIdx !== -1) {
+    // 已有该轮 → 原位更新文本
+    const holder = next[holderIdx] as { type: string; content?: FoldRound[] };
+    const rounds = (holder.content ?? []).slice();
+    rounds[roundIdx] = { ...rounds[roundIdx], text };
+    next[holderIdx] = { ...holder, content: rounds, count: rounds.length } as SemiContentItem;
+  } else {
+    // 新轮
+    const round: FoldRound = { type: 'output_text', text, messageId };
+    const last = next[next.length - 1];
+    if (last && last.type === 'reasoning') {
+      // 相邻同族 → 并入组
+      const holder = last as unknown as { content?: FoldRound[] };
+      const rounds = [...(holder.content ?? []), round];
+      next[next.length - 1] = { ...last, content: rounds, count: rounds.length } as SemiContentItem;
+    } else {
+      // 相邻非同族 → 平铺单条
+      next.push(buildReasoningContentItem(text, messageId));
+    }
+  }
+  return withSortedContent({ ...message, content: next });
+}
+
+// Semi ContentItem 联合类型未收录 artifact（自定义内容类型），收敛到收窄窄转换点（同 tool_call_group）。
+function asArtifactContentItem(item: { type: string; artifacts: Artifact[] }): SemiContentItem {
+  return item as unknown as SemiContentItem;
+}
+
+/**
+ * 产物更新 upsert：把 artifact-updated 事件的产物条目写入助手消息 content 中的 artifact 内容项。
+ * 按 path 查找当前批次的产物列表：
+ * - 命中 → 仅更新该条目的 size（path/suffix 已由首次新增时确立）；
+ * - 未命中 → 追加为新产物条目；
+ * - content 尚无 artifact 内容项 → 新建聚合项 `{ type:'artifact', artifacts:[artifact] }`。
+ * 返回新消息对象（不可变更新），并保持展示顺序。由 ARTIFACT_UPDATED 事件调用。
+ */
+function withUpsertArtifact(message: SemiMessage, artifact: Artifact): SemiMessage {
+  const prevContent = Array.isArray(message.content) ? (message.content as SemiContentItem[]) : [];
+  const existingIdx = prevContent.findIndex((item) => (item as { type?: string }).type === 'artifact');
+  // 无产物项 → 新建聚合项
+  if (existingIdx === -1) {
+    return withSortedContent({ ...message, content: [...prevContent, { type: 'artifact', artifacts: [artifact] }] });
+  }
+  const nextContent = prevContent.slice();
+  const artifactItem = nextContent[existingIdx] as unknown as { type: string; artifacts: Artifact[] };
+  const existingArtIdx = artifactItem.artifacts.findIndex((a) => a.path === artifact.path);
+  if (existingArtIdx !== -1) {
+    // 命中：仅更新 size（suffix/path 保持首次值）
+    const nextArtifacts = artifactItem.artifacts.slice();
+    nextArtifacts[existingArtIdx] = {
+      ...nextArtifacts[existingArtIdx],
+      ...(artifact.size !== undefined ? { size: artifact.size } : {}),
+    };
+    nextContent[existingIdx] = asArtifactContentItem({ type: 'artifact', artifacts: nextArtifacts });
+  } else {
+    // 未命中：追加新条目
+    nextContent[existingIdx] = asArtifactContentItem({
+      type: 'artifact',
+      artifacts: [...artifactItem.artifacts, artifact],
     });
   }
   return withSortedContent({ ...message, content: nextContent });
 }
 
-// ════════════════════════════════════════════
-// ContentItem 展示顺序（reasoning → tool_call_group → ask_user → message → artifact）
-// ════════════════════════════════════════════
-
-/** ContentItem 展示顺序权重（小者在前），未登记类型排最后 */
-const CONTENT_ITEM_ORDER: Record<string, number> = {
-  reasoning: 0,
-  tool_call_group: 1,
-  ask_user: 2,
-  message: 3,
-  artifact: 4,
-};
+// ──────────────────────────────────────────────
+// ContentItem 展示顺序（自然平铺 + artifact 固定末尾）
+// ──────────────────────────────────────────────
 
 /**
- * 按展示顺序稳定排序助手消息 content：
- * reasoning（思考）→ tool_call_group（工具调用）→ ask_user（问答卡片）→ message（文本）→ artifact（产物）。
- * 同类型项保持原有相对顺序。历史适配与运行时流式两条通道共用。
+ * 按展示顺序整理助手消息 content：
+ * 其余内容项保持「追加顺序」（自然平铺，思考/工具/文本按产生顺序穿插，不再按类型全局排序），
+ * 仅将 artifact（产物）固定排到数组末尾。
  * 约束为 type 可选：Semi ContentItem 联合中 InputMessage 的 type 为 string | undefined。
  */
 function sortContentItems<T extends { type?: string }>(content: T[]): T[] {
-  return content
-    .map((item, index) => ({ item, index }))
-    .sort((a, b) => {
-      const oa = CONTENT_ITEM_ORDER[a.item.type ?? ''] ?? Number.MAX_SAFE_INTEGER;
-      const ob = CONTENT_ITEM_ORDER[b.item.type ?? ''] ?? Number.MAX_SAFE_INTEGER;
-      return oa !== ob ? oa - ob : a.index - b.index;
-    })
-    .map(({ item }) => item);
+  const nonArtifact = content.filter((c) => c.type !== 'artifact');
+  const artifacts = content.filter((c) => c.type === 'artifact');
+  return [...nonArtifact, ...artifacts];
 }
 
 /** 对助手消息 content 应用展示排序（content 非数组时原样返回）。 */
@@ -427,9 +550,12 @@ export {
   createUserMessage,
   buildTextContentItem,
   appendToolCallToGroup,
+  collapseAppendToolCall,
+  appendReasoningToContent,
+  upsertReasoningRound,
   withToolCallResultInGroup,
   buildReasoningContentItem,
-  withAggregatedReasoningRounds,
+  withUpsertArtifact,
   appendContentItem,
   replaceLastContentItemOfType,
   withStatus,

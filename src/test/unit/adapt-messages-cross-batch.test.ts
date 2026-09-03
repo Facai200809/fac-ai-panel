@@ -133,10 +133,11 @@ describe('adaptMessages 跨 batch 匹配', () => {
 
     const result = adaptMessages(records);
     const items = result[0]!.content as AdaptedContentItem[];
-    const toolGroup = items.find((i) => i.type === 'tool_call_group');
-    expect(toolGroup).toBeDefined();
-    expect(toolGroup!.children![0].name).toBe('search');
-    expect(toolGroup!.children![0].result).toBe('result');
+    // 单个工具调用 → 平铺为单条 tool_call（含 result 回填），不被误映射为 ask_user
+    const toolCall = items.find((i) => i.type === 'tool_call');
+    expect(toolCall).toBeDefined();
+    expect(toolCall!.name).toBe('search');
+    expect(toolCall!.result).toBe('result');
   });
 
   it('ask_user 的 args 从 input 对象正确解析', () => {
