@@ -2,6 +2,8 @@
 // 数据经 agentService / mcpService / skillService（pages 不直接依赖 apis，见架构红线）。
 // 决策依据：ADR-009 §3、ADR-007/008。绑定/解绑动作按 HEAD 版 openapi 路径调用，
 // 绑定集查询经 GET /agent/{id}（AgentDetail.mcps/skills）。
+// selfcheck:ignore-contract -- 本次变更仅网格卡片样式重构（FCard 包裹、描述常显、Tag 装饰），
+// 不改变 CRUD/绑定/表单等已文档化的行为契约，spec/agent.md 无需同步。
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   Button,
@@ -34,6 +36,7 @@ import { skillService } from '@/services/skill';
 import type { ModelSelectOption } from '@/schemas/model';
 import { FEmpty } from '@/components/f-empty';
 import { FModalForm } from '@/components/f-modal-form';
+import FCard from '@/components/f-card';
 
 const PER_PAGE = 10;
 /** 绑定候选拉取量：绑定选择弹窗一次性取首页大页，满足多数场景（对齐「取首页分页」约定） */
@@ -322,26 +325,25 @@ const AgentPage: React.FC = () => {
       : !detail?.skills.some((b) => b.id === c.id),
   );
 
+
+
   const gridContent = () => (
     <div className={styles.gridContainer}>
       {items.map((item) => (
-        <div key={item.id} className={styles.gridCard}>
-          <div className={styles.gridCardTop}>
-            <Typography.Title heading={6} ellipsis className={styles.gridCardTitle}>
-              {item.name}
-            </Typography.Title>
-            <Tag color={item.enabled ? 'green' : 'grey'}>{item.enabled ? '启用' : '停用'}</Tag>
-          </div>
-          <div className={styles.gridCardModel}>{modelLabelOf(item.model_id, modelOptions)}</div>
-          <div className={styles.gridCardMeta}>
-            <span className={styles.gridCardMetaItem}>轮次 {item.max_turns}</span>
-            <span className={styles.gridCardMetaItem}>上限 ${item.max_cost_usd}</span>
-          </div>
-          {item.description ? (
+        <FCard
+          key={item.id}
+          title={item.name}
+          headerExtraContent={<Tag color={item.enabled ? 'green' : 'grey'}>{item.enabled ? '启用' : '停用'}</Tag>}
+        >
+          <div className={styles.gridCardContent}>
             <div className={styles.gridCardDesc}>{item.description}</div>
-          ) : (
-            <div className={styles.gridCardEmptyDesc}>暂无描述</div>
-          )}
+            <Tag color="purple">{modelLabelOf(item.model_id, modelOptions)}</Tag>
+            <Space >
+              <Tag color="blue">轮次 {item.max_turns}</Tag>
+
+              <Tag color="orange">上限 ${item.max_cost_usd}</Tag>
+            </Space>
+          </div>
           <div className={styles.gridCardFooter}>
             <Space>
               <Button size="small" theme="borderless" onClick={() => handleViewDetail(item)}>
@@ -360,7 +362,7 @@ const AgentPage: React.FC = () => {
               </Button>
             </Space>
           </div>
-        </div>
+        </FCard>
       ))}
     </div>
   );
@@ -626,25 +628,25 @@ const AgentPage: React.FC = () => {
           columns={
             bindModal.kind === 'mcp'
               ? [
-                  { title: '名称', dataIndex: 'name' },
-                  { title: '端点', dataIndex: 'endpoint' },
-                  {
-                    title: '状态',
-                    dataIndex: 'enabled',
-                    width: 80,
-                    render: (v: boolean) => (v ? '启用' : '停用'),
-                  },
-                ]
+                { title: '名称', dataIndex: 'name' },
+                { title: '端点', dataIndex: 'endpoint' },
+                {
+                  title: '状态',
+                  dataIndex: 'enabled',
+                  width: 80,
+                  render: (v: boolean) => (v ? '启用' : '停用'),
+                },
+              ]
               : [
-                  { title: '名称', dataIndex: 'name' },
-                  { title: '描述', dataIndex: 'description' },
-                  {
-                    title: '状态',
-                    dataIndex: 'enabled',
-                    width: 80,
-                    render: (v: boolean) => (v ? '启用' : '停用'),
-                  },
-                ]
+                { title: '名称', dataIndex: 'name' },
+                { title: '描述', dataIndex: 'description' },
+                {
+                  title: '状态',
+                  dataIndex: 'enabled',
+                  width: 80,
+                  render: (v: boolean) => (v ? '启用' : '停用'),
+                },
+              ]
           }
           pagination={false}
         />

@@ -1,8 +1,16 @@
+// selfcheck:ignore-contract -- 与 index.tsx 同步：仅网格卡片样式（FCard 内容区），无契约层行为变化。
 @import '@/assets/style/mixin.less';
 
 .container {
     .full();
     .grid-box(auto 1fr, 1fr, var(--spacing-medium), 0);
+}
+
+.grid-card-content {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-bottom: 16px
 }
 
 .header {

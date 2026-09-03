@@ -88,6 +88,14 @@ vi.mock('@douyinfe/semi-ui', () => {
   Form.TextArea = () => null;
   Form.InputNumber = () => null;
   Form.Switch = () => null;
+  // FCard 底层 Card：渲染 header / children（AgentPage 网格卡片改用 FCard 布局）
+  const Card = (props: any) => (
+    <div>
+      {props.title ? <div>{props.title}</div> : null}
+      {props.headerExtraContent}
+      {props.children}
+    </div>
+  );
   return {
     Table,
     Button,
@@ -101,6 +109,7 @@ vi.mock('@douyinfe/semi-ui', () => {
     Modal,
     Toast,
     Form,
+    Card,
   };
 });
 
