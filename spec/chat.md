@@ -25,7 +25,7 @@
 
 - **stores/chat.ts**：Zustand 状态管理，持有会话列表 / 当前会话 / 历史消息 / loading 标志，暴露动作（含草稿态 `createConversation` / `registerConversation` / `refreshMessages`）；**不持有**运行中流式状态（归 `FAiChat` 组件）。
 
-- **pages/chat/index.tsx**：采用 `FAiChat` 封装组件（见 [spec/f-ai-chat.md](./f-ai-chat.md)），负责构造 `ChatAgent`（从 auth-store 取 token 注入，chatKey 可空 = 草稿态）+ 适配历史消息（`MessageRecord` → Semi `Message`）注入 `initialMessages`；历史区用 Semi `List` 渲染会话切换。
+- **pages/chat/index.tsx**：采用 `FAiChat` 封装组件（见 [spec/f-ai-chat.md](./f-ai-chat.md)），负责构造 `ChatAgent`（从 auth-store 取 token 注入，`conversationId` 可空 = 草稿态，ADR-014：agent 稳定实例 + attach 切换；登录名注入 `roleConfig`）+ 适配历史消息（`MessageRecord` → Semi `Message`）注入 `initialMessages`；历史区用 Semi `List` 渲染会话切换。
 
 ## 对外导出（契约标识符）
 

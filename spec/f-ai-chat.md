@@ -1,7 +1,7 @@
 # f-ai-chat 封装组件行为契约
 
 > 本契约描述 `components/f-ai-chat/`（Semi-UI × ag-ui 协议深度封装组件）对外暴露的确定性行为。
-> 决策依据见 [decisions/002-semi-agui-chat-wrapper.md](../decisions/002-semi-agui-chat-wrapper.md)、[decisions/006-chat-transport-split.md](../decisions/006-chat-transport-split.md)。
+> 决策依据见 [decisions/002-semi-agui-chat-wrapper.md](../decisions/002-semi-agui-chat-wrapper.md)、[decisions/006-chat-transport-split.md](../decisions/006-chat-transport-split.md)、[decisions/014-chat-conversation-state-unify.md](../decisions/014-chat-conversation-state-unify.md)（ADR-014：会话身份三态合一，受控 `conversationId` + agent `attach`，替代 `key` 重挂载）。
 > 关联：细化 [decisions/001-chat-page-ai-components.md](../decisions/001-chat-page-ai-components.md) 决策#4 的流式落点；中断交互由 [decisions/005-ask-user-interrupt-resume.md](../decisions/005-ask-user-interrupt-resume.md) 落地；传输由两段式（GET SSE 通道 + POST 发送）承接，agent 表面自建（[ADR-006](../decisions/006-chat-transport-split.md)）。
 > 版本基线：`@douyinfe/semi-ui@^2.102.0`；`@ag-ui/client` 与 `@ag-ui/core` 均已移除（ADR-006 决策 3 + §2 修订：类型自建，自 `schemas/agent`）。
 
@@ -42,6 +42,7 @@
 | 分层          | 字段                 | 必填 | 默认 / 说明                                                                                                                   |
 | ----------- | ------------------ | -- | ------------------------------------------------------------------------------------------------------------------------- |
 | 最小必填        | `agent`            | ✅  | `ChatAgentSurface`（pages 构造的自建 `ChatAgent`，两段式传输：POST 发送 + GET SSE 通道）；组件不自行构造业务 agent                                    |
+| **受控身份**    | `conversationId`   | 否  | 单一会话身份（ADR-014）：`null`=草稿；变化时经 `agent.attach` 切换 + 重置内部画布（草稿确认不重置）；不再经 `key` 重挂载                     |
 | 身份          | `roleConfig`       | 否  | 内置 `DEFAULT_ROLE_CONFIG`（user="我"、assistant="AI 助手"、grey 头像）；透传 Semi，覆盖即定制                                                |
 | **Semi 透传** | `dialogueProps`    | 否  | 透传 `AIChatDialogue` 原生 props（`mode`/`align`/`hints`/`markdownRenderProps`/消息回调…）                                          |
 | **Semi 透传** | `inputProps`       | 否  | 透传 `AIChatInput` 原生 props（`uploadProps`/`suggestions`/`skills`/`sendHotKey`/`canSend`/`clearContentOnGenerating`…）        |
@@ -68,6 +69,11 @@
 - **MUST** `f-ai-chat/` 仅依赖 `@douyinfe/semi-ui`、`@/schemas`（agent 表面 / subscriber / 事件 payload 自 `schemas/agent`，ADR-006）；`@ag-ui/client` 已移除，**禁止** import 项目内 `services` / `stores` / `pages` / `router`。
 
 - **MUST** 对外只经 `index.tsx` 暴露 `FAiChat` 与配置类型；内部 hook / adapter / renderers 不对其他模块导出。
+
+- **MUST** 会话身份由**单一受控 `conversationId`** 驱动（ADR-014）：组件不再经 React `key` 重挂载，改由 `conversationId` prop 变化时在 `use-ag-ui-chat` 生命周期 effect 中调用 `agent.attach(conversationId)` 切换会话。`conversationId = null` 表**草稿态**。区分两类身份变化：
+  - **草稿确认**（`null → id`，惰性建会话经 `registerConversation` 回写）：**不**重置内部画布，保留正在流式的首条内容；
+  - **真实切换**（`id ↔ id′` 或 `id → null`）：重置内部 `chats` / steps / run 状态，保证切换干净。
+  组件内部以 `mountedConvRef` 记录上次挂接会话 id 判别二者。
 
 - **MUST** `agent` 实例由 pages 通过 props 注入；组件不自行构造业务 agent（不耦合接口路径 / 鉴权）。
 
@@ -115,7 +121,7 @@
 
 - **MUST** 事件消费经 `agent.runAgent(parameters, subscriber)` 的 per-run subscriber 模式；`runAgent` 的 Promise 解析于 **POST 受理**（两段式下 POST 仅是触发信号，ADR-006），run 的终态由事件驱动；POST 受理失败（如 `running` 态 422）→ reject → 占位消息置 `status=failed` 并上抛 `onError`。
 
-- **MUST** 组件挂载时调用 `agent.connect()` 打开该会话的 GET 通道（attach，含进行中 run 的事件流）；卸载时调用 `agent.dispose()` 关闭通道 + 清订阅者（**不** `POST /chat/stop`——run 继续后端执行，可刷新回来续接），避免 setState on unmounted。通道断线重连由 agent 层负责（指数退避重开）。
+- **MUST** 组件经 lifecycle effect 按受控 `conversationId` 调用 `agent.attach(conversationId)` 挂接会话（ADR-014：attach 内部打开该会话 GET 通道 / 草稿 `null` 关闭通道，含进行中 run 的事件流）；`conversationId` 变化即重挂接（幂等：同 id 直接返回）。卸载时调用 `agent.dispose()` 关闭通道 + 清订阅者（**不** `POST /chat/stop`——run 继续后端执行，可刷新回来续接），避免 setState on unmounted。通道断线重连由 agent 层负责（指数退避重开）。
 
 - **MUST** `onMessagesChange`（半受控）/ `onChatsChange`（受控）在消息列表每次变更时触发。
 
@@ -129,7 +135,7 @@
 
 - **MUST** `syncedMessages` 仅按**引用变化**生效（pages 以 memo 稳定引用），避免无关状态更新误触发整体替换。
 
-- **MUST** 整体替换仅在**流式已停**（`generating=false`）时生效：`generating=true` 期间即使 `syncedMessages` 引用变化（如草稿惰性建会话经 `registerConversation` 重置 `messages` 引发的新引用）也**跳过**，保住正在流式的展示（ADR-006 不变量：流式过程中展示不被外部引用覆盖）；替换采用渲染期「prop 变化调 state」模式一次性生效，不级联渲染。
+- **MUST** 整体替换仅在**流式已停**（`generating=false`）且 `syncedMessages` **非空数组**时生效：`generating=true` 或 `syncedMessages` 为空数组时即使引用变化（如草稿惰性建会话经 `registerConversation` 重置 `messages` 引发的新引用）也**跳过**，保住正在流式的展示（ADR-006 不变量：流式过程中展示不被外部引用覆盖）；空数组不覆盖是**防空覆盖守卫**——终态刷新读到空历史时不得把既有内容整体替换成空（结合 ADR-014，store 在 `registerConversation` 保留现有 messages）；替换采用渲染期「prop 变化调 state」模式一次性生效，不级联渲染。
 
 ### 会话列表状态同步
 

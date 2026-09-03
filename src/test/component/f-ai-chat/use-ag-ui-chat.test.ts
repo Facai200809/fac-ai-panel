@@ -19,6 +19,7 @@ function createMockAgent(): ChatAgentSurface {
     abortRun: vi.fn(),
     connect: vi.fn(),
     dispose: vi.fn(),
+    attach: vi.fn(),
     addMessage: vi.fn(),
     setMessages: vi.fn(),
   } as unknown as ChatAgentSurface;
@@ -613,9 +614,10 @@ describe('useAgUiChat', () => {
     expect(result.current.chats).toBe(lastCall);
   });
 
-  it('挂载时调用 agent.connect()，卸载时调用 agent.dispose()', async () => {
+  it('挂载时经 attach 挂接会话（ADR-014, 未传 conversationId → attach(null)），卸载时调用 agent.dispose()', async () => {
     const { unmount } = renderHook(() => useAgUiChat({ agent }));
-    expect(agent.connect).toHaveBeenCalledTimes(1);
+    expect(agent.attach).toHaveBeenCalledTimes(1);
+    expect(agent.attach).toHaveBeenCalledWith(null);
     unmount();
     expect(agent.dispose).toHaveBeenCalledTimes(1);
   });

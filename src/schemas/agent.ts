@@ -132,6 +132,11 @@ interface ChatAgentSurface {
   runAgent(parameters: RunAgentParameters, subscriber: AgentSubscriber): Promise<ChatAcceptResponse>;
   /** POST /chat/stop（协作式停止）+ 停止事件分发 */
   abortRun(): void | Promise<void>;
+  /**
+   * 切换 agent 挂接的会话（ADR-014：agent 实例稳定复用，不再随会话经 useMemo 重建）。
+   * 会话 id 变化时重开通道；null（草稿）关闭通道。同一构造函数线程内 threadId 由本方法维护。
+   */
+  attach(conversationId: string | null): void;
   /** 打开 GET 通道（挂载时 attach 该会话事件流；草稿态为 no-op） */
   connect(): void;
   /** 关闭通道 + 清 subscriber（卸载清理，不 POST stop） */

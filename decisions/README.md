@@ -19,6 +19,7 @@
 | 011 | [LLM 模型管理接入](./011-llm-model-management.md) | Accepted | 2026-08-27 | super_admin「模型管理」单页左右布局(Provider+Model)；不支持 BYOK，chat 模型选择切真实 /models |
 | 012 | [产物文件预览（jit-viewer + SideSheet）](./012-artifact-preview-jitviewer-sidesheet.md) | Accepted | 2026-09-02 | 产物预览用 jit-viewer 统一渲染，全局 Layout 挂 95% 宽 SideSheet，chat store 驱动显隐 |
 | 013 | [Skill 全生命周期管理](./013-skill-full-lifecycle-mgmt.md) | Accepted | 2026-09-02 | 扩 008：upload 上传 + enable/disable 启停 + visibility 可见性 |
+| 014 | [会话身份三态合一](./014-chat-conversation-state-unify.md) | Accepted | 2026-09-03 | activeConversationId/chatKey/threadId 合并为单一 conversationId，agent 稳定实例 + attach 切换 |
 
 ## 状态约定
 

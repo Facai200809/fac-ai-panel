@@ -9,10 +9,11 @@ import { chatService } from '@/services/chat';
 interface ChatState {
   /** 会话列表（首屏首页） */
   conversations: Conversation[];
-  /** 会话列表高亮（registerConversation 后指向新建会话） */
-  activeConversationId: string | null;
-  /** 对话区当前挂载的会话 key（null = 草稿态）；registerConversation 不更新它（避免重挂载丢流） */
-  chatKey: string | null;
+  /**
+   * 当前会话（单一来源；null = 草稿态）。合并了旧 activeConversationId（列表高亮）与
+   * chatKey（对话区挂载）两个字段——同一会话不再维护多套副本（ADR-014）。
+   */
+  conversationId: string | null;
   /** 列表加载标志 */
   loadingConversations: boolean;
   /** 当前会话的历史消息（切换会话时加载；新会话为空数组） */
@@ -33,7 +34,7 @@ interface ChatState {
   loadConversations: () => Promise<void>;
   /** 切换激活会话：切 id + 加载该会话历史消息 */
   selectConversation: (id: string) => Promise<void>;
-  /** 草稿态：本地置 chatKey=null，零后端调用；真实创建推迟到首条消息（agent 惰性建会话） */
+  /** 草稿态：本地置 conversationId=null，零后端调用；真实创建推迟到首条消息（agent 惰性建会话） */
   createConversation: () => void;
   /** 草稿惰性创建成功回调（由 pages 经 createAgent 的 onConversationCreated 注入） */
   registerConversation: (conv: Conversation) => void;
@@ -59,8 +60,7 @@ interface ChatState {
 
 const useChatStore = create<ChatState>()((set, get) => ({
   conversations: [],
-  activeConversationId: null,
-  chatKey: null,
+  conversationId: null,
   loadingConversations: false,
   messages: [],
   loadingMessages: false,
@@ -77,8 +77,8 @@ const useChatStore = create<ChatState>()((set, get) => ({
       // 已选中会话的 messages 会被清空 → 列表仍高亮但对话区落回草稿。
       set({ conversations });
       // 回页/刷新：若当前已有选中会话，恢复其消息，保证列表高亮与对话区指向一致；
-      // 草稿态（active=null）则维持空消息，保持「新会话」语义。
-      const currentActive = get().activeConversationId;
+      // 草稿态（conversationId=null）则维持空消息，保持「新会话」语义。
+      const currentActive = get().conversationId;
       if (currentActive) {
         await get().refreshMessages(currentActive);
       }
@@ -90,8 +90,7 @@ const useChatStore = create<ChatState>()((set, get) => ({
   async selectConversation(id) {
     // 先切激活态并清空旧消息，再异步加载新会话历史；同时重置产物预览（会话变化旧路径失效）
     set({
-      activeConversationId: id,
-      chatKey: id,
+      conversationId: id,
       messages: [],
       loadingMessages: true,
       selectedArtifactPath: null,
@@ -99,13 +98,13 @@ const useChatStore = create<ChatState>()((set, get) => ({
     });
     try {
       const result = await chatService.listMessages(id);
-      // 防竞态：仅在 activeConversationId 未变时写入
-      if (get().activeConversationId === id) {
+      // 防竞态：仅在 conversationId 未变时写入
+      if (get().conversationId === id) {
         set({ messages: result.items, loadingMessages: false });
       }
     } catch {
       // 加载失败保持空消息，不阻塞会话切换
-      if (get().activeConversationId === id) {
+      if (get().conversationId === id) {
         set({ messages: [], loadingMessages: false });
       }
     }
@@ -114,8 +113,7 @@ const useChatStore = create<ChatState>()((set, get) => ({
   // 草稿态：点「新建会话」零后端调用（ADR-006 决策 1：避免创建空会话）；真实创建推迟到首条消息
   createConversation() {
     set({
-      activeConversationId: null,
-      chatKey: null,
+      conversationId: null,
       messages: [],
       loadingMessages: false,
       selectedArtifactPath: null,
@@ -123,27 +121,26 @@ const useChatStore = create<ChatState>()((set, get) => ({
     });
   },
 
-  // 草稿惰性创建成功：列表前置 + 高亮；chatKey 保持草稿（null）→ 对话区不重挂载，保住首轮流式展示。
-  // 注意：此处【不得】清空 messages —— 首条 run 若已结束（generating=false），空数组会被
-  // use-ag-ui-chat 的 syncedJustChanged 整体替换进 UI，造成「新会话首次结束闪一帧草稿空态」；
-  // 极端时序下 refreshMessages 回填不及还会卡在空态（bug1/2 根因）。
+  // 草稿惰性创建成功：列表前置 + 切换当前会话到新 id（单一来源，高亮与对话区立即一致）。
+  // 注意：此处【不得】清空 messages —— 首条 run 若未结束，空数组会被 use-ag-ui-chat 的
+  // syncedJustChanged 整体替换进 UI，造成「新会话首次结束闪一帧草稿空态」；防空覆盖守卫
+  // 已保证非空才替换，此处保留 messages 与之配合（bug1 根因点位，勿改回）。
   registerConversation(conv) {
     set((s) => ({
       conversations: [conv, ...s.conversations],
-      activeConversationId: conv.id,
-      chatKey: s.chatKey,
+      conversationId: conv.id,
       messages: s.messages,
       loadingMessages: false,
     }));
   },
 
   // run 终态后拉取该会话历史（补充决策 4）；不置 loadingMessages（避免终态刷新闪烁）。
-  // 不更新 chatKey：draft 首轮流式完成后仍保持挂载（chatKey 不变），仅以消息内容整体替换展示
+  // 仅更新 messages 内容做权威替换展示；对话区挂载由 conversationId 决定（ADR-014）。
   async refreshMessages(conversationId) {
     try {
       const result = await chatService.listMessages(conversationId);
-      // 防竞态：仅当仍是该会话（activeConversationId 未变）时写入
-      if (get().activeConversationId === conversationId) {
+      // 防竞态：仅当仍是该会话（conversationId 未变）时写入
+      if (get().conversationId === conversationId) {
         set({ messages: result.items });
       }
     } catch {
@@ -191,10 +188,10 @@ const useChatStore = create<ChatState>()((set, get) => ({
   // 删除会话：后端删除成功后移除列表；若删的是当前会话则切到剩余首个，无则回草稿态（复用 createConversation 清空态）
   async deleteConversation(id) {
     await chatService.deleteConversation(id);
-    const { conversations, activeConversationId } = get();
+    const { conversations, conversationId } = get();
     const next = conversations.filter((c) => c.id !== id);
     set({ conversations: next });
-    if (activeConversationId === id) {
+    if (conversationId === id) {
       // 删除的是当前会话：重置产物预览（旧会话路径已失效）
       set({ selectedArtifactPath: null, showArtifactPreview: false });
       const first = next[0];

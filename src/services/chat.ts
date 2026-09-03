@@ -92,7 +92,7 @@ const chatService = {
    * - token：Bearer 鉴权头，由 pages 从 auth-store 取传入（ADR-004 §7，不走 axios）
    * - onConversationCreated：惰性建会话成功后回调（页面把新会话挂进列表 + 高亮）
    *
-   * pages 拿到 agent 后注入 FAiChat（key 随 chatKey 重挂载 = 重建 agent = 重建通道）。
+   * pages 拿到 agent 后注入 FAiChat；组件经 conversationId prop 驱动 agent.attach 切换会话（ADR-014，不再重建/重挂载）。
    */
   createAgent(conversationId: string | null, token: string, options?: CreateAgentOptions): ChatAgentSurface {
     return new ChatAgent({

@@ -114,7 +114,26 @@ class ChatAgent implements ChatAgentSurface {
   }
 
   /**
-   * 打开 GET 通道（组件挂载时 attach 该会话事件流，含进行中 run；切会话经 key 重挂载 = 新 agent = 新通道）。
+   * 切换挂接会话（ADR-014：agent 实例稳定复用，由组件层在 conversationId 变化时调用）。
+   * - 会话 id 变化 → 更新 threadId、清空回合消息与订阅，真实会话下打开/重开通道；
+   * - null（草稿）→ 关闭通道。
+   */
+  attach(conversationId: string | null): void {
+    if (conversationId === this.threadId) return;
+    this.threadId = conversationId;
+    this.messages = [];
+    this.subscriber = null;
+    this.isRunning = false;
+    if (conversationId) {
+      this.ensureChannel();
+    } else {
+      this.closeChannel();
+      this.reconnectAttempt = 0;
+    }
+  }
+
+  /**
+   * 打开 GET 通道（组件挂载时 attach 该会话事件流，含进行中 run）。
    * 草稿态（threadId=null）为 no-op——通道在首次 runAgent 的 ensureThreadId 之后惰性打开，
    * 避免以 `conversation_id=null` 打无效请求（后端 parse i64 失败 422，见 ADR-006 决策 1 必填语义）。
    */

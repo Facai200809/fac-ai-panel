@@ -7,7 +7,7 @@ import React, { useEffect, useMemo, useCallback, useState } from 'react';
 import { List, Empty, Spin, Typography, Toast, Space, Button, Divider, Modal, Input } from '@douyinfe/semi-ui';
 import styles from './index.module.less';
 import FCard from '@/components/f-card';
-import FAiChat from '@/components/f-ai-chat';
+import FAiChat, { DEFAULT_ROLE_CONFIG } from '@/components/f-ai-chat';
 import { ArtifactCardItem } from '@/components/f-ai-chat/renderers/artifact-renderer';
 import { chatService } from '@/services/chat';
 import { modelService } from '@/services/model';
@@ -138,8 +138,7 @@ const ChatPage: React.FC = () => {
     // ── chat store ──
     const {
         conversations,
-        activeConversationId,
-        chatKey,
+        conversationId,
         loadingConversations,
         messages,
         loadingMessages,
@@ -154,10 +153,17 @@ const ChatPage: React.FC = () => {
         deleteConversation,
     } = useChatStore();
 
-    const currentConversation = conversations.find((c) => c.id === activeConversationId);
+    const currentConversation = conversations.find((c) => c.id === conversationId);
 
-    // ── auth store（取 token 注入 agent）──
+    // ── auth store（取 token 注入 agent；取登录名注入 FAiChat roleConfig，见 review 红线修复）──
     const token = useAuthStore((s) => s.token);
+    const currentUser = useAuthStore((s) => s.user);
+
+    // 角色配置由 pages 注入登录名（组件不读 stores，ARCHITECTURE 红线）；未登录回退 '我'
+    const roleConfig = useMemo(
+        () => ({ ...DEFAULT_ROLE_CONFIG, user: { name: currentUser?.display_name ?? '我' } }),
+        [currentUser],
+    );
 
     // ── 模型选择（ADR-011 §5）：推一次 /models 精简列表 + 记录选中 model_id（用于会话创建，覆盖 DEFAULT_MODEL）──
     const [modelOptions, setModelOptions] = useState<ModelSelectOption[]>([]);
@@ -186,7 +192,7 @@ const ChatPage: React.FC = () => {
         return () => clearTimeout(t);
     }, [loadConversations]);
 
-    // 草稿惰性创建成功 → 挂进列表 + 高亮（chatKey 不变 → 对话区不重挂载，保住首轮流式）
+    // 草稿惰性创建成功 → 挂进列表 + 高亮（conversationId 置为新 id → 组件「草稿确认」不重置画布，保住首轮流式）
     const handleConversationCreated = useCallback(
         (conv: Conversation) => registerConversation(conv),
         [registerConversation],
@@ -197,7 +203,7 @@ const ChatPage: React.FC = () => {
     // 前端以已知终态 completed 兜底回落，避免列表一直停在 running 转圈；后端更精确终态
     // （如 stopped / budget_exhausted）已在 refreshConversation 中保留，不覆盖。
     const handleRunFinished = useCallback(async () => {
-        const id = useChatStore.getState().activeConversationId;
+        const id = useChatStore.getState().conversationId;
         if (!id) return;
         void refreshMessages(id);
         await refreshConversation(id);
@@ -209,13 +215,13 @@ const ChatPage: React.FC = () => {
 
     // run 开始（RUN_STARTED）→ 同步会话列表 status（发起 / resume 后后端置 running）
     const handleRunStarted = useCallback(() => {
-        const id = useChatStore.getState().activeConversationId;
+        const id = useChatStore.getState().conversationId;
         if (id) void refreshConversation(id);
     }, [refreshConversation]);
 
     // 打开产物预览：仅在存在真实会话时允许（media URL 需 conversation_id；草稿态无会话则忽略点击）
     const openArtifactPreview = useCallback((artifact: Artifact) => {
-        const id = useChatStore.getState().activeConversationId;
+        const id = useChatStore.getState().conversationId;
         if (!id) return;
         useChatStore.getState().openArtifactPreview(artifact.path);
     }, []);
@@ -224,7 +230,7 @@ const ChatPage: React.FC = () => {
     const handleError = useCallback(
         (error: Error) => {
             Toast.error(error.message);
-            const id = useChatStore.getState().activeConversationId;
+            const id = useChatStore.getState().conversationId;
             if (id) void refreshConversation(id);
         },
         [refreshConversation],
@@ -232,22 +238,21 @@ const ChatPage: React.FC = () => {
 
     // 会话切换时同步模型/agent 选择器：当前会话绑定了 model_id/agent_id（非空）→ 选择器选中该值；
     // 未绑定（null/空）→ 选择器清空（不保留上一次选中，避免让用户误以为当前会话已绑定 model/agent）。
-    // 依赖 chatKey 判别「真实会话切换」：草稿态 chatKey 仍为 null（含惰性建会话后 registerConversation 置 activeConversationId 但 chatKey 不变），
-    // 此时不重设选择值，避免改动重建 agent、切断草稿首轮流式链。
-    // 依赖 activeConversationId 而非 conversations，切换会话才触发；防写死上一次选择的模型/agent。
+    // 依赖 conversationId 判别「真实会话切换」：草稿态 conversationId 仍为 null（含惰性建会话后 registerConversation 置 conversationId 前的瞬间）。
+    // 依赖 conversationId 而非 conversations，切换会话才触发；防写死上一次选择的模型/agent。
     useEffect(() => {
-        if (!chatKey) return;
-        const cur = conversations.find((c) => c.id === activeConversationId);
+        if (!conversationId) return;
+        const cur = conversations.find((c) => c.id === conversationId);
         // 空串表示「未选」，createAgent 侧以 `'' || undefined` 转 undefined 走后端 is_default / 不绑定
         setModelId(cur?.model_id ?? '');
         setAgentId(cur?.agent_id ?? '');
-    }, [chatKey, activeConversationId, conversations]);
+    }, [conversationId, conversations]);
 
     // 选模型联动：更新本地选中（重建 agent）+ 若当前是真实会话（非草稿）则调 conversation 更新接口持久化绑定的 model_id。
     const handleModelSelect = useCallback(
         (modelId: string) => {
             setModelId(modelId);
-            const id = useChatStore.getState().activeConversationId;
+            const id = useChatStore.getState().conversationId;
             // 草稿态（无真实会话）不调更新接口，仅记录选择供惰性建会话注入
             if (id) {
                 void updateConversationModelId(id, modelId).catch((e) =>
@@ -264,21 +269,24 @@ const ChatPage: React.FC = () => {
         setAgentId(agent);
     }, []);
 
-    // agent 由 chatKey 驱动（null = 草稿态）；token 存在即构造（草稿态也能直接输入发首条消息）。
-    // model/agent 选项：惰性建会话时用选中 modelId 覆盖 DEFAULT_MODEL（ADR-011 §5）、选中 agentId 绑定（ADR-032）；
-    // modelId/agentId 变化重建 agent 使闭包捕获最新值，但 chatKey 不变 → 对话区不重挂载，保住草稿首轮流式。
+    // agent 稳定实例（ADR-014 三态合一）：不再随会话经 key 重建，也不依赖 conversationId 重建。
+    // 会话切换由 FAiChat.conversationId prop → use-ag-ui-chat effect 驱动 agent.attach(conversationId)，
+    // 统一会话身份唯一来源就是 store.conversationId（瞬时 threadId 由 attach 维护，不再有第二/第三副本）。
+    // token/options 变化才重建；初始以草稿 null 构造，attach 时再挂接实际会话。model/agent 选项：
+    // 惰性建会话时用选中 modelId 覆盖 DEFAULT_MODEL（ADR-011 §5）、选中 agentId 绑定（ADR-032）；
+    // modelId/agentId 变化重建 agent 使闭包捕获最新值，但 conversationId 不变 → 对话区不重挂载，保住草稿首轮流式。
     const agent = useMemo(
         () => {
             const a = token
-                ? chatService.createAgent(chatKey, token, {
-                    onConversationCreated: handleConversationCreated,
-                    model_id: modelId || undefined,
-                    agent_id: agentId || undefined,
-                })
+                ? chatService.createAgent(null, token, {
+                      onConversationCreated: handleConversationCreated,
+                      model_id: modelId || undefined,
+                      agent_id: agentId || undefined,
+                  })
                 : null;
             return a;
         },
-        [token, chatKey, handleConversationCreated, modelId, agentId],
+        [token, handleConversationCreated, modelId, agentId],
     );
 
     // 历史消息适配（来源为 store.messages，随会话切换/终态刷新变化）。
@@ -289,8 +297,8 @@ const ChatPage: React.FC = () => {
 
     // ── 当前活跃会话的状态（驱动 AskUserCard disable + 输入框锁定，ADR-005 §3）──
     const activeConversation = useMemo(
-        () => (chatKey ? conversations.find((c) => c.id === chatKey) : undefined),
-        [conversations, chatKey],
+        () => (conversationId ? conversations.find((c) => c.id === conversationId) : undefined),
+        [conversations, conversationId],
     );
     // 草稿/新会话是虚拟会话：未选中任何真实会话时默认 active（初始状态，仅 running 才锁定，故草稿不锁可输入）
     const conversationStatus: ConversationStatus = activeConversation?.status ?? 'active';
@@ -380,7 +388,7 @@ const ChatPage: React.FC = () => {
             status = 'warn';
         }
         // 选中状态
-        if (item.id === activeConversationId) {
+        if (item.id === conversationId) {
             className = className + ' ' + styles.activeItem;
         }
 
@@ -476,10 +484,12 @@ const ChatPage: React.FC = () => {
             {/* 左：对话 + 输入（FAiChat 一体承载，跨全高） */}
             <FCard className={historyVisible || filesVisible ? styles.chatArea : styles.chatAreaFull}>
                 {agent && !loadingMessages ? (
-                    // key 随会话切换/草稿稳定（null → 'draft'）→ 草稿首轮流式不重挂载
+                    // 稳定实例 + 受控 conversationId（ADR-014）：不再经 key 重挂载，
+                    // 会话切换由组件内 conversationId 变化 → agent.attach 完成；草稿确认不重挂载，保住首轮流式
                     <FAiChat
-                        key={chatKey ?? 'draft'}
                         agent={agent}
+                        conversationId={conversationId}
+                        roleConfig={roleConfig}
                         initialMessages={initialMessages}
                         syncedMessages={initialMessages}
                         onRunFinished={handleRunFinished}

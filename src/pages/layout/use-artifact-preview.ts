@@ -23,7 +23,7 @@ function deriveFilename(path: string): string {
 function useArtifactPreview(): ArtifactPreviewData {
   const path = useChatStore((s) => s.selectedArtifactPath);
   const show = useChatStore((s) => s.showArtifactPreview);
-  const conversationId = useChatStore((s) => s.activeConversationId);
+  const conversationId = useChatStore((s) => s.conversationId);
   const token = useAuthStore((s) => s.token);
 
   const [data, setData] = useState<ArtifactPreviewData>({ blob: null, filename: '', loading: false, error: null });

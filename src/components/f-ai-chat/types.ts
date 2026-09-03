@@ -108,6 +108,13 @@ interface FAiChatProps {
   /** agent 实例（两段式传输表面，见 schemas/agent），由 pages 构造注入 */
   agent: ChatAgentSurface;
 
+  // ── 受控会话身份（ADR-014 三态合一）──
+  /**
+   * 受控会话 id：组件不再经 React key 重挂载，改由本字段驱动内部 agent.attach 与画布重置。
+   * null = 草稿；「草稿确认」（null→id，惰性建会话）不重置流式内容，「真实切换」（id↔id′/id→null）才重置。
+   */
+  conversationId?: string | null;
+
   // ── 身份（内置默认）──
   /** 角色配置，内置 DEFAULT_ROLE_CONFIG */
   roleConfig?: AIChatDialogueProps['roleConfig'];

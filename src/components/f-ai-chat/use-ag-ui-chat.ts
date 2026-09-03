@@ -40,6 +40,11 @@ type SemiChats = AIChatDialogueProps['chats'];
 
 interface UseAgUiChatParams {
   agent: ChatAgentSurface;
+  /**
+   * 受控会话 id（ADR-014：组件不再经 React key 重挂载，改由本字段驱动 agent.attach 与内部画布重置）。
+   * null = 草稿；「草稿确认」（null→id）不重置公告流式内容，「真实切换」（id→id' 或 id→null）才重置。
+   */
+  conversationId?: string | null;
   /** 完全受控模式：传入则组件不自管 chats，所有变更经 onChatsChange 上抛 */
   controlledChats?: SemiChats;
   onChatsChange?: (chats: SemiChats) => void;
@@ -97,6 +102,7 @@ interface UseAgUiChatReturn {
 function useAgUiChat(params: UseAgUiChatParams): UseAgUiChatReturn {
   const {
     agent,
+    conversationId,
     controlledChats,
     onChatsChange,
     initialMessages,
@@ -122,6 +128,8 @@ function useAgUiChat(params: UseAgUiChatParams): UseAgUiChatReturn {
   const [runState, setRunState] = useState<AgUiChatRunState>(() =>
     conversationStatus === 'waiting' ? 'waiting' : generatingInitial ? 'running' : 'idle',
   );
+  // 已挂接会话（ADR-014）：用于区分「真实切换」（重置内部画布）与「草稿确认」（保留流式）
+  const mountedConvRef = useRef<string | null>(conversationId ?? null);
 
   // ── 内部运行上下文 refs（run 级，POST 受理 / 终态时重置）──
   // 当前活跃 run（runId 守卫：防止重连后上一 run 的迟到收尾错误复位本轮状态）
@@ -421,12 +429,32 @@ function useAgUiChat(params: UseAgUiChatParams): UseAgUiChatReturn {
     };
   }, [updateChats, updateRunState, onError, onRunFinished, onRunStarted, ensureAssistantMessage, resetRunContext]);
 
-  // ── 生命周期 ──
-
-  // 挂载：attach 通道（打开该会话事件流，含进行中 run；切会话经 key 重挂载 = 新 agent = 新通道）。
-  // 卸载：dispose() 关闭通道 + 清 subscriber（不 POST stop，run 继续后端执行，用户可刷新回来）。
+  // ── 生命周期（ADR-014：受控 conversationId 驱动 agent.attach + 内部画布重置）──
+  // 切换会话不再经 React key 重挂载；改为 effect 监听 conversationId：
+  // - agent.attach(conversationId)：真实会话开/重开通道，草稿关闭通道；
+  // - 「真实切换」（脱离原有真实会话）重置内部画布与 run 状态；
+  // - 「草稿确认」（null→id）不重置，保住正在流式的公告内容（根治 bug1 闪空态）。
+  // 卸载：dispose 关闭通道 + 清 subscriber（不 POST stop，run 继续后端执行，用户可刷新回来）。
   useEffect(() => {
-    agent.connect();
+    agent.attach(conversationId ?? null);
+    const prev = mountedConvRef.current;
+    mountedConvRef.current = conversationId ?? null;
+    if (prev !== null && prev !== (conversationId ?? null)) {
+      setInternalChats([]);
+      setSteps([]);
+      activeRunIdRef.current = null;
+      assistantMessageIdRef.current = null;
+      textBuffersRef.current.clear();
+      reasoningBuffersRef.current.clear();
+      reasoningOrderRef.current = [];
+      const ci = conversationStatus === 'waiting' || conversationStatus === 'running';
+      setGenerating(ci);
+      setRunState(conversationStatus === 'waiting' ? 'waiting' : ci ? 'running' : 'idle');
+    }
+  }, [agent, conversationId, conversationStatus]);
+
+  // 卸载：关闭通道 + 清订阅者
+  useEffect(() => {
     return () => {
       agent.dispose();
     };
@@ -441,8 +469,16 @@ function useAgUiChat(params: UseAgUiChatParams): UseAgUiChatReturn {
   // 规避 effect 内 setState 引发的级联渲染（react-hooks/set-state-in-effect）。
   // 不能在此写 chatRef/其它 ref（lint 禁止渲染期访问 ref）——chatsRef 由下方「每次渲染同步」effect 兜底。
   const [prevSyncedMessages, setPrevSyncedMessages] = useState<SemiChats | undefined>(syncedMessages);
+  // 防空覆盖守卫：仅当 syncedMessages 非空才整体替换内部 chats（根治 bug1/2 闪空态/卡草稿）。
+  // run 终态后 pages 拉历史若暂时为空（后端尚未收口），空数组不得把已流式的 internalChats 覆盖成空；
+  // 真实切换会话靠上方 conversationId 生命周期 effect 重置画布，不依赖本处清空。
   const syncedJustChanged =
-    syncedMessages && !isControlled && !generating && syncedMessages !== prevSyncedMessages;
+    syncedMessages &&
+    Array.isArray(syncedMessages) &&
+    syncedMessages.length > 0 &&
+    !isControlled &&
+    !generating &&
+    syncedMessages !== prevSyncedMessages;
   if (syncedJustChanged) {
     setPrevSyncedMessages(syncedMessages);
     // 增量合并，保留既有消息 id：按语义（role+文本签名）对齐，复用 prev 中对应消息的 id，

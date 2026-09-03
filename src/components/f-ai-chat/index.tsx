@@ -11,7 +11,6 @@ import { useAgUiChat } from './use-ag-ui-chat';
 import { DEFAULT_ROLE_CONFIG } from './types';
 import type { FAiChatProps, AgUiRendererOverrides, ArtifactRenderProps } from './types';
 import type { ConversationStatus, ResumeEntry, AskUserArgs } from '@/schemas/chat';
-import { useAuthStore } from '@/stores/auth';
 
 import ToolCallRenderer from './renderers/tool-call-renderer';
 import ReasoningRenderer from './renderers/reasoning-renderer';
@@ -160,6 +159,8 @@ const FAiChat: React.FC<FAiChatProps> = (props) => {
     placeholder,
     className,
     style,
+    // 受控会话 id（ADR-014：驱动 agent.attach 与内部画布重置，替代 React key 重挂载）
+    conversationId,
     // 中断交互
     conversationStatus = 'active',
     // 模型选择（ADR-011 §5，pages 注入 /models 列表）
@@ -172,16 +173,14 @@ const FAiChat: React.FC<FAiChatProps> = (props) => {
     onAgentSelect,
   } = props;
 
-  // ── 默认角色配置：user 角色名取当前登录用户的登录名（未登录回退 '我'），自定义 roleConfig 时优先 ──
-  const currentUser = useAuthStore((s) => s.user);
-  const roleConfig = useMemo(
-    () => roleConfigProp ?? { ...DEFAULT_ROLE_CONFIG, user: { name: currentUser?.display_name ?? '我' } },
-    [roleConfigProp, currentUser],
-  );
+  // ── 默认角色配置：user 角色名由 pages 经 roleConfig prop 注入登录名；未注入时回退内置默认（'我'）。
+  // 组件不读 stores（ARCHITECTURE 红线：components 只依赖 schemas，数据由 pages 注入）。
+  const roleConfig = roleConfigProp ?? DEFAULT_ROLE_CONFIG;
 
   // ── hook：状态机 ──
   const { chats, generating, runState, sendMessage, stopGenerate, resumeRun } = useAgUiChat({
     agent,
+    conversationId,
     controlledChats,
     onChatsChange,
     initialMessages,

@@ -83,6 +83,7 @@ function createMockAgent(): ChatAgentSurface {
     abortRun: vi.fn(),
     connect: vi.fn(),
     dispose: vi.fn(),
+    attach: vi.fn(),
     addMessage: vi.fn(),
     setMessages: vi.fn(),
   } as unknown as ChatAgentSurface;
