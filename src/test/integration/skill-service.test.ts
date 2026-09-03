@@ -6,6 +6,10 @@ vi.mock('@/apis/skill', () => ({
     list: vi.fn(),
     getById: vi.fn(),
     remove: vi.fn(),
+    upload: vi.fn(),
+    getImportStatus: vi.fn(),
+    setEnabled: vi.fn(),
+    setVisibility: vi.fn(),
   },
 }));
 
@@ -56,5 +60,39 @@ describe('skillService', () => {
     await skillService.remove('9');
 
     expect(skillApi.remove).toHaveBeenCalledWith('9');
+  });
+
+  it('upload 应透传 skillApi.upload(zip, description) 并返回受理响应', async () => {
+    const zip = new File([], 'kb.zip', { type: 'application/zip' });
+    const res = { job_id: '1700000000000000001', status: 'accepted' as const };
+    vi.mocked(skillApi.upload).mockResolvedValue(res);
+
+    await expect(skillService.upload(zip, 'desc')).resolves.toEqual(res);
+    expect(skillApi.upload).toHaveBeenCalledWith(zip, 'desc');
+  });
+
+  it('getImportStatus 应透传 skillApi.getImportStatus(job_id)', async () => {
+    const res = { job_id: '1700000000000000001', status: 'completed' as const, file_count: 3 };
+    vi.mocked(skillApi.getImportStatus).mockResolvedValue(res);
+
+    await skillService.getImportStatus('1700000000000000001');
+
+    expect(skillApi.getImportStatus).toHaveBeenCalledWith('1700000000000000001');
+  });
+
+  it('setEnabled 应透传 skillApi.setEnabled(id, enabled)', async () => {
+    vi.mocked(skillApi.setEnabled).mockResolvedValue(makeSkillDto('1'));
+
+    await skillService.setEnabled('1', false);
+
+    expect(skillApi.setEnabled).toHaveBeenCalledWith('1', false);
+  });
+
+  it('setVisibility 应透传 skillApi.setVisibility(id, visible)', async () => {
+    vi.mocked(skillApi.setVisibility).mockResolvedValue({ ...makeSkillDto('1'), visibility: 'tenant' });
+
+    await skillService.setVisibility('1', 'tenant');
+
+    expect(skillApi.setVisibility).toHaveBeenCalledWith('1', 'tenant');
   });
 });

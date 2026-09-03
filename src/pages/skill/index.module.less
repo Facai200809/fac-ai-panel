@@ -91,3 +91,60 @@
     justify-content: flex-end;
     align-items: center;
 }
+
+/* 上传弹窗（steps 04） */
+.upload-modal-body {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-medium);
+}
+
+.upload-field {
+    display: flex;
+    flex-direction: column;
+}
+
+.upload-desc {
+    display: flex;
+    flex-direction: column;
+}
+
+.upload-error {
+    font-size: 12px;
+    color: var(--semi-color-danger);
+}
+
+.upload-hint {
+    font-size: 12px;
+    line-height: 20px;
+    color: var(--semi-color-text-3);
+}
+
+.upload-progress {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-small);
+    font-size: 13px;
+    color: var(--semi-color-text-2);
+}
+
+.upload-zip-name {
+    font-size: 12px;
+    color: var(--semi-color-text-2);
+}
+
+/* 详情可见性（step 05） */
+.detail-visibility-row {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-small);
+    margin-top: var(--spacing-medium);
+    padding-top: var(--spacing-small);
+    border-top: var(--semi-color-border) solid 1px;
+}
+
+.detail-visibility-label {
+    font-size: 14px;
+    color: var(--semi-color-text-1);
+    min-width: 56px;
+}

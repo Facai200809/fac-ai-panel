@@ -1,6 +1,6 @@
 # 008-skill-management
 
-- 状态：Accepted
+- 状态：Superseded by 013-skill-full-lifecycle-mgmt
 - 日期：2026-08-22
 
 ## 背景与问题
