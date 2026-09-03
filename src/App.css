@@ -66,6 +66,24 @@ body {
   width: 100% !important;
 }
 
+.semi-radio-cardRadioGroup_checked {
+  background-color: rgba(var(--semi-indigo-0), 1);
+  border-color: transparent;
+  border-right: 4px solid rgba(var(--semi-indigo-5), 1);
+}
+
+.semi-radio-cardRadioGroup_checked_disabled.semi-radio-cardRadioGroup{
+  background-color: rgba(var(--semi-indigo-0), 1);
+  border-color: transparent;
+  border-right: 4px solid rgba(var(--semi-indigo-5), 1);
+}
+
+.semi-radio-cardRadioGroup_checked:hover {
+  border-color: transparent;
+  border-right: 4px solid rgba(var(--semi-indigo-5), 1) !important;
+  
+}
+
 .semi-collapse-item {
   border-bottom: none !important;
 }

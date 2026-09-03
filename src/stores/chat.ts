@@ -19,6 +19,15 @@ interface ChatState {
   messages: MessageRecord[];
   /** 历史消息加载标志（pages 据此控制 FAiChat 渲染时机） */
   loadingMessages: boolean;
+  /** 当前选中产物路径（null = 未选中）；驱动 SideSheet 内容 */
+  selectedArtifactPath: string | null;
+  /** 产物预览 SideSheet 是否显示 */
+  showArtifactPreview: boolean;
+
+  /** 打开产物预览：选中路径 + 显示 SideSheet */
+  openArtifactPreview: (path: string) => void;
+  /** 关闭产物预览：仅置显隐 false（保留路径，便于重开定位） */
+  closeArtifactPreview: () => void;
 
   /** 挂载时调用：加载会话列表，默认选中首个（若有）并加载其历史消息 */
   loadConversations: () => Promise<void>;
@@ -55,6 +64,8 @@ const useChatStore = create<ChatState>()((set, get) => ({
   loadingConversations: false,
   messages: [],
   loadingMessages: false,
+  selectedArtifactPath: null,
+  showArtifactPreview: false,
 
   async loadConversations() {
     set({ loadingConversations: true });
@@ -62,20 +73,30 @@ const useChatStore = create<ChatState>()((set, get) => ({
       // 2026-08-21: 进入页面默认开启新会话，不再默认选中首个会话
       const result: PaginatedResult<Conversation> = await chatService.listConversations();
       const conversations = result.items;
-      // const firstId = conversations[0]?.id ?? null;
-      set({ conversations, messages: [] });
-      // 默认选中首个会话时加载其历史消息
-      // if (firstId) {
-      //   await get().selectConversation(firstId);
-      // }
+      // 只刷新列表；不再无条件清空 messages —— 否则切到别页再回来（chat 页 remount 触发本函数）时，
+      // 已选中会话的 messages 会被清空 → 列表仍高亮但对话区落回草稿。
+      set({ conversations });
+      // 回页/刷新：若当前已有选中会话，恢复其消息，保证列表高亮与对话区指向一致；
+      // 草稿态（active=null）则维持空消息，保持「新会话」语义。
+      const currentActive = get().activeConversationId;
+      if (currentActive) {
+        await get().refreshMessages(currentActive);
+      }
     } finally {
       set({ loadingConversations: false });
     }
   },
 
   async selectConversation(id) {
-    // 先切激活态并清空旧消息，再异步加载新会话历史
-    set({ activeConversationId: id, chatKey: id, messages: [], loadingMessages: true });
+    // 先切激活态并清空旧消息，再异步加载新会话历史；同时重置产物预览（会话变化旧路径失效）
+    set({
+      activeConversationId: id,
+      chatKey: id,
+      messages: [],
+      loadingMessages: true,
+      selectedArtifactPath: null,
+      showArtifactPreview: false,
+    });
     try {
       const result = await chatService.listMessages(id);
       // 防竞态：仅在 activeConversationId 未变时写入
@@ -92,16 +113,26 @@ const useChatStore = create<ChatState>()((set, get) => ({
 
   // 草稿态：点「新建会话」零后端调用（ADR-006 决策 1：避免创建空会话）；真实创建推迟到首条消息
   createConversation() {
-    set({ activeConversationId: null, chatKey: null, messages: [], loadingMessages: false });
+    set({
+      activeConversationId: null,
+      chatKey: null,
+      messages: [],
+      loadingMessages: false,
+      selectedArtifactPath: null,
+      showArtifactPreview: false,
+    });
   },
 
-  // 草稿惰性创建成功：列表前置 + 高亮；chatKey 保持草稿（null）→ 对话区不重挂载，保住首轮流式展示
+  // 草稿惰性创建成功：列表前置 + 高亮；chatKey 保持草稿（null）→ 对话区不重挂载，保住首轮流式展示。
+  // 注意：此处【不得】清空 messages —— 首条 run 若已结束（generating=false），空数组会被
+  // use-ag-ui-chat 的 syncedJustChanged 整体替换进 UI，造成「新会话首次结束闪一帧草稿空态」；
+  // 极端时序下 refreshMessages 回填不及还会卡在空态（bug1/2 根因）。
   registerConversation(conv) {
     set((s) => ({
       conversations: [conv, ...s.conversations],
       activeConversationId: conv.id,
       chatKey: s.chatKey,
-      messages: [],
+      messages: s.messages,
       loadingMessages: false,
     }));
   },
@@ -164,6 +195,8 @@ const useChatStore = create<ChatState>()((set, get) => ({
     const next = conversations.filter((c) => c.id !== id);
     set({ conversations: next });
     if (activeConversationId === id) {
+      // 删除的是当前会话：重置产物预览（旧会话路径已失效）
+      set({ selectedArtifactPath: null, showArtifactPreview: false });
       const first = next[0];
       if (first) {
         await get().selectConversation(first.id);
@@ -171,6 +204,16 @@ const useChatStore = create<ChatState>()((set, get) => ({
         get().createConversation();
       }
     }
+  },
+
+  // 打开产物预览：选中路径 + 显示 SideSheet
+  openArtifactPreview(path) {
+    set({ selectedArtifactPath: path, showArtifactPreview: true });
+  },
+
+  // 关闭产物预览：仅置显隐 false，保留路径（重开同一产物可免重拉，fetch 由 path 驱动）
+  closeArtifactPreview() {
+    set({ showArtifactPreview: false });
   },
 }));
 

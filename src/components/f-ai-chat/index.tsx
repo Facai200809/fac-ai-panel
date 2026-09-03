@@ -3,13 +3,13 @@
 // 组装 useAgUiChat hook + Semi AIChatDialogue/AIChatInput + 默认 renderers + props 透传，
 // 输出一个配置即用的完整对话组件。
 import React, { useMemo, useCallback } from 'react';
-import { AIChatDialogue, AIChatInput } from '@douyinfe/semi-ui';
+import { AIChatDialogue, AIChatInput, Empty } from '@douyinfe/semi-ui';
 import type { DialogueContentItemRendererMap } from '@douyinfe/semi-ui/lib/es/aiChatDialogue/interface';
 import type { MessageContent } from '@douyinfe/semi-ui/lib/es/aiChatInput/interface';
 
 import { useAgUiChat } from './use-ag-ui-chat';
 import { DEFAULT_ROLE_CONFIG } from './types';
-import type { FAiChatProps, AgUiRendererOverrides } from './types';
+import type { FAiChatProps, AgUiRendererOverrides, ArtifactRenderProps } from './types';
 import type { ConversationStatus, ResumeEntry, AskUserArgs } from '@/schemas/chat';
 import { useAuthStore } from '@/stores/auth';
 
@@ -19,7 +19,6 @@ import StepRenderer from './renderers/step-renderer';
 import ArtifactRenderer from './renderers/artifact-renderer';
 import AskUserCard from './renderers/ask-user-card';
 import InputConfigureArea from './input-configure-area';
-import { NewConversationEmpty } from '../f-empty';
 
 // ════════════════════════════════════════════
 // 默认 renderers（简陋版，包装为 (props) => ReactNode）
@@ -66,12 +65,11 @@ function extractReasoningCount(item: unknown): number {
 
 /**
  * 构建 Semi ContentItem 渲染器 map。
- * 新增 ask_user 注册项——渲染 AskUserCard 并闭包注入 conversationStatus / generating（submitting）/ onAskUserSubmit（ADR-005 §5）。
+ * 新增 ask_user 注册项——渲染 AskUserCard 并闭包注入 conversationStatus / onAskUserSubmit（ADR-005 §5）。
  */
 function buildContentItemRenderer(
   renderers: AgUiRendererOverrides,
   conversationStatus: ConversationStatus,
-  generating: boolean,
   onAskUserSubmit: (interruptId: string, payload: string | string[]) => void,
 ): DialogueContentItemRendererMap {
   const map: DialogueContentItemRendererMap = {};
@@ -121,7 +119,6 @@ function buildContentItemRenderer(
         args={askItem.args ?? { question: '' }}
         result={askItem.result}
         conversationStatus={conversationStatus}
-        submitting={generating}
         onSubmit={(payload) => onAskUserSubmit(itemId, payload)}
       />
     );
@@ -158,6 +155,7 @@ const FAiChat: React.FC<FAiChatProps> = (props) => {
     // 渲染
     renderers,
     emptyState,
+    onArtifactClick,
     // 杂项
     placeholder,
     className,
@@ -212,16 +210,26 @@ const FAiChat: React.FC<FAiChatProps> = (props) => {
   );
 
   // ── 合并 renderers（用户覆盖优先）──
+  // 默认 artifact renderer 按实例闭包注入 onArtifactClick（ADR-012 决策 3 数据链路）；
+  // 用户自定义 artifact renderer 由 ...renderers 后置展开覆盖，仍优先。
   const mergedRenderers = useMemo(
-    () => ({ ...DEFAULT_RENDERERS, ...renderers }),
-    [renderers],
+    () => ({
+      ...DEFAULT_RENDERERS,
+      artifact:
+        renderers?.artifact ??
+        ((props: ArtifactRenderProps) => (
+          <ArtifactRenderer {...props} onArtifactClick={onArtifactClick} />
+        )),
+      ...renderers,
+    }),
+    [renderers, onArtifactClick],
   );
 
   // ── AIChatDialogue 的 renderDialogueContentItem 映射 ──
-  // 闭包注入 conversationStatus + generating（AskUserCard 乐观置灰）+ handleAskUserSubmit，状态切换时 map 重建
+  // 闭包注入 conversationStatus（AskUserCard 表单/提交锁以原始 status 为权威）+ handleAskUserSubmit，状态切换时 map 重建
   const dialogueContentItemRenderer = useMemo(
-    () => buildContentItemRenderer(mergedRenderers, conversationStatus, generating, handleAskUserSubmit),
-    [mergedRenderers, conversationStatus, generating, handleAskUserSubmit],
+    () => buildContentItemRenderer(mergedRenderers, conversationStatus, handleAskUserSubmit),
+    [mergedRenderers, conversationStatus, handleAskUserSubmit],
   );
 
   // ── 输入框锁定：waiting 态也禁用（ADR-005 §3）──
@@ -253,7 +261,8 @@ const FAiChat: React.FC<FAiChatProps> = (props) => {
             renderDialogueContentItem={dialogueContentItemRenderer}
           />
         ) : (
-          emptyState ?? <NewConversationEmpty />
+          // 空态由调用方经 emptyState 注入；未注入时保留中性 Semi Empty（组件层不耦合任何具体页面/业务空态）
+          emptyState ?? <Empty description="暂无会话" />
         )}
       </div>
 

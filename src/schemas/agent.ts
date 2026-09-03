@@ -2,7 +2,7 @@
 // 纯类型文件：只放 interface / type，不放函数与副作用（对齐 schemas 约定）
 // 结构对齐 ag-ui / 后端契约（ADR-006 §2 修订：类型自建，不依赖 @ag-ui/core）
 // 依赖方向：叶子模块，仅引用同为叶子的 schemas/chat（取 ResumeEntry），不 import 任何上层。
-import type { ChatAcceptResponse, ResumeEntry } from './chat';
+import type { Artifact, ChatAcceptResponse, ResumeEntry } from './chat';
 
 /** agent.messages 元素（对齐 ag-ui Message 的最小结构，组件侧不依赖 ag-ui 包） */
 interface AgentMessage {
@@ -97,6 +97,10 @@ interface StepFinishedPayload {
   stepId: string;
   stepName?: string;
 }
+/** 产物更新事件 payload（raw `artifact-updated`；携带产物条目，path 必填，suffix/size 可选） */
+interface ArtifactUpdatedPayload {
+  artifact: Artifact;
+}
 
 /** per-event subscriber（组件 hook 实现，ChatAgent 分发；语义：CONTENT 给原始 delta，不再给滞后 buffer） */
 interface AgentSubscriber {
@@ -114,6 +118,8 @@ interface AgentSubscriber {
   onToolCallResultEvent?(p: ToolCallResultPayload): void;
   onStepStartedEvent?(p: StepStartedPayload): void;
   onStepFinishedEvent?(p: StepFinishedPayload): void;
+  /** 产物更新（raw `artifact-updated`）：按 path 在当前回合产物项 upsert（命中更新 size，未命中追加） */
+  onArtifactUpdatedEvent?(p: ArtifactUpdatedPayload): void;
 }
 
 /** agent 表面（对外保持 FAiChat 已消费的形状，ADR-006 决策 3；connect/dispose 为通道生命周期补充） */
@@ -153,6 +159,7 @@ export type {
   ToolCallResultPayload,
   StepStartedPayload,
   StepFinishedPayload,
+  ArtifactUpdatedPayload,
   AgentSubscriber,
   ChatAgentSurface,
 };

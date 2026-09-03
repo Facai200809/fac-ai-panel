@@ -1,0 +1,92 @@
+// 产物预览容器：包装 jit-viewer（命令式 createViewer + mount/destroy）。
+// 纯展示组件：数据（blob/filename/loading/error）由 pages 注入，不依赖 stores / apis（coding-rule §1）。
+// 决策依据：ADR-012 决策 1/4。
+import React, { useEffect, useRef, useState } from 'react';
+import { Empty, Spin, Typography } from '@douyinfe/semi-ui';
+import { createViewer, type ViewerInstance } from 'jit-viewer';
+import 'jit-viewer/style.css';
+
+interface ArtifactPreviewProps {
+  /** 产物二进制（null = 未就绪） */
+  blob: Blob | null;
+  /** 展示文件名（含后缀，供 jit-viewer 类型识别；从 path 末段推导） */
+  filename: string;
+  /** 拉取中 */
+  loading: boolean;
+  /** 拉取/渲染错误信息（null = 无） */
+  error: string | null;
+}
+
+/** 预览主体：blob 就绪后挂载 Viewer 实例；渲染期错误由组件内部兜底展示（不白屏） */
+const PreviewViewer: React.FC<{ blob: Blob; filename: string }> = ({ blob, filename }) => {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const viewerRef = useRef<ViewerInstance | null>(null);
+  const [renderError, setRenderError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!containerRef.current) return;
+    // jit-viewer 对纯 Blob 仅按 MIME 识别类型（空 MIME → unknown），
+    // 需转为带文件名的 File 才能按扩展名识别（File 是 Blob 子类，下游消费不受影响）
+    const file = new File([blob], filename, { type: blob.type || '' });
+    const viewer = createViewer({
+      target: containerRef.current,
+      file,
+      filename,
+      theme: 'light',
+      toolbar: true,
+      width: '100%',
+      height: '100%',
+      onError: (err: Error) => setRenderError(err?.message ?? '产物渲染失败'),
+    });
+    viewerRef.current = viewer;
+    void viewer.mount();
+    return () => {
+      viewer.destroy();
+      viewerRef.current = null;
+    };
+    // blob/filename 变化即重建实例并复位渲染错误
+  }, [blob, filename]);
+
+  if (renderError) {
+    return (
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%' }}>
+        <Empty title="预览失败" description={renderError} />
+      </div>
+    );
+  }
+
+  return <div ref={containerRef} style={{ width: '100%', height: '100%' }} />;
+};
+
+const ArtifactPreview: React.FC<ArtifactPreviewProps> = ({ blob, filename, loading, error }) => {
+  // 未选中 / 空数据 → 不渲染（Layout 侧已用 SideSheet 显隐控制）
+  if (!blob) return null;
+
+  // 拉取中 → Spin
+  if (loading) {
+    return (
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%' }}>
+        <Spin size="large" tip="产物加载中..." />
+      </div>
+    );
+  }
+
+  // 出错 → 友好提示（不白屏，ADR-012 负面后果缓解）
+  if (error) {
+    return (
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%' }}>
+        <Empty
+          title="预览失败"
+          description={
+            <Typography.Text type="danger">{error}</Typography.Text>
+          }
+        />
+      </div>
+    );
+  }
+
+  // 就绪 → 渲染 Viewer
+  return <PreviewViewer blob={blob} filename={filename} />;
+};
+
+export default ArtifactPreview;

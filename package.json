@@ -17,6 +17,7 @@
     "@douyinfe/semi-ui": "^2.102.0",
     "@semi-bot/semi-theme-facai-mas": "^1.0.3",
     "axios": "^1.19.0",
+    "jit-viewer": "^1.5.0",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
     "react-router-dom": "^7.18.2",

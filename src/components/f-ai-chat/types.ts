@@ -50,6 +50,8 @@ interface ReasoningRenderProps {
 interface ArtifactRenderProps {
   /** 产物条目列表（同 batch 聚合；元素 {path,suffix,size}） */
   artifacts: Artifact[];
+  /** 点击产物卡片回调（pages 注入，打开全局预览；可选） */
+  onArtifactClick?: (artifact: Artifact) => void;
 }
 
 /** 步骤渲染 props */
@@ -85,10 +87,8 @@ interface AskUserCardProps {
   args: AskUserArgs;
   /** 用户答案（有 = disabled，无 = 可交互） */
   result?: string;
-  /** 当前会话状态（running 态也 disable） */
+  /** 当前会话状态（后端原始 status，卡片表单与提交锁的权威来源；仅 running 锁定，waiting 解锁） */
   conversationStatus: ConversationStatus;
-  /** 提交中（组件 generating=true，乐观置灰防重复提交，不等后端 running 态） */
-  submitting?: boolean;
   /** 提交回调（由 FAiChat 注入，内部走 resume） */
   onSubmit: (payload: string | string[]) => void;
   /** 取消回调（可选） */
@@ -157,6 +157,8 @@ interface FAiChatProps {
   renderers?: AgUiRendererOverrides;
   /** 空态节点，默认 Semi Empty */
   emptyState?: React.ReactNode;
+  /** 产物卡片点击回调（pages 注入，打开全局 SideSheet 预览；默认无） */
+  onArtifactClick?: (artifact: Artifact) => void;
 
   // ── 杂项 ──
   /** 输入框占位符 */

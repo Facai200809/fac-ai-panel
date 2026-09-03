@@ -70,7 +70,7 @@ function resolveArtifact(item: Artifact): { title: string; suffix: string; size?
   };
 }
 
-const renderArtifactCard = (item: Artifact, i: number) => {
+const renderArtifactCard = (item: Artifact, i: number, onClick?: (a: Artifact) => void) => {
   const { title, suffix, size, meta } = resolveArtifact(item);
   const { color, icon } = meta;
 
@@ -80,11 +80,12 @@ const renderArtifactCard = (item: Artifact, i: number) => {
     backgroundColor: `rgba(var(--${color}) / .2)`,
     borderLeft: `4px solid rgba(var(--${color}) / .8)`,
     color: `rgb(var(--${color}))`,
-    cursor: 'pointer',
+    // 无回调时保持非可点样式（cursor 不变），避免误引导
+    cursor: onClick ? 'pointer' : 'default',
   };
 
   return (
-    <div key={`artifact-${i}`} style={boxStyle}>
+    <div key={`artifact-${i}`} style={boxStyle} onClick={onClick ? () => onClick(item) : undefined}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <Space spacing={24} style={{ maxWidth: 'calc(100% - 48px)' }}>
           {icon}
@@ -103,15 +104,24 @@ const renderArtifactCard = (item: Artifact, i: number) => {
   );
 };
 
-export const ArtifactCardItem: React.FC<{ artifact: Artifact, index: number }> = ({ artifact, index }) => {
-  return renderArtifactCard(artifact, index);
+export const ArtifactCardItem: React.FC<{
+  artifact: Artifact;
+  index: number;
+  /** 点击卡片回调（pages 注入，打开全局预览；可选） */
+  onClick?: (artifact: Artifact) => void;
+}> = ({ artifact, index, onClick }) => {
+  return renderArtifactCard(artifact, index, onClick);
 };
 
 /**
  * 产物渲染。数据源自 adaptMessages（type:'artifacts' 的 ContentItem 携带 artifacts 数组）或会话产物列表。
- * 点击下载暂不接入（后端 /media/{conversation_id}/{path} 需 JWT，待后续设计）。
+ * 点击卡片通过 onArtifactClick 上抛，由 pages 打开全局预览（ADR-012 决策 3）。
  */
-const ArtifactRenderer: React.FC<{ artifacts: Artifact[] }> = ({ artifacts }) => {
+const ArtifactRenderer: React.FC<{
+  artifacts: Artifact[];
+  /** 透传卡片点击回调（pages 注入） */
+  onArtifactClick?: (artifact: Artifact) => void;
+}> = ({ artifacts, onArtifactClick }) => {
   const items = artifacts ?? [];
   if (items.length === 0) return null;
 
@@ -123,7 +133,7 @@ const ArtifactRenderer: React.FC<{ artifacts: Artifact[] }> = ({ artifacts }) =>
         gap: 8,
       }}
     >
-      {items.map(renderArtifactCard)}
+      {items.map((item, i) => renderArtifactCard(item, i, onArtifactClick))}
     </div>
   );
 };
