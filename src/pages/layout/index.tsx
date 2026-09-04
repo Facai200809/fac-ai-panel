@@ -84,7 +84,7 @@ const LayoutPage: React.FC = () => {
                 maskClosable
                 title={filename || '产物预览'}
             >
-                <div style={{ height: '100%' }}>
+                <div style={{ height: 'calc(100vh - 120px)' }}>
                     <ArtifactPreview blob={blob} filename={filename} loading={loading} error={error} />
                 </div>
             </SideSheet>

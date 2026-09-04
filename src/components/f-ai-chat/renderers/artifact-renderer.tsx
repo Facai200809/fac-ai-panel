@@ -29,13 +29,18 @@ const IconSize = 48;
 const TYPE_MAP: Record<string, IconMeta> = {
   csv: { color: 'csv-color', icon: <FCsvIcon style={{ fontSize: IconSize }} /> },
   excel: { color: 'excel-color', icon: <FExcelIcon style={{ fontSize: IconSize }} /> },
+  xlsx: { color: 'excel-color', icon: <FExcelIcon style={{ fontSize: IconSize }} /> },
+  xls: { color: 'excel-color', icon: <FExcelIcon style={{ fontSize: IconSize }} /> },
   html: { color: 'html-color', icon: <FHtmlIcon style={{ fontSize: IconSize }} /> },
   json: { color: 'json-color', icon: <FJsonIcon style={{ fontSize: IconSize }} /> },
   md: { color: 'md-color', icon: <FMdIcon style={{ fontSize: IconSize }} /> },
   pdf: { color: 'pdf-color', icon: <FPdfIcon style={{ fontSize: IconSize }} /> },
   ppt: { color: 'ppt-color', icon: <FPptIcon style={{ fontSize: IconSize }} /> },
+  pptx: { color: 'ppt-color', icon: <FPptIcon style={{ fontSize: IconSize }} /> },
   txt: { color: 'txt-color', icon: <FTxtIcon style={{ fontSize: IconSize }} /> },
   word: { color: 'word-color', icon: <FWordIcon style={{ fontSize: IconSize }} /> },
+  doc: { color: 'word-color', icon: <FWordIcon style={{ fontSize: IconSize }} /> },
+  docx: { color: 'word-color', icon: <FWordIcon style={{ fontSize: IconSize }} /> },
   unknown: { color: 'unknown-color', icon: <FUnknownIcon style={{ fontSize: IconSize }} /> },
 };
 
