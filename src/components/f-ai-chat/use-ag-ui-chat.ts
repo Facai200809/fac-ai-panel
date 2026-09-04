@@ -19,7 +19,7 @@ import {
   buildTextContentItem,
   appendToolCallToGroup,
   withToolCallResultInGroup,
-  upsertReasoningRound,
+  withAggregatedReasoningRounds,
   withUpsertArtifact,
   withStatus,
   withSortedContent,
@@ -304,7 +304,7 @@ function useAgUiChat(params: UseAgUiChatParams): UseAgUiChatReturn {
         );
       },
 
-      // 思考 STARTED：登记本轮 buffer；按 messageId 平铺/折叠（首个平铺，相邻同族并入组）
+      // 思考 STARTED：登记本轮 buffer + 顺序；将消息内所有轮次聚合为单条思考项（标注 count）
       onReasoningMessageStartedEvent({ messageId }) {
         ensureAssistantMessage();
         const msgId = assistantMessageIdRef.current;
@@ -313,20 +313,21 @@ function useAgUiChat(params: UseAgUiChatParams): UseAgUiChatReturn {
           reasoningBuffersRef.current.set(messageId, '');
           reasoningOrderRef.current.push(messageId);
         }
-        const text = reasoningBuffersRef.current.get(messageId) ?? '';
+        const rounds = reasoningOrderRef.current.map((id) => ({ text: reasoningBuffersRef.current.get(id) ?? '' }));
         updateChats((prev) =>
-          prev.map((m) => (m.id === msgId ? upsertReasoningRound(m, messageId, text) : m)),
+          prev.map((m) => (m.id === msgId ? withAggregatedReasoningRounds(m, rounds) : m)),
         );
       },
 
-      // 思考 delta：累计对应轮次 buffer，再原位更新该轮文本 + 重算 count
+      // 思考 delta：累计到对应轮次 buffer，再整体重写聚合思考项
       onReasoningMessageContentEvent({ messageId, delta }) {
         const msgId = assistantMessageIdRef.current;
         if (!msgId) return; // 无活跃回合 → 丢弃（含孤儿 REASONING_CONTENT）
         const next = (reasoningBuffersRef.current.get(messageId) ?? '') + delta;
         reasoningBuffersRef.current.set(messageId, next);
+        const rounds = reasoningOrderRef.current.map((id) => ({ text: reasoningBuffersRef.current.get(id) ?? '' }));
         updateChats((prev) =>
-          prev.map((m) => (m.id === msgId ? upsertReasoningRound(m, messageId, next) : m)),
+          prev.map((m) => (m.id === msgId ? withAggregatedReasoningRounds(m, rounds) : m)),
         );
       },
 
@@ -335,10 +336,11 @@ function useAgUiChat(params: UseAgUiChatParams): UseAgUiChatReturn {
         const msgId = assistantMessageIdRef.current;
         if (!msgId) return;
         const final = reasoningMessageBuffer ?? reasoningBuffersRef.current.get(messageId) ?? '';
-        // 保留 buffer（勿 delete）：该轮文本需持续引用直到 run 终态清空
+        // 保留 buffer（勿 delete）：聚合项需持续引用该轮文本直到 run 终态清空
         reasoningBuffersRef.current.set(messageId, final);
+        const rounds = reasoningOrderRef.current.map((id) => ({ text: reasoningBuffersRef.current.get(id) ?? '' }));
         updateChats((prev) =>
-          prev.map((m) => (m.id === msgId ? upsertReasoningRound(m, messageId, final) : m)),
+          prev.map((m) => (m.id === msgId ? withAggregatedReasoningRounds(m, rounds) : m)),
         );
       },
 

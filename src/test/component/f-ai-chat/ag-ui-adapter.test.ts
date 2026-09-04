@@ -9,8 +9,7 @@ import {
   appendToolCallToGroup,
   withToolCallResultInGroup,
   buildReasoningContentItem,
-  appendReasoningToContent,
-  upsertReasoningRound,
+  withAggregatedReasoningRounds,
   withUpsertArtifact,
   appendContentItem,
   replaceLastContentItemOfType,
@@ -33,23 +32,16 @@ type TextContentItem = {
 };
 type ToolCallGroupContentItem = {
   type: string;
-  children?: {
-    id: string;
-    type: string;
-    name?: string;
-    args?: Record<string, unknown>;
-    result?: string;
-    is_error?: boolean;
-  }[];
-  id?: string;
-  name?: string;
-  args?: Record<string, unknown>;
+  children: { id: string; type: string; name: string; args?: Record<string, unknown>; result?: string; is_error?: boolean }[];
 };
 type ReasoningContentItem = {
   type: string;
   content: { type: string; text: string }[];
 };
-type ArtifactItem = { type: string; artifacts: { path: string; suffix?: string; size?: string }[] };
+type ArtifactItem = {
+  type: string;
+  artifacts: { path: string; suffix?: string; size?: string }[];
+};
 
 describe('ag-ui-adapter', () => {
   describe('createUserMessage', () => {
@@ -93,47 +85,41 @@ describe('ag-ui-adapter', () => {
   });
 
   describe('appendToolCallToGroup', () => {
-    it('首个工具调用平铺为单条 tool_call（不建组）', () => {
+    it('应将工具调用追加到 tool_call_group（无 group 时新建）', () => {
       const msg = createAssistantPlaceholder();
       const next = appendToolCallToGroup(msg, 'id1', 'search', { q: 'a' }) as unknown as { content: ToolCallGroupContentItem[] };
       expect(next.content).toHaveLength(1);
-      expect(next.content[0].type).toBe('tool_call');
-      expect(next.content[0].children).toBeUndefined();
-      expect(next.content[0].id).toBe('id1');
-      expect(next.content[0].name).toBe('search');
-      expect(next.content[0].args).toEqual({ q: 'a' });
+      expect(next.content[0].type).toBe('tool_call_group');
+      expect(next.content[0].children).toHaveLength(1);
+      expect(next.content[0].children[0].id).toBe('id1');
+      expect(next.content[0].children[0].name).toBe('search');
+      expect(next.content[0].children[0].args).toEqual({ q: 'a' });
     });
 
-    it('相邻第二条工具调用升级为 tool_call_group（children 含新旧两条）', () => {
+    it('已有 group 时追加到 children 而非新建', () => {
       const msg = createAssistantPlaceholder();
       const step1 = appendToolCallToGroup(msg, 'id1', 'search', {});
       const step2 = appendToolCallToGroup(step1, 'id2', 'fetch', {}) as unknown as { content: ToolCallGroupContentItem[] };
       expect(step2.content).toHaveLength(1);
-      expect(step2.content[0].type).toBe('tool_call_group');
-      expect(step2.content[0].children!.length).toBe(2);
-      expect(step2.content[0].children!.map((c) => c.id)).toEqual(['id1', 'id2']);
+      expect(step2.content[0].children).toHaveLength(2);
     });
 
     it('同 toolCallId 重复追加时原位更新而非新增（重连去重）', () => {
       const msg = createAssistantPlaceholder();
       const step1 = appendToolCallToGroup(msg, 'id1', 'search', { q: 'a' });
       const step2 = appendToolCallToGroup(step1, 'id1', 'search', { q: 'b' }) as unknown as { content: ToolCallGroupContentItem[] };
-      expect(step2.content).toHaveLength(1);
-      expect(step2.content[0].type).toBe('tool_call');
-      expect(step2.content[0].args).toEqual({ q: 'b' });
+      expect(step2.content[0].children).toHaveLength(1);
+      expect(step2.content[0].children[0].args).toEqual({ q: 'b' });
     });
   });
 
   describe('withToolCallResultInGroup', () => {
-    it('应在 tool_call_group children 中匹配 toolCallId 并回填 result + is_error', () => {
+    it('应在 group children 中匹配 toolCallId 并回填 result + is_error', () => {
       const msg = createAssistantPlaceholder();
-      // 先形成 group：相邻两条工具调用 → 升级为组
-      const twoCall = appendToolCallToGroup(appendToolCallToGroup(msg, 'id1', 'search', { q: 'a' }), 'id2', 'fetch', {});
-      const withResult = withToolCallResultInGroup(twoCall, 'id1', '{"ok":true}', false) as unknown as { content: ToolCallGroupContentItem[] };
-      const group = withResult.content[0];
-      expect(group.type).toBe('tool_call_group');
-      expect(group.children!.find((c) => c.id === 'id1')!.result).toBe('{"ok":true}');
-      expect(group.children!.find((c) => c.id === 'id1')!.is_error).toBe(false);
+      const withGroup = appendToolCallToGroup(msg, 'id1', 'search', { q: 'a' });
+      const withResult = withToolCallResultInGroup(withGroup, 'id1', '{"ok":true}', false) as unknown as { content: ToolCallGroupContentItem[] };
+      expect(withResult.content[0].children[0].result).toBe('{"ok":true}');
+      expect(withResult.content[0].children[0].is_error).toBe(false);
     });
   });
 
@@ -151,95 +137,31 @@ describe('ag-ui-adapter', () => {
     });
   });
 
-  describe('appendReasoningToContent（数组级相邻折叠）', () => {
-    it('末尾非 reasoning（或空）时平铺为单条 reasoning（不建组）', () => {
-      const content = [buildTextContentItem('正文')];
-      const next = appendReasoningToContent(content, { type: 'reasoning', content: [{ type: 'output_text', text: '第1轮' }] }) as Array<{ type: string; count?: number }>;
-      expect(next).toHaveLength(2);
-      expect(next[1].type).toBe('reasoning');
-      expect(next[1].count).toBeUndefined();
-    });
-
-    it('相邻同族（末尾是 reasoning）时折叠为一条并标注 count 轮数', () => {
-      let content: Array<{ type?: string }> = [];
-      content = appendReasoningToContent(content, { type: 'reasoning', content: [{ type: 'output_text', text: '第1轮' }] });
-      content = appendReasoningToContent(content, { type: 'reasoning', content: [{ type: 'output_text', text: '第2轮' }] });
-      expect(content).toHaveLength(1);
-      const item = content[0] as ReasoningContentItem & { count?: number };
-      expect(item.type).toBe('reasoning');
-      expect(item.count).toBe(2);
-      expect(item.content.map((c) => c.text)).toEqual(['第1轮', '第2轮']);
-    });
-
-    it('中间插入其他类型后再次出现 reasoning → 独立平铺，不并入前组', () => {
-      let content: Array<{ type?: string }> = [];
-      content = appendReasoningToContent(content, { type: 'reasoning', content: [{ type: 'output_text', text: 'A' }] });
-      content = appendReasoningToContent(content, { type: 'reasoning', content: [{ type: 'output_text', text: 'B' }] });
-      // 插入文本隔断
-      content = [...content, buildTextContentItem('正文')];
-      content = appendReasoningToContent(content, { type: 'reasoning', content: [{ type: 'output_text', text: 'C' }] });
-      const types = (content as Array<{ type: string }>).map((c) => c.type);
-      expect(types).toEqual(['reasoning', 'message', 'reasoning']);
-    });
-  });
-
-  describe('upsertReasoningRound（SSE 级按 messageId 折叠）', () => {
-    it('首个轮次平铺为单条 reasoning', () => {
-      const msg = createAssistantPlaceholder();
-      const next = upsertReasoningRound(msg, 'r1', '思考1') as unknown as { content: Array<{ type: string; count?: number }> };
-      expect(next.content).toHaveLength(1);
-      expect(next.content[0].type).toBe('reasoning');
-      expect(next.content[0].count).toBeUndefined();
-    });
-
-    it('相邻新轮次（末尾是 reasoning）并入组并重算 count', () => {
+  describe('withAggregatedReasoningRounds', () => {
+    it('应将多轮 reasoning 合并为单条 reasoning 项并标注轮数，原有其他项原位保留', () => {
       let msg = createAssistantPlaceholder();
-      msg = upsertReasoningRound(msg, 'r1', '思考1');
-      msg = upsertReasoningRound(msg, 'r2', '思考2');
-      const content = msg.content as unknown as Array<{ type: string; count?: number }>;
-      expect(content).toHaveLength(1);
-      expect(content[0].type).toBe('reasoning');
-      expect(content[0].count).toBe(2);
+      msg = appendContentItem(msg, buildReasoningContentItem('第1轮'));
+      msg = appendContentItem(msg, buildTextContentItem('正文'));
+      msg = appendContentItem(msg, buildReasoningContentItem('第2轮'));
+
+      const agg = withAggregatedReasoningRounds(msg, [{ text: '第1轮' }, { text: '第2轮' }]) as {
+        content: { type: string; count?: number; content: { type: string; text: string }[] }[];
+      };
+      // 合并为单条 reasoning，count=2，且 message 保留
+      const reasons = agg.content.filter((c) => c.type === 'reasoning');
+      expect(reasons).toHaveLength(1);
+      expect(reasons[0].count).toBe(2);
+      expect(reasons[0].content).toEqual([
+        { type: 'output_text', text: '第1轮' },
+        { type: 'output_text', text: '第2轮' },
+      ]);
+      expect(agg.content.some((c) => c.type === 'message')).toBe(true);
     });
 
-    it('已有该 messageId 轮次时原位更新文本（不改 count）', () => {
-      let msg = createAssistantPlaceholder();
-      msg = upsertReasoningRound(msg, 'r1', '思');
-      msg = upsertReasoningRound(msg, 'r1', '思考1');
-      const rounds = (msg.content as unknown as Array<{ content: Array<{ text: string }> }>)[0].content;
-      // 原位更新：仅一处轮次，文本已更新
-      expect(rounds).toHaveLength(1);
-      expect(rounds[0].text).toBe('思考1');
-    });
-  });
-
-  describe('withUpsertArtifact', () => {
-    it('content 尚无 artifact 内容项时应新建聚合产物项', () => {
-      const msg = createAssistantPlaceholder();
-      const since = withUpsertArtifact(msg, { path: 'a.html', suffix: 'html', size: '1.0K' });
-      const content = since.content as unknown as ArtifactItem[];
-      expect(content).toHaveLength(1);
-      expect(content[0].type).toBe('artifact');
-      expect(content[0].artifacts).toEqual([{ path: 'a.html', suffix: 'html', size: '1.0K' }]);
-    });
-
-    it('命中相同 path 时仅更新该条目 size，其余字段保持不变', () => {
-      let msg = createAssistantPlaceholder();
-      msg = withUpsertArtifact(msg, { path: 'a.html', suffix: 'html', size: '1.0K' });
-      // 首次 size 缺省；后续事件带 size → 命中更新 size（suffix 保持首次值）
-      msg = withUpsertArtifact(msg, { path: 'a.html', size: '64K' });
-      const content = msg.content as unknown as ArtifactItem[];
-      expect(content[0].artifacts).toHaveLength(1);
-      expect(content[0].artifacts[0]).toEqual({ path: 'a.html', suffix: 'html', size: '64K' });
-    });
-
-    it('未命中 path 时追加为新产物条目，既有条目保留', () => {
-      let msg = createAssistantPlaceholder();
-      msg = withUpsertArtifact(msg, { path: 'a.html', suffix: 'html', size: '1.0K' });
-      msg = withUpsertArtifact(msg, { path: 'data.json', suffix: 'json', size: '2B' });
-      const content = msg.content as unknown as ArtifactItem[];
-      expect(content).toHaveLength(1);
-      expect(content[0].artifacts.map((a) => a.path)).toEqual(['a.html', 'data.json']);
+    it('rounds 为空时应剔除既有 reasoning 项', () => {
+      const msg = { ...createAssistantPlaceholder(), content: [buildReasoningContentItem('旧')] };
+      const cleared = withAggregatedReasoningRounds(msg, []) as { content: unknown[] };
+      expect(cleared.content).toHaveLength(0);
     });
   });
 
@@ -278,7 +200,7 @@ describe('ag-ui-adapter', () => {
   });
 
   describe('sortContentItems', () => {
-    it('非 artifact 项保持原始追加顺序（自然平铺，不再按类型排权重）', () => {
+    it('未知类型排在已知类型之后，且同类型保持相对顺序（稳定排序）', () => {
       const src = [
         { type: 'X', v: 1 },
         { type: 'message', v: 2 },
@@ -286,18 +208,8 @@ describe('ag-ui-adapter', () => {
         { type: 'reasoning', v: 4 },
       ];
       const sorted = sortContentItems(src).map((c) => c.v);
-      // 全部非 artifact：严格保持原始相对顺序
-      expect(sorted).toEqual([1, 2, 3, 4]);
-    });
-
-    it('artifact 固定排在末尾，其余保持原始顺序', () => {
-      const src = [
-        { type: 'message', v: 1 },
-        { type: 'artifact', v: 2 },
-        { type: 'reasoning', v: 3 },
-      ];
-      const sorted = sortContentItems(src).map((c) => c.v);
-      expect(sorted).toEqual([1, 3, 2]);
+      // reasoning → message → 两个 X（保持相对顺序 1、3）
+      expect(sorted).toEqual([4, 2, 1, 3]);
     });
   });
 
@@ -366,8 +278,8 @@ describe('ag-ui-adapter', () => {
   });
 
   describe('withSortedContent', () => {
-    it('非 artifact 项按原始追加顺序保持，artifact 固定末尾', () => {
-      // 构造 content：message → ask_user → tool_call_group → reasoning → message
+    it('应按 reasoning → tool_call_group → ask_user → message 排序（稳定）', () => {
+      // 构造乱序 content：message → ask_user → tool_call_group → reasoning → message
       let msg = createAssistantPlaceholder();
       msg = appendContentItem(msg, buildTextContentItem('t1'));
       msg = {
@@ -383,8 +295,7 @@ describe('ag-ui-adapter', () => {
 
       const sorted = withSortedContent(msg);
       const types = (sorted.content as { type: string }[]).map((c) => c.type);
-      // 无 artifact：保持原始追加顺序（自然平铺，不再按类型重排）
-      expect(types).toEqual(['message', 'ask_user', 'tool_call', 'reasoning', 'message']);
+      expect(types).toEqual(['reasoning', 'tool_call_group', 'ask_user', 'message', 'message']);
     });
 
     it('content 为 string（非数组）时应原样返回', () => {
@@ -481,6 +392,36 @@ describe('ag-ui-adapter', () => {
       ] as unknown as Parameters<typeof mergeSyncedChats>[1];
       const merged = mergeSyncedChats(prev, synced) as unknown as { id: string }[];
       expect(merged.map((m) => m.id)).toEqual(['msg-user-1', 'msg-user-2']);
+    });
+  });
+
+  describe('withUpsertArtifact', () => {
+    it('content 尚无 artifact 内容项时应新建聚合产物项', () => {
+      const msg = createAssistantPlaceholder();
+      const since = withUpsertArtifact(msg, { path: 'a.html', suffix: 'html', size: '1.0K' });
+      const content = since.content as unknown as ArtifactItem[];
+      expect(content).toHaveLength(1);
+      expect(content[0].type).toBe('artifact');
+      expect(content[0].artifacts).toEqual([{ path: 'a.html', suffix: 'html', size: '1.0K' }]);
+    });
+
+    it('命中相同 path 时仅更新该条目 size，其余字段保持不变', () => {
+      let msg = createAssistantPlaceholder();
+      msg = withUpsertArtifact(msg, { path: 'a.html', suffix: 'html', size: '1.0K' });
+      // 首次 size 缺省；后续事件带 size → 命中更新 size（suffix 保持首次值）
+      msg = withUpsertArtifact(msg, { path: 'a.html', size: '64K' });
+      const content = msg.content as unknown as ArtifactItem[];
+      expect(content[0].artifacts).toHaveLength(1);
+      expect(content[0].artifacts[0]).toEqual({ path: 'a.html', suffix: 'html', size: '64K' });
+    });
+
+    it('未命中 path 时追加为新产物条目，既有条目保留', () => {
+      let msg = createAssistantPlaceholder();
+      msg = withUpsertArtifact(msg, { path: 'a.html', suffix: 'html', size: '1.0K' });
+      msg = withUpsertArtifact(msg, { path: 'data.json', suffix: 'json', size: '2B' });
+      const content = msg.content as unknown as ArtifactItem[];
+      expect(content).toHaveLength(1);
+      expect(content[0].artifacts.map((a) => a.path)).toEqual(['a.html', 'data.json']);
     });
   });
 });
