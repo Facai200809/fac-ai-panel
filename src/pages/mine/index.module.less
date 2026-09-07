@@ -1,0 +1,228 @@
+// 个人中心样式：暖灰磨砂底 + 流动色块 + 渐变资料卡 + 玻璃拟态信息卡（对齐登录页视觉语言）。
+@import '@/assets/style/mixin.less';
+
+.page {
+  border-radius: 16px;
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: auto;
+  background: #f6f4f0;
+}
+
+/* ── 柔和流动色块背景（装饰，不参与交互）── */
+.background {
+  border-radius: 16px;
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  filter: blur(56px);
+}
+
+.blob {
+  position: absolute;
+  border-radius: 50%;
+}
+
+.blob1 {
+  width: 44vmin;
+  height: 44vmin;
+  left: -8vmin;
+  top: -6vmin;
+  background: radial-gradient(circle at 35% 35%, #ffd6c4, transparent 70%);
+  animation: drift1 15s ease-in-out infinite alternate;
+}
+
+.blob2 {
+  width: 40vmin;
+  height: 40vmin;
+  right: -6vmin;
+  top: 8%;
+  background: radial-gradient(circle at 60% 40%, #cfe0ff, transparent 70%);
+  animation: drift2 18s ease-in-out infinite alternate;
+}
+
+.blob3 {
+  width: 42vmin;
+  height: 42vmin;
+  left: 16%;
+  bottom: -8vmin;
+  background: radial-gradient(circle at 50% 50%, #f3e1bf, transparent 70%);
+  animation: drift3 20s ease-in-out infinite alternate;
+}
+
+@keyframes drift1 {
+  to { transform: translate(6vmin, 5vmin); }
+}
+@keyframes drift2 {
+  to { transform: translate(-5vmin, -4vmin); }
+}
+@keyframes drift3 {
+  to { transform: translate(-6vmin, 6vmin); }
+}
+
+/* ── 主体内容（置于背景之上）── */
+.content {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 28px 24px 40px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.header {
+  text-align: left;
+}
+
+.header h4 {
+  margin-bottom: 2px;
+}
+
+/* ── 渐变资料卡 ── */
+.hero {
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  padding: 28px 28px 30px;
+  border-radius: 16px;
+  background: linear-gradient(135deg, #ffe9d8 0%, #e8e2ff 52%, #d8f0e9 100%);
+  box-shadow: var(--semi-shadow-elevated);
+  animation: rise 0.5s ease-out both;
+}
+
+/* 顶部高光：柔和光晕提质感 */
+.hero-glow {
+  position: absolute;
+  top: -40%;
+  right: -10%;
+  width: 60%;
+  height: 80%;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.55), transparent 70%);
+  pointer-events: none;
+}
+
+.avatar {
+  background: linear-gradient(135deg, #ff8a3d, #ffb347);
+  color: #fff;
+  font-weight: 600;
+  box-shadow: 0 6px 16px rgba(255, 138, 61, 0.35);
+  flex-shrink: 0;
+}
+
+.hero-body {
+  min-width: 0;
+}
+
+.hero-name-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.hero-name {
+  margin: 0;
+}
+
+.role-tag {
+  border-radius: 999px;
+}
+
+.hero-sub {
+  display: block;
+  margin-top: 4px;
+  font-size: 13px;
+  color: var(--semi-color-text-2);
+}
+
+/* ── 信息卡：玻璃拟态 ── */
+.sheet {
+  padding: 20px 24px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.55);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  box-shadow: var(--semi-shadow-elevated);
+  animation: rise 0.5s ease-out 0.08s both;
+}
+
+.sheet-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--semi-color-text-0);
+  margin-bottom: 16px;
+}
+
+.meta-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 12px;
+}
+
+.meta-item {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.7);
+  border: 1px solid rgba(255, 255, 255, 0.8);
+}
+
+.meta-key {
+  font-size: 12px;
+  color: var(--semi-color-text-3);
+  margin-bottom: 4px;
+}
+
+.meta-value {
+  font-size: 13px;
+  color: var(--semi-color-text-1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  word-break: break-all;
+}
+
+/* ── 退出登录 ── */
+.logout {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding: 18px 24px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.45);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  box-shadow: var(--semi-shadow-elevated);
+  animation: rise 0.5s ease-out 0.16s both;
+}
+
+/* 入场动画 */
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* 减少动效偏好：关闭所有动画 */
+@media (prefers-reduced-motion: reduce) {
+  .blob,
+  .hero,
+  .sheet,
+  .logout {
+    animation: none;
+  }
+}

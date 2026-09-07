@@ -14,6 +14,7 @@ import SettingsPage from '@/pages/settings';
 import LoginRoute from './LoginRoute';
 import RequireAuth from './RequireAuth';
 import RequireRole from './RequireRole';
+import MinePage from '@/pages/mine';
 
 const routes: RouteObject[] = [
   {
@@ -46,6 +47,14 @@ const routes: RouteObject[] = [
         element: (
           <RequireRole roles={['super_admin', 'tenant_admin']}>
             <UserPage />
+          </RequireRole>
+        ),
+      },
+      {
+        path: 'mine',
+        element: (
+          <RequireRole roles={['super_admin', 'tenant_admin']}>
+            <MinePage />
           </RequireRole>
         ),
       },
