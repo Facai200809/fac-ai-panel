@@ -22,14 +22,16 @@
   --unknown-color: 97 127 155;
 }
 
+/* 字体为运行时按需裁剪的子集（woff2）：maoken 仅含项目实际用到的中文字符(934)，
+   maple 仅含 ASCII/拉丁子集。体积从 2.7M/2.1M 降至 176K/32K，未命中字形自动落回系统字体。 */
 @font-face {
   font-family: "maple";
-  src: url("./assets/fonts/MapleMono-NF-Regular.ttf") format("truetype");
+  src: url("./assets/fonts/maple.woff2") format("woff2");
 }
 
 @font-face {
   font-family: "maoken";
-  src: url("./assets/fonts/mk.TTF") format("truetype");
+  src: url("./assets/fonts/mk.woff2") format("woff2");
 }
 
 /* 隐藏滚动条但保留滚动功能 */
