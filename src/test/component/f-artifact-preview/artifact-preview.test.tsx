@@ -15,6 +15,12 @@ vi.mock('jit-viewer', () => ({
     viewerMock.createViewer(options);
     return { mount: viewerMock.mount, destroy: viewerMock.destroy };
   },
+  detectFileType: () => undefined,
+}));
+
+// pptx-wasm mock：PPTX 分支应渲染 PresentationViewer（jsdom 不加载 WASM）
+vi.mock('pptx-wasm/react', () => ({
+  PresentationViewer: () => <div data-testid="pptx-viewer">pptx-wasm</div>,
 }));
 
 // Semi UI 桩：只提供 Spin / Empty / Typography.Text
@@ -99,5 +105,11 @@ describe('ArtifactPreview', () => {
       expect.objectContaining({ filename: 'b.docx' }),
     );
     expect(viewerMock.destroy).toHaveBeenCalled();
+  });
+
+  it('.pptx 文件名应走 pptx-wasm 分支而非 jit-viewer（jit-viewer 的 PPTX 解析器黑屏，见 ADR-015）', () => {
+    render(<ArtifactPreview blob={new Blob()} filename="课件.pptx" loading={false} error={null} />);
+    expect(screen.getByTestId('pptx-viewer')).toBeDefined();
+    expect(viewerMock.createViewer).not.toHaveBeenCalled();
   });
 });

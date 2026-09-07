@@ -20,6 +20,7 @@
 | 012 | [产物文件预览（jit-viewer + SideSheet）](./012-artifact-preview-jitviewer-sidesheet.md) | Accepted | 2026-09-02 | 产物预览用 jit-viewer 统一渲染，全局 Layout 挂 95% 宽 SideSheet，chat store 驱动显隐 |
 | 013 | [Skill 全生命周期管理](./013-skill-full-lifecycle-mgmt.md) | Accepted | 2026-09-02 | 扩 008：upload 上传 + enable/disable 启停 + visibility 可见性 |
 | 014 | [会话身份三态合一](./014-chat-conversation-state-unify.md) | Accepted | 2026-09-03 | activeConversationId/chatKey/threadId 合并为单一 conversationId，agent 稳定实例 + attach 切换 |
+| 015 | [PPTX 预览切换 pptx-wasm](./015-pptx-preview-switch-pptx-wasm.md) | Accepted | 2026-09-07 | jit-viewer 的 PPTX 解析器黑屏且上游未修，PPTX 类型改走 pptx-wasm，其余类型维持 jit-viewer |
 
 ## 状态约定
 
