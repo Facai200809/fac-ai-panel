@@ -91,6 +91,7 @@ function makeMcpDto(id = '1'): McpApiDTO {
     auth_type: null,
     enabled: true,
     status: 'active',
+    tools: null,
     last_error: null,
     last_synced_at: null,
     created_at: 1,

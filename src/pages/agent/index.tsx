@@ -536,9 +536,7 @@ const AgentPage: React.FC = () => {
                 </Col>
                 <Col span={12}>
                   {editor.record && (
-                    <Form.Select
-                      style={{ width: '100%' }}
-                      optionList={[{ label: '启用', value: true }, { label: '停用', value: false }]}
+                    <Form.Switch
                       field="enabled"
                       label="启用"
                     />

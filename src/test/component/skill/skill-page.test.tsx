@@ -235,6 +235,7 @@ describe('SkillPage', () => {
       visibility: 'tenant',
       file_count: 5,
       allowed_tools: [],
+      base_dir: '/srv/skills/kb',
     });
     vi.mocked(skillService.create).mockResolvedValue({ ...makeSkillDto('1'), name: 'kb' });
     render(<SkillPage />);

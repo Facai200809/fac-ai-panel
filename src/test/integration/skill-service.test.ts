@@ -73,19 +73,20 @@ describe('skillService', () => {
       trust_level: 'medium' as const,
       visibility: 'tenant' as const,
       file_count: 3,
+      base_dir: '/srv/skills/kb',
     };
     vi.mocked(skillApi.preview).mockResolvedValue(res);
 
     await expect(skillService.preview(file)).resolves.toEqual(res);
-    expect(skillApi.preview).toHaveBeenCalledWith(file);
+    expect(skillApi.preview).toHaveBeenCalledWith(file, undefined);
   });
 
   it('create 应透传 skillApi.create(body)', async () => {
     vi.mocked(skillApi.create).mockResolvedValue(makeSkillDto('1'));
 
-    await skillService.create({ name: 'kb', description: 'desc' });
+    await skillService.create({ name: 'kb', description: 'desc', base_dir: '/srv/skills/kb' });
 
-    expect(skillApi.create).toHaveBeenCalledWith({ name: 'kb', description: 'desc' });
+    expect(skillApi.create).toHaveBeenCalledWith({ name: 'kb', description: 'desc', base_dir: '/srv/skills/kb' });
   });
 
   it('update 应透传 skillApi.update(id, body)', async () => {
