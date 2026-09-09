@@ -205,6 +205,10 @@ const ChatPage: React.FC = () => {
     const handleRunFinished = useCallback(async () => {
         const id = useChatStore.getState().conversationId;
         if (!id) return;
+        // RUN_FINISHED 后后端可能仍在收口写入，等待 2s 再拉历史做权威刷新，
+        // 避免读到尚未写完的回撤/后退显现数据；等待期间若已切换会话则放弃本次刷新。
+        await new Promise((r) => setTimeout(r, 2000));
+        if (useChatStore.getState().conversationId !== id) return;
         void refreshMessages(id);
         await refreshConversation(id);
         const cur = useChatStore.getState().conversations.find((c) => c.id === id);

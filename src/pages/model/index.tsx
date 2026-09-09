@@ -21,6 +21,7 @@ import type { ModelApiDTO, CreateModelRequest, UpdateModelRequest } from '@/sche
 import { providerService } from '@/services/provider';
 import { modelService } from '@/services/model';
 import { FModalForm } from '@/components/f-modal-form';
+import FCard from '@/components/f-card';
 
 /** 列表每页数量（一次性拉取做前端联动；模型/提供方数量有限） */
 const PER_PAGE = 100;
@@ -263,13 +264,13 @@ const ModelManagePage: React.FC = () => {
 
       <div className={styles.body}>
         {/* 左栏：Provider 列表（约 40%） */}
-        <div className={styles.providerPane}>
-          <div className={styles.providerPaneHeader}>
-            <Typography.Text strong>提供方</Typography.Text>
-            <Button size="small" icon={<IconPlus size="small" />} onClick={() => openProviderEditor(null)}>
-              新增
-            </Button>
-          </div>
+        <FCard
+          className={styles.providerPane}
+          title="模型提供方"
+          headerExtraContent={<Button size="small" icon={<IconPlus size="small" />} onClick={() => openProviderEditor(null)}>
+            新增
+          </Button>}
+        >
           <div className={styles.providerList}>
             {provLoading ? (
               <div style={{ textAlign: 'center', padding: 16 }}>
@@ -315,13 +316,13 @@ const ModelManagePage: React.FC = () => {
               ))
             )}
           </div>
-        </div>
+        </FCard>
 
         {/* 右栏：Model 网格卡片（约 60%），展示当前选中 Provider 下的模型 */}
         <div className={styles.modelPane}>
           <div className={styles.modelPaneHeader}>
             <Typography.Text strong>
-              {selectedProvider ? `模型（${selectedProvider.name}）` : '模型'}
+              {selectedProvider ? `${selectedProvider.name} - 模型列表` : '模型'}
             </Typography.Text>
             <Typography.Text type="tertiary" size="small">
               {models.length} 个
@@ -342,41 +343,27 @@ const ModelManagePage: React.FC = () => {
               </div>
             ) : (
               models.map((m) => (
-                <div key={m.id} className={styles.gridCard}>
-                  <div className={styles.gridCardTop}>
-                    <Typography.Text strong ellipsis className={styles.gridCardTitle}>
-                      {m.model_name}
-                    </Typography.Text>
-                    {m.is_default && <Tag color="blue">默认</Tag>}
-                  </div>
-                  <div className={styles.gridCardMeta}>
-                    <span className={styles.gridCardMetaItem}>{selectedProvider?.name ?? '-'}</span>
-                  </div>
-                  <div className={styles.gridCardFooter}>
-                    <Space wrap={false}>
-                      {!m.is_default && (
-                        <Button size="small" theme="borderless" onClick={() => void handleSetDefault(m)}>
-                          设为默认
-                        </Button>
-                      )}
-                      <Button
-                        size="small"
-                        theme="borderless"
-                        onClick={() => openModelEditor(m)}
-                      >
-                        编辑
+                <FCard
+                  key={m.id}
+                  title={m.model_name}
+                  bodyStyle={{padding: 8}}
+                  headerExtraContent={m.is_default && <Tag color="blue">默认</Tag>}
+
+                >
+                  <Space style={{ width: '100%' }}>
+                    {
+                      !m.is_default && <Button block size="small" theme="solid" type='tertiary' onClick={() => void handleSetDefault(m)}>
+                        设为默认
                       </Button>
-                      <Button
-                        size="small"
-                        type="danger"
-                        theme="borderless"
-                        onClick={() => handleModelDelete(m)}
-                      >
-                        删除
-                      </Button>
-                    </Space>
-                  </div>
-                </div>
+                    }
+                    <Button block size="small" theme="solid" onClick={() => openModelEditor(m)}>
+                      编辑
+                    </Button>
+                    <Button block size="small" theme='solid' type="danger" onClick={() => handleModelDelete(m)}>
+                      删除
+                    </Button>
+                  </Space>
+                </FCard>
               ))
             )}
           </div>

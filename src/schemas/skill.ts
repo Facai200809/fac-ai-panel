@@ -5,8 +5,11 @@
 /** skill 来源（openapi SkillApiDTO.source；以 string 起步，后端未约束枚举值集合） */
 export type SkillSource = string;
 
-/** 信任级别（openapi SkillApiDTO.trust；以 string 起步，后端未约束枚举值集合） */
-export type SkillTrust = string;
+/** 信任级别（openapi SkillTrustLevel：high | medium | low） */
+export type SkillTrust = 'high' | 'medium' | 'low';
+
+/** 创建时信任级可空（SkillCreateRequest.trust_level，缺省 medium） */
+export type SkillTrustLevel = SkillTrust;
 
 /**
  * skill 可见性（openapi Visibility：private | tenant | global；skill 允许 global，mcp 不允许）。
@@ -14,34 +17,6 @@ export type SkillTrust = string;
  * 决策依据：ADR-013。
  */
 export type SkillVisibility = 'private' | 'tenant' | 'global';
-
-/**
- * 技能导入任务状态（openapi SkillImportStatusDto.status）。
- * zip 异步：pending（排队中）/ claimed（worker 解压校验中）/ completed（成功）/ failed（失败）。
- */
-export type SkillImportStatus = 'pending' | 'claimed' | 'completed' | 'failed';
-
-/** Skill 导入受理响应（openapi SkillImportAcceptResponse：上传 .zip 入队后立即返回 job_id，status 固定 "accepted"） */
-export interface SkillImportAcceptResponse {
-  /** 导入任务 ID（SnowflakeId，十进制字符串） */
-  job_id: string;
-  /** 固定为 "accepted"（异步受理确认） */
-  status: 'accepted';
-}
-
-/** Skill 导入任务状态查询响应（openapi SkillImportStatusDto，用于轮询 GET /skill/import/{id}） */
-export interface SkillImportStatusDto {
-  /** 导入任务 ID（SnowflakeId） */
-  job_id: string;
-  /** 任务状态：pending / claimed / completed / failed */
-  status: SkillImportStatus;
-  /** 失败结果：错误信息（前端可直接展示）；仅 failed 存在 */
-  error_message?: string | null;
-  /** 成功结果：文件数；仅 completed 存在 */
-  file_count?: number | null;
-  /** 成功结果：skill name；仅 completed 存在 */
-  skill_name?: string | null;
-}
 
 /**
  * Skill API 响应 DTO（对应 openapi SkillApiDTO）。
@@ -73,4 +48,66 @@ export interface SkillApiDTO {
    * 可见性（openapi SkillApiDTO 未声明该字段，SkillMeta 有；此处可选声明以支撑详情可见性回显/编辑，缺失回退 private，ADR-013）。
    */
   visibility?: SkillVisibility;
+  /** 激活期间允许使用的工具白名单（nil = 未声明，按默认策略） */
+  allowed_tools?: string[] | null;
+}
+
+/**
+ * 创建 skill 请求体（openapi SkillCreateRequest，POST /skill/create，JSON 直填）。
+ * 配 POST /skill/preview：先解析 zip 回填，用户二次编辑确认后落库。
+ */
+export interface SkillCreateRequest {
+  /** 技能名（1-64 字符，小写字母数字+连字符，须与目录名一致） */
+  name: string;
+  /** 描述（1-1024 字符，非空） */
+  description: string;
+  /** 信任级（缺省 medium） */
+  trust_level?: SkillTrust | null;
+  /** 版本（缺省 "0.0.0"） */
+  version?: string | null;
+  /** 作者（缺省 "unknown"） */
+  author?: string | null;
+  /** 可见性（缺省 tenant） */
+  visibility?: SkillVisibility | null;
+  /** 激活期间允许使用的工具白名单 */
+  allowed_tools?: string[] | null;
+  /** 技能目录绝对路径（必传，须来自 POST /skill/preview 返回的 base_dir，落库不再二次解析 zip） */
+  base_dir: string;
+}
+
+/**
+ * 更新 skill 请求体（openapi SkillUpdateRequest，PUT /skill/{id}）。
+ * 字段缺省则不更新对应元数据。
+ */
+export interface SkillUpdateRequest {
+  /** 技能名（改 name 时同步重命名技能目录） */
+  name?: string | null;
+  description?: string | null;
+  trust_level?: SkillTrust | null;
+  version?: string | null;
+  author?: string | null;
+  visibility?: SkillVisibility | null;
+  allowed_tools?: string[] | null;
+  /** 技能目录绝对路径（可选，须来自 preview 返回的 base_dir；传入时以此为准，改名时清除旧目录） */
+  base_dir?: string | null;
+}
+
+/**
+ * 预览解析响应（openapi SkillPreviewResponse，POST /skill/preview）。
+ * zip 只解析校验不落库，返回可回填表单的字段。
+ */
+export interface SkillPreviewResponse {
+  name: string;
+  description: string;
+  version: string;
+  author: string;
+  /** 前端二次编辑的信任级默认值（tenant 来源，固定 "medium"） */
+  trust_level: SkillTrust;
+  /** 前端二次编辑的可见性默认值（固定 "tenant"） */
+  visibility: SkillVisibility;
+  /** zip 中有效文件数 */
+  file_count: number;
+  allowed_tools?: string[] | null;
+  /** 落盘后的技能根目录绝对路径（存起来，提交时带回 POST /skill/create 的 base_dir 落库） */
+  base_dir: string;
 }

@@ -28,31 +28,18 @@
     .full();
 }
 
-
-
 .grid-container {
     display: grid;
-    grid-template-columns: repeat(auto-fill, 280px);
+    grid-template-columns: repeat(auto-fill, 300px);
     gap: var(--spacing-medium);
     align-content: start;
 }
 
-.grid-card {
-    .f-card();
-    height: 180px;
-    padding: var(--spacing-medium);
+/* FCard 网格卡片内容区 */
+.grid-card-content {
     display: flex;
     flex-direction: column;
     gap: var(--spacing-small);
-    overflow: hidden;
-}
-
-.grid-card-top {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: var(--spacing-small);
-    min-width: 0;
 }
 
 .grid-card-endpoint {
@@ -88,13 +75,12 @@
 }
 
 .grid-card-footer {
-    margin-top: auto;
     display: flex;
     justify-content: space-between;
     align-items: center;
 }
 
-.grid-card-toggle {
+.grid-card-footer-left {
     display: flex;
     align-items: center;
     gap: var(--spacing-small);
@@ -103,4 +89,15 @@
 .grid-card-toggle-text {
     font-size: 12px;
     color: var(--semi-color-text-2);
+}
+
+.tool-item{
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--spacing-medium);
+    padding: var(--spacing-medium);
+    border-radius: 8px;
+    background: var(--semi-color-fill-0);
+    margin-bottom: var(--spacing-medium);
 }

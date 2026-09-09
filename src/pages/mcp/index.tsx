@@ -3,11 +3,14 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   Button,
+  Col,
   Divider,
   Form,
   Modal,
   Pagination,
+  Row,
   Select,
+  SideSheet,
   Space,
   Switch,
   Table,
@@ -19,14 +22,15 @@ import { IconGridView, IconListView, IconPlus } from '@douyinfe/semi-icons';
 import styles from './index.module.less';
 import type { McpApiDTO, CreateMcpRequest } from '@/schemas/mcp';
 import { mcpService } from '@/services/mcp';
-import { FModalForm } from '@/components/f-modal-form';
+import { FSidesheetForm } from '@/components/f-sidesheet-form';
+import FCard from '@/components/f-card';
 
 const PER_PAGE = 10;
 
 /** 状态 → 展示文案（后端枚举未约束，覆盖已知值，未知回退原文） */
 function statusText(status: string): string {
   switch (status) {
-    case 'active':
+    case 'connected':
       return '已连接';
     case 'error':
       return '异常';
@@ -40,7 +44,7 @@ function statusText(status: string): string {
 /** 状态 → Tag 颜色（Semi Tag color 关键字，收窄为字面量联合以匹配 TagColor） */
 function statusColor(status: string): 'green' | 'red' | 'blue' | 'grey' {
   switch (status) {
-    case 'active':
+    case 'connected':
       return 'green';
     case 'error':
       return 'red';
@@ -60,6 +64,13 @@ const McpPage: React.FC = () => {
   const [visible, setVisible] = useState(false); // 新增弹窗
   const [formKey, setFormKey] = useState(0); // 每次打开弹窗自增，强制重挂 Form 以清空上次输入
   const [submitting, setSubmitting] = useState(false);
+  const [detail, setDetail] = useState<McpApiDTO | null>(null);
+  const [detailVisible, setDetailVisible] = useState(false);
+
+  const handleDetail = useCallback((record: McpApiDTO) => {
+    setDetail(record);
+    setDetailVisible(true);
+  }, []);
 
   const loadList = useCallback(async (targetPage?: number) => {
     const p = targetPage ?? page;
@@ -153,48 +164,36 @@ const McpPage: React.FC = () => {
     [loadList],
   );
 
+
+
   const gridContent = () => <div className={styles.gridContainer}>
     {items.map((item) => (
-      <div key={item.id} className={styles.gridCard}>
-        <div className={styles.gridCardTop}>
-          <Typography.Title heading={6} ellipsis>
-            {item.name}
-          </Typography.Title>
-          <Tag color={statusColor(item.status)}>{statusText(item.status)}</Tag>
-        </div>
-        <div className={styles.gridCardEndpoint} title={item.endpoint}>
-          {item.endpoint}
-        </div>
-        <div className={styles.gridCardMeta}>
-          <span className={styles.gridCardMetaItem}>{item.transport}</span>
-          <span className={styles.gridCardMetaItem}>{item.auth_type ?? '无认证'}</span>
-        </div>
-        {item.description && <div className={styles.gridCardDesc}>{item.description}</div>}
-        <div className={styles.gridCardFooter}>
-          <div className={styles.gridCardToggle}>
-            <Switch
-              checked={item.enabled}
-              size="small"
-              onChange={(v) => void handleToggle(item, v)}
-            />
-            <span className={styles.gridCardToggleText}>
-              {item.enabled ? '已启用' : '已停用'}
-            </span>
+      <div key={item.id} onClick={() => handleDetail(item)}>
+        <FCard
+          key={`card-${item.id}`}
+          title={item.name}
+          style={{ cursor: 'pointer' }}
+          headerExtraContent={
+            <Space>
+              <Tag color={statusColor(item.status)}>{statusText(item.status)}</Tag>
+              <Divider layout='vertical' />
+              <Switch
+                checked={item.enabled}
+                size="small"
+                onChange={(v) => void handleToggle(item, v)}
+              />
+            </Space>
+          }
+        >
+          <div className={styles.gridCardContent}>
+            <div className={styles.gridCardEndpoint} title={item.endpoint}>{item.endpoint}</div>
+            {item.description && <div className={styles.gridCardDesc}>{item.description}</div>}
+            <Space style={{ justifyContent: 'flex-end', marginTop: '8px' }}>
+              <Tag color={'amber'}>{item.transport}</Tag>
+              <Tag color={'violet'}>{item.auth_type}</Tag>
+            </Space>
           </div>
-          <Space>
-            <Button size="small" theme="borderless" onClick={() => handleInspect(item)}>
-              重新握手
-            </Button>
-            <Button
-              size="small"
-              type="danger"
-              theme="borderless"
-              onClick={() => handleDelete(item)}
-            >
-              删除
-            </Button>
-          </Space>
-        </div>
+        </FCard>
       </div>
     ))}
   </div>
@@ -310,45 +309,90 @@ const McpPage: React.FC = () => {
         )}
       </div>
 
-      <FModalForm<CreateMcpRequest>
+      <FSidesheetForm<CreateMcpRequest>
         key={formKey}
-        modalProps={{
+        submitting={submitting}
+        sideSheetProps={{
           title: '新增 MCP server',
           visible,
           onCancel: () => setVisible(false),
-          confirmLoading: submitting,
           maskClosable: false,
-          width: 480,
         }}
         formProps={{
           onSubmit: (v) => void handleCreate(v),
           children: (
             <>
-              <Form.Input
-                field="name"
-                label="名称"
-                rules={[{ required: true, message: '请输入名称' }]}
-                showClear
-              />
-              <Form.Input
-                field="endpoint"
-                label="端点"
-                rules={[{ required: true, message: '请输入端点' }]}
-                showClear
-                placeholder="http(s) 或 stdio 端点"
-              />
-              <Form.Input field="description" label="描述" showClear />
-              <Form.Input field="auth_type" label="认证类型" showClear placeholder="如 bearer / api_key" />
-              <Form.Input
-                field="auth_secret"
-                label="认证密钥"
-                mode="password"
-                extraText="仅提交时使用，服务端加密存储，不会回读"
-              />
+              <Divider style={{ margin: '12px 0' }}>连接配置</Divider>
+              <Row gutter={12}>
+                <Col span={12}>
+                  <Form.Input
+                    field="name"
+                    label="名称"
+                    rules={[{ required: true, message: '请输入名称' }]}
+                    showClear
+                  />
+                </Col>
+                <Col span={12}>
+                  <Form.Input
+                    field="endpoint"
+                    label="端点"
+                    rules={[{ required: true, message: '请输入端点' }]}
+                    showClear
+                    placeholder="http(s) 或 stdio 端点"
+                  />
+                </Col>
+              </Row>
+              <Divider style={{ margin: '12px 0' }}>认证信息</Divider>
+              <Row gutter={12}>
+                <Col span={12}>
+                  <Form.Input field="auth_type" label="认证类型" showClear placeholder="如 bearer / api_key" />
+                </Col>
+                <Col span={12}>
+                  <Form.Input
+                    field="auth_secret"
+                    label="认证密钥"
+                    mode="password"
+                    placeholder="仅提交时使用，不回读"
+                  />
+                </Col>
+              </Row>
+              <Form.Input field="description" label="描述" showClear extraText="提交后连接测试通过即注册成功" />
             </>
           ),
         }}
       />
+
+      <SideSheet
+        title={`MCP server 详情 - ${detail?.name}`}
+        visible={detailVisible}
+        onCancel={() => setDetailVisible(false)}
+        maskClosable
+        width={'60%'}
+        closeOnEsc
+        footer={<Space style={{ width: '100%' }}>
+          <Button block theme="solid" onClick={() => detail && handleInspect(detail)}>
+            重新握手
+          </Button>
+          <Button style={{ width: '30%' }} theme="solid" type="danger" onClick={() => detail && handleDelete(detail)}>
+            删除
+          </Button>
+        </Space>}
+      >
+        <Divider style={{ margin: '12px 0' }} >端点</Divider>
+        <Typography.Text>{detail?.endpoint}</Typography.Text>
+        <Divider style={{ margin: '12px 0' }}>描述</Divider>
+        <Typography.Text>{detail?.description}</Typography.Text>
+        <Divider style={{ margin: '12px 0' }}>工具</Divider>
+        {
+          detail?.tools?.map((tool) => (
+            <div className={styles.toolItem} key={tool.name}>
+              <Tag color='violet'>{tool.name}</Tag>
+              <Typography.Text type="tertiary">{tool.description}</Typography.Text>
+            </div>
+          ))
+        }
+
+      </SideSheet>
     </div>
   );
 };

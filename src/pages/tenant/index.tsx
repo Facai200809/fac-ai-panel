@@ -35,9 +35,9 @@ interface TenantFormValues {
 /** 新增初值：默认状态 active（对齐后端常见默认） */
 const emptyForm = (): TenantFormValues => ({ name: '', status: 'active' });
 
-/** int64 epoch(秒) → 可读日期（展示格式化归页面，服务层保持裸数字） */
+/** int64 epoch(毫秒) → 可读日期（真实数据为毫秒级；展示格式化归页面，服务层保持裸数字） */
 function formatTs(ts: number): string {
-  return new Date(ts * 1000).toLocaleString();
+  return new Date(ts).toLocaleString();
 }
 
 const TenantPage: React.FC = () => {
@@ -140,7 +140,7 @@ const TenantPage: React.FC = () => {
     {
       title: '创建时间',
       dataIndex: 'created_at',
-      width: 180,
+      width: 250,
       render: (_text: number, record: TenantApiDTO) => formatTs(record.created_at),
     },
     {

@@ -7,7 +7,6 @@ import {
   Form,
   Modal,
   Pagination,
-  Select,
   Space,
   Table,
   Toast,
@@ -71,9 +70,16 @@ const emptyForm = (): UserFormValues => ({
   phone: '',
 });
 
-/** int64 epoch(秒) → 可读日期（展示格式化归页面，服务层保持裸数字） */
+/** 调整租户弹窗表单值：仅目标租户（必选），其余字段只读展示非表单字段 */
+interface RebindFormValues {
+  target_tenant_id: string;
+}
+
+const emptyRebindForm = (): RebindFormValues => ({ target_tenant_id: '' });
+
+/** int64 epoch(毫秒) → 可读日期（真实数据为毫秒级；展示格式化归页面，服务层保持裸数字） */
 function formatTs(ts: number): string {
-  return new Date(ts * 1000).toLocaleString();
+  return new Date(ts).toLocaleString();
 }
 
 const UserPage: React.FC = () => {
@@ -93,7 +99,7 @@ const UserPage: React.FC = () => {
     record: null,
   });
   const [tenantCandidates, setTenantCandidates] = useState<TenantApiDTO[]>([]);
-  const [selectedTenantId, setSelectedTenantId] = useState('');
+  const [rebindFormKey, setRebindFormKey] = useState(0); // 每次打开弹窗自增，强制重挂 Form 清空上次选择
   const [rebindLoading, setRebindLoading] = useState(false);
   const [rebindSubmitting, setRebindSubmitting] = useState(false);
   const isSuperAdmin = useAuthStore((s) => s.user?.role === 'super_admin');
@@ -193,7 +199,7 @@ const UserPage: React.FC = () => {
   /** 打开调整租户弹窗：拉取目标租户候选（首页大页）；失败则关弹窗并提示 */
   const openRebind = useCallback(async (record: UserApiDTO) => {
     setRebind({ visible: true, record });
-    setSelectedTenantId('');
+    setRebindFormKey((k) => k + 1);
     setRebindLoading(true);
     try {
       const res = await tenantService.list({ page: 1, per_page: TARGET_TENANT_PAGE_SIZE });
@@ -206,21 +212,27 @@ const UserPage: React.FC = () => {
     }
   }, []);
 
-  /** 确认调整：rebindUser 仅修改用户 tenant_id（不涉及角色等其它字段）；成功关闭弹窗并刷新列表 */
-  const confirmRebind = useCallback(async () => {
-    if (!rebind.record || !selectedTenantId) return;
-    setRebindSubmitting(true);
-    try {
-      await tenantService.rebindUser({ user_id: rebind.record.id, tenant_id: selectedTenantId });
-      Toast.success('租户调整成功');
-      setRebind({ visible: false, record: null });
-      await loadList();
-    } catch (err) {
-      Toast.error(err instanceof Error ? err.message : '调整失败');
-    } finally {
-      setRebindSubmitting(false);
-    }
-  }, [rebind.record, selectedTenantId, loadList]);
+  /** 提交调整：rebindUser 仅修改用户 tenant_id（不涉及角色等其它字段）；成功关闭弹窗并刷新列表 */
+  const handleRebindSubmit = useCallback(
+    async (values: RebindFormValues) => {
+      if (!rebind.record || !values.target_tenant_id) return;
+      setRebindSubmitting(true);
+      try {
+        await tenantService.rebindUser({
+          user_id: rebind.record.id,
+          tenant_id: values.target_tenant_id,
+        });
+        Toast.success('租户调整成功');
+        setRebind({ visible: false, record: null });
+        await loadList();
+      } catch (err) {
+        Toast.error(err instanceof Error ? err.message : '调整失败');
+      } finally {
+        setRebindSubmitting(false);
+      }
+    },
+    [rebind.record, loadList],
+  );
 
   const cols = [
     { title: '用户名', dataIndex: 'username', width: 160 },
@@ -240,7 +252,7 @@ const UserPage: React.FC = () => {
     {
       title: '创建时间',
       dataIndex: 'created_at',
-      width: 180,
+      width: 250,
       render: (_text: number, record: UserApiDTO) => formatTs(record.created_at),
     },
     {
@@ -362,54 +374,49 @@ const UserPage: React.FC = () => {
       />
 
       {/* 调整租户弹窗（仅 super_admin 可见入口；跨租户平台操作，仅修改用户 tenant_id） */}
-      <Modal
-        title="调整租户"
-        visible={rebind.visible}
-        onCancel={() => setRebind({ visible: false, record: null })}
-        footer={null}
-        maskClosable={false}
-        width={520}
-      >
-        {rebind.record && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-            <div>
-              <div style={{ fontSize: 13, color: 'var(--semi-color-text-2)' }}>目标用户</div>
-              <div style={{ marginTop: 4 }}>{rebind.record.username}</div>
-            </div>
-            <div>
-              <div style={{ fontSize: 13, color: 'var(--semi-color-text-2)' }}>当前租户 ID</div>
-              <div style={{ marginTop: 4 }}>{rebind.record.tenant_id}</div>
-            </div>
-            <div>
-              <div style={{ fontSize: 13, color: 'var(--semi-color-text-2)', marginBottom: 4 }}>
-                目标租户
-              </div>
-              <Select
-                style={{ width: '100%' }}
-                placeholder="请选择目标租户"
-                loading={rebindLoading}
-                value={selectedTenantId || undefined}
-                onChange={(v) => setSelectedTenantId(v == null ? '' : String(v))}
-                optionList={tenantCandidates.map((t) => ({ value: t.id, label: t.name }))}
-              />
-            </div>
-            <div style={{ textAlign: 'right' }}>
-              <Button theme="borderless" onClick={() => setRebind({ visible: false, record: null })}>
-                取消
-              </Button>
-              <Button
-                theme="solid"
-                loading={rebindSubmitting}
-                disabled={!selectedTenantId}
-                onClick={() => void confirmRebind()}
-                style={{ marginLeft: 8 }}
-              >
-                确定调整
-              </Button>
-            </div>
-          </div>
-        )}
-      </Modal>
+      <FModalForm<RebindFormValues>
+        key={rebindFormKey}
+        modalProps={{
+          title: '调整租户',
+          visible: rebind.visible,
+          onCancel: () => setRebind({ visible: false, record: null }),
+          confirmLoading: rebindSubmitting,
+          okText: '确定调整',
+          cancelText: '取消',
+          maskClosable: false,
+          width: 520,
+          okButtonProps: { disabled: !rebind.record },
+        }}
+        formProps={{
+          onSubmit: (v) => void handleRebindSubmit(v),
+          initValues: emptyRebindForm(),
+          children: (
+            <>
+              {rebind.record && (
+                <>
+                  <div>
+                    <div style={{ fontSize: 13, color: 'var(--semi-color-text-2)' }}>目标用户</div>
+                    <div style={{ marginTop: 4, marginBottom: 12 }}>{rebind.record.username}</div>
+                  </div>
+                  <div>
+                    <div style={{ fontSize: 13, color: 'var(--semi-color-text-2)' }}>当前租户 ID</div>
+                    <div style={{ marginTop: 4, marginBottom: 12 }}>{rebind.record.tenant_id}</div>
+                  </div>
+                  <Form.Select
+                    field="target_tenant_id"
+                    label="目标租户"
+                    style={{ width: '100%' }}
+                    placeholder="请选择目标租户"
+                    loading={rebindLoading}
+                    rules={[{ required: true, message: '请选择目标租户' }]}
+                    optionList={tenantCandidates.map((t) => ({ value: t.id, label: t.name }))}
+                  />
+                </>
+              )}
+            </>
+          ),
+        }}
+      />
     </div>
   );
 };

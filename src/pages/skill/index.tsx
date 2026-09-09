@@ -1,38 +1,46 @@
-// Skill 管理页：列表（Table）/ 网格双视图 + 上传 + 启停 + 可见性 + 详情 + 删除。
+// Skill 管理页：列表（Table）/ 网格双视图 + 新增/编辑统一表单 + 删除。
+// 核心交互：右侧滑出的 SideSheet 面板承担两类操作，共用同一套元数据表单字段
+// （name/description/version/author/trust_level/visibility/allowed_tools）：
+// - 点「上传技能」→ create 模式：选 zip → 预览解析(preview) 回填表单 → 二次编辑确认 → 提交 create 落库。
+// - 点网格卡片 → edit 模式：initValues 回显清单 → 提交 update 更新元数据（缺省字段不更新）。
+// 启停走独立 enable|disable 端点；可见性含于统一表单（edit 走 update.visibility，create 走 create.visibility）。
 // 数据经 skillService（pages 不直接依赖 apis，见架构红线）。决策依据：ADR-013、ADR-008 §3。
-// 上传(multipart)/enabled(启停)/visibility(可见性) 由 ADR-013 扩展：openapi 提供对应端点。
-import React, { useCallback, useEffect, useState } from 'react';
+// POST /skill/upload 已废弃，新增走「preview → create」；接口见 docs/external/openapi.yaml。
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import type { FormApi } from '@douyinfe/semi-ui/lib/es/form';
 import {
   Button,
-  Descriptions,
+  Col,
   Divider,
+  Form,
   Modal,
   Pagination,
+  Row,
   Select,
   Space,
   Switch,
   Table,
   Tag,
+  TagGroup,
   Toast,
   Typography,
+  Upload,
 } from '@douyinfe/semi-ui';
 import { IconGridView, IconListView, IconUpload } from '@douyinfe/semi-icons';
 import styles from './index.module.less';
-import type { SkillApiDTO, SkillImportStatusDto, SkillTrust, SkillVisibility } from '@/schemas/skill';
+import type {
+  SkillApiDTO,
+  SkillPreviewResponse,
+  SkillTrust,
+  SkillVisibility,
+} from '@/schemas/skill';
 import { skillService } from '@/services/skill';
 import { FEmpty } from '@/components/f-empty';
-import SkillUploadModal from './skill-upload-modal';
+import FCard from '@/components/f-card';
+import { FSidesheetForm } from '@/components/f-sidesheet-form';
 
 const PER_PAGE = 10;
-
-/** zip 导入轮询间隔 / 超时上限（ms）：异步 job 用 GET /skill/import/{id} 轮询终态 */
-const IMPORT_POLL_INTERVAL_MS = 2000;
-const IMPORT_POLL_TIMEOUT_MS = 120_000;
-
-/** 简易 sleep（轮询等待用） */
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
+const ZIP_ACCEPT = '.zip,application/zip';
 
 /** 可见性下拉选项（运行时数据，放页面层；schemas 仅维护联合类型，见 ADR-013/计划01） */
 const VISIBILITY_OPTIONS: Array<{ label: string; value: SkillVisibility }> = [
@@ -41,12 +49,19 @@ const VISIBILITY_OPTIONS: Array<{ label: string; value: SkillVisibility }> = [
   { label: '全局(global)', value: 'global' },
 ];
 
-/** 信任级别 → Tag 颜色（Semi Tag color 关键字，收窄为字面量联合以匹配 TagColor） */
+/** 信任级下拉选项（openapi SkillTrustLevel：high | medium | low） */
+const TRUST_OPTIONS: Array<{ label: string; value: SkillTrust }> = [
+  { label: '高(high)', value: 'high' },
+  { label: '中(medium)', value: 'medium' },
+  { label: '低(low)', value: 'low' },
+];
+
+/** 信任级别 → Tag 颜色（high=绿 / medium=蓝 / low=红，对齐 openapi 枚举） */
 function trustColor(trust: SkillTrust): 'green' | 'red' | 'blue' | 'grey' {
   switch (trust) {
-    case 'trusted':
+    case 'high':
       return 'green';
-    case 'untrusted':
+    case 'low':
       return 'red';
     default:
       return 'blue';
@@ -59,14 +74,60 @@ function formatTime(ts: number): string {
   return new Date(ts).toLocaleString();
 }
 
+/** 统一元数据表单值（create / edit 共用，对应 openapi 请求字段） */
+interface PanelValues {
+  name: string;
+  description?: string;
+  version?: string;
+  author?: string;
+  /** 表单内字段名用 trust，提交时映射为请求体 trust_level */
+  trust?: SkillTrust;
+  visibility?: SkillVisibility;
+  allowed_tools?: string[];
+}
+
+/** 由 preview 响应 / 已有 record 组装表单 initValues */
+function valuesFromParts(p: {
+  name?: string;
+  description?: string | null;
+  version?: string;
+  author?: string;
+  trust?: SkillTrust | null;
+  visibility?: SkillVisibility;
+  allowed_tools?: string[] | null;
+}): PanelValues {
+  return {
+    name: p.name ?? '',
+    description: p.description ?? '',
+    version: p.version ?? '0.0.0',
+    author: p.author ?? 'unknown',
+    trust: p.trust ?? 'medium',
+    visibility: p.visibility ?? 'tenant',
+    allowed_tools: p.allowed_tools ?? [],
+  };
+}
+
+/** 侧滑面板状态：create=上传新技能；edit=查看/编辑已有 skill；null=关闭 */
+type PanelState = { mode: 'create' } | { mode: 'edit'; record: SkillApiDTO } | null;
+
 const SkillPage: React.FC = () => {
   const [mode, setMode] = useState('grid'); // 视图切换外壳
   const [items, setItems] = useState<SkillApiDTO[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(false);
-  const [detail, setDetail] = useState<SkillApiDTO | null>(null); // 详情弹窗
-  const [uploadVisible, setUploadVisible] = useState(false); // 上传弹窗显隐
+  /** 面板当前模式与记录（唯一驱动面板显隐与内容） */
+  const [panel, setPanel] = useState<PanelState>(null);
+  /** create 模式下 preview 解析结果（回填表单） */
+  const [preview, setPreview] = useState<SkillPreviewResponse | null>(null);
+  /** 面板提交 loading */
+  const [submitting, setSubmitting] = useState(false);
+  /** 统一表单 formApi：preview 解析结果经其注入（initValues 仅初始化一次，后续回填需 setValues） */
+  const formApiRef = useRef<FormApi<PanelValues> | null>(null);
+
+  const handleFormApiReady = useCallback((api: FormApi<PanelValues>) => {
+    formApiRef.current = api;
+  }, []);
 
   const loadList = useCallback(
     async (targetPage?: number) => {
@@ -94,14 +155,9 @@ const SkillPage: React.FC = () => {
     return () => window.clearTimeout(timer);
   }, [loadList]);
 
-  const handleViewDetail = useCallback(async (record: SkillApiDTO) => {
-    setDetail({ ...record }); // 先用列表数据即时展示，详情异步刷新覆盖
-    try {
-      const fresh = await skillService.getById(record.id);
-      setDetail(fresh);
-    } catch (err) {
-      Toast.error(err instanceof Error ? err.message : '加载详情失败');
-    }
+  const closePanel = useCallback(() => {
+    setPanel(null);
+    setPreview(null);
   }, []);
 
   const handleDelete = useCallback(
@@ -113,6 +169,7 @@ const SkillPage: React.FC = () => {
           try {
             await skillService.remove(record.id);
             Toast.success('已删除');
+            closePanel();
             await loadList();
           } catch (err) {
             Toast.error(err instanceof Error ? err.message : '删除失败');
@@ -120,10 +177,10 @@ const SkillPage: React.FC = () => {
         },
       });
     },
-    [loadList],
+    [loadList, closePanel],
   );
 
-  /** 启停二次确认后调 setEnabled；成功刷新列表对齐服务端权威状态 */
+  /** 列表内启停：弹出确认后走 enable|disable 独立端点 */
   const handleToggleEnabled = useCallback(
     (record: SkillApiDTO, next: boolean) => {
       Modal.confirm({
@@ -133,7 +190,6 @@ const SkillPage: React.FC = () => {
           try {
             await skillService.setEnabled(record.id, next);
             Toast.success(next ? '已启用' : '已停用');
-            if (detail?.id === record.id) setDetail({ ...detail, enabled: next });
             await loadList();
           } catch (err) {
             Toast.error(err instanceof Error ? err.message : '操作失败');
@@ -141,56 +197,161 @@ const SkillPage: React.FC = () => {
         },
       });
     },
-    [loadList, detail],
-  );
-
-  /**
-   * 上传技能 zip 并轮询到终态：调 skillService.upload 受理（得 job_id），再按间隔轮询 getImportStatus；
-   * onStatus 回调反馈 non-final 进度（pending/claimed）供弹窗展示，返回终态（completed/failed）。
-   * completed 的成功 Toast 与列表刷新交由 handleImported；failed 由弹窗展示 error_message。
-   */
-  const handleUpload = useCallback(
-    async (
-      file: File,
-      description: string,
-      onStatus?: (s: SkillImportStatusDto) => void,
-    ): Promise<SkillImportStatusDto> => {
-      const accepted = await skillService.upload(file, description);
-      const deadline = Date.now() + IMPORT_POLL_TIMEOUT_MS;
-      for (;;) {
-        const status = await skillService.getImportStatus(accepted.job_id);
-        onStatus?.(status);
-        if (status.status === 'completed' || status.status === 'failed') return status;
-        if (Date.now() >= deadline) throw new Error('导入处理超时，请稍后在列表中查看');
-        await sleep(IMPORT_POLL_INTERVAL_MS);
-      }
-    },
-    [],
-  );
-
-  /** 导入成功：关闭弹窗 + Toast + 刷新列表 */
-  const handleImported = useCallback(
-    async (skillName?: string) => {
-      setUploadVisible(false);
-      Toast.success(skillName ? `技能「${skillName}」导入成功` : '技能导入成功');
-      await loadList();
-    },
     [loadList],
   );
 
-  /** 设置可见性：刷新本地详情 + 同步列表 */
-  const handleChangeVisibility = useCallback(
-    async (id: string, visible: SkillVisibility) => {
+  /** 选中 zip 即触发预览解析并回填表单（POST /skill/preview，落盘到技能目录）；编辑场景传 update_skill_id 以覆盖目录 */
+  const handleFilePreview = useCallback(
+    async (file: File) => {
+      setSubmitting(true);
       try {
-        const fresh = await skillService.setVisibility(id, visible);
-        setDetail(fresh);
-        Toast.success('可见性已更新');
+        const updateSkillId = panel?.mode === 'edit' ? panel.record.id : undefined;
+        const res = await skillService.preview(file, updateSkillId ? { updateSkillId } : undefined);
+        setPreview(res);
+        // initValues 只在 Form 首次挂载时生效，preview 结果用 formApi.setValues 注入回填
+        formApiRef.current?.setValues(
+          valuesFromParts({
+            name: res.name,
+            description: res.description,
+            version: res.version,
+            author: res.author,
+            trust: res.trust_level,
+            visibility: res.visibility,
+            allowed_tools: res.allowed_tools,
+          }),
+        );
+        Toast.success('解析成功，已回填表单');
+      } catch (err) {
+        Toast.error(err instanceof Error ? err.message : '解析失败');
+      } finally {
+        setSubmitting(false);
+      }
+    },
+    [panel],
+  );
+
+  /** create 模式提交：调 create 落库（接收 preview 回填/表单调整后的元数据 + base_dir） */
+  const handleCreate = useCallback(
+    async (values: PanelValues) => {
+      if (!preview?.base_dir) {
+        Toast.error('请先上传并解析 zip 包');
+        return;
+      }
+      setSubmitting(true);
+      try {
+        const created = await skillService.create({
+          name: values.name,
+          description: values.description ?? '',
+          trust_level: values.trust ?? 'medium',
+          version: values.version || '0.0.0',
+          author: values.author || 'unknown',
+          visibility: values.visibility ?? 'tenant',
+          allowed_tools: values.allowed_tools,
+          base_dir: preview.base_dir,
+        });
+        Toast.success(`技能「${created.name}」创建成功`);
+        closePanel();
+        await loadList();
+      } catch (err) {
+        Toast.error(err instanceof Error ? err.message : '创建失败');
+      } finally {
+        setSubmitting(false);
+      }
+    },
+    [loadList, closePanel, preview],
+  );
+
+  /** edit 模式提交：调 update 更新元数据（缺省字段不更新）；仅当编辑重传 zip 解析过后才带 base_dir */
+  const handleUpdate = useCallback(
+    async (record: SkillApiDTO, values: PanelValues) => {
+      setSubmitting(true);
+      try {
+        const updated = await skillService.update(record.id, {
+          name: values.name || null,
+          description: values.description || null,
+          trust_level: values.trust ?? null,
+          version: values.version || null,
+          author: values.author || null,
+          visibility: values.visibility ?? null,
+          allowed_tools: values.allowed_tools,
+          base_dir: preview?.base_dir ?? null,
+        });
+        Toast.success(`技能「${updated.name}」已更新`);
+        closePanel();
         await loadList();
       } catch (err) {
         Toast.error(err instanceof Error ? err.message : '更新失败');
+      } finally {
+        setSubmitting(false);
       }
     },
-    [loadList],
+    [loadList, closePanel, preview],
+  );
+
+  /** 点网格卡片 → edit 面板 */
+  const openFromCard = (record: SkillApiDTO) => setPanel({ mode: 'edit', record });
+
+  /** 面板提交分发：create 提交落库；edit 走 update */
+  const handleSubmit = (values: PanelValues) => {
+    if (panel?.mode === 'edit') {
+      void handleUpdate(panel.record, values);
+    } else {
+      void handleCreate(values);
+    }
+  };
+
+  /** create 面板 initValues：优先用 preview 回填结果，否则空表单 */
+  const createInitValues: PanelValues = preview
+    ? valuesFromParts({
+      name: preview.name,
+      description: preview.description,
+      version: preview.version,
+      author: preview.author,
+      trust: preview.trust_level,
+      visibility: preview.visibility,
+      allowed_tools: preview.allowed_tools,
+    })
+    : valuesFromParts({});
+
+  /** panel 唯一 key（edit 用记录 id，create 固定；preview 回填走 formApi.setValues，不需重挂载） */
+  const panelKey = panel
+    ? panel.mode === 'edit'
+      ? `edit-${panel.record.id}`
+      : 'create'
+    : 'closed';
+
+  const gridContent = () => (
+    <div className={styles.gridContainer}>
+      {items.map((item) => (
+        <div key={item.id} onClick={() => openFromCard(item)} className={styles.gridCardWrap}>
+          <FCard
+            style={{ cursor: 'pointer' }}
+            title={item.name}
+            headerExtraContent={
+              <Space spacing={'loose'}>
+                <Tag color={trustColor(item.trust)}>{item.trust}</Tag>
+                <Switch checked={item.enabled} size="small" onChange={(checked) => handleToggleEnabled(item, checked)} />
+              </Space>
+            }
+          >
+            <div className={styles.gridCardContent}>
+              <div className={styles.gridCardDesc}>
+                {item.description || <span className={styles.gridCardEmptyDesc}>暂无描述</span>}
+              </div>
+              <TagGroup
+                style={{ marginTop: 16, textAlign: 'right' }}
+                tagList={[
+                  { children: item.trust, color: trustColor(item.trust), size: 'small' },
+                  { children: item.version, color: 'indigo', size: 'small' },
+                  { children: item.source, color: 'violet', size: 'small' },
+                ]}
+                size='small'
+              />
+            </div>
+          </FCard>
+        </div>
+      ))}
+    </div>
   );
 
   return (
@@ -203,7 +364,10 @@ const SkillPage: React.FC = () => {
           <Button
             size="small"
             icon={<IconUpload size="small" />}
-            onClick={() => setUploadVisible(true)}
+            onClick={() => {
+              setPanel({ mode: 'create' });
+              setPreview(null);
+            }}
           >
             上传技能
           </Button>
@@ -226,113 +390,59 @@ const SkillPage: React.FC = () => {
       <div className={styles.content}>
         {items.length === 0 && !loading ? (
           <div className={styles.listContainer}>
-            <FEmpty title="暂无 skill。技能由后端从文件系统导入" />
+            <FEmpty title="暂无 skill。可点击右上角「上传技能」导入 zip 包" />
           </div>
         ) : mode === 'grid' ? (
-          <div className={styles.gridContainer}>
-            {items.map((item) => (
-              <div key={item.id} className={styles.gridCard}>
-                <div className={styles.gridCardTop}>
-                  <Typography.Title heading={6} ellipsis className={styles.gridCardTitle}>
-                    {item.name}
-                  </Typography.Title>
-                  <Space spacing={4}>
-                    <Tag color={trustColor(item.trust)}>{item.trust}</Tag>
-                    <Switch
-                      size="small"
-                      checked={item.enabled}
-                      aria-label="启停开关"
-                      onChange={(checked) => handleToggleEnabled(item, checked)}
-                    />
-                  </Space>
-                </div>
-                <div className={styles.gridCardMeta}>
-                  <span className={styles.gridCardMetaItem}>v{item.version}</span>
-                  <span className={styles.gridCardMetaItem}>{item.author}</span>
-                  <span className={styles.gridCardMetaItem}>{item.source}</span>
-                </div>
-                {item.description ? (
-                  <div className={styles.gridCardDesc}>{item.description}</div>
-                ) : (
-                  <div className={styles.gridCardEmptyDesc}>暂无描述</div>
-                )}
-                <div className={styles.gridCardFooter}>
-                  <Space>
-                    <Button size="small" theme="borderless" onClick={() => handleViewDetail(item)}>
-                      查看详情
-                    </Button>
-                    <Button
-                      size="small"
-                      type="danger"
-                      theme="borderless"
-                      onClick={() => handleDelete(item)}
-                    >
-                      删除
-                    </Button>
-                  </Space>
-                </div>
-              </div>
-            ))}
-          </div>
+          gridContent()
         ) : (
           <div className={styles.listContainer}>
             <Table<SkillApiDTO>
-            columns={[
-              { title: '名称', dataIndex: 'name' },
-              { title: '版本', dataIndex: 'version', width: 90 },
-              { title: '作者', dataIndex: 'author', width: 120 },
-              { title: '来源', dataIndex: 'source', width: 160 },
-              {
-                title: '信任',
-                dataIndex: 'trust',
-                width: 100,
-                render: (_text, record) => <Tag color={trustColor(record.trust)}>{record.trust}</Tag>,
-              },
-              {
-                title: '启用',
-                dataIndex: 'enabled',
-                width: 80,
-                render: (_text, record) => (
-                  <Switch
-                    size="small"
-                    checked={record.enabled}
-                    aria-label="启停开关"
-                    onChange={(checked) => handleToggleEnabled(record, checked)}
-                  />
-                ),
-              },
-              {
-                title: '创建时间',
-                dataIndex: 'created_at',
-                width: 170,
-                render: (_text, record) => formatTime(record.created_at),
-              },
-              {
-                title: '操作',
-                dataIndex: 'op',
-                width: 160,
-                render: (_text, record) => (
-                  <Space>
-                    <Button size="small" theme="borderless" onClick={() => handleViewDetail(record)}>
-                      查看详情
-                    </Button>
-                    <Button
+              columns={[
+                { title: '名称', dataIndex: 'name' },
+                { title: '版本', dataIndex: 'version', width: 90 },
+                { title: '作者', dataIndex: 'author', width: 120 },
+                { title: '来源', dataIndex: 'source', width: 160 },
+                {
+                  title: '信任',
+                  dataIndex: 'trust',
+                  width: 100,
+                  render: (_text, record) => <Tag color={trustColor(record.trust)}>{record.trust}</Tag>,
+                },
+                {
+                  title: '启用',
+                  dataIndex: 'enabled',
+                  width: 80,
+                  render: (_text, record) => (
+                    <Switch
                       size="small"
-                      type="danger"
-                      theme="borderless"
-                      onClick={() => handleDelete(record)}
-                    >
-                      删除
+                      checked={record.enabled}
+                      aria-label="启停开关"
+                      onChange={(checked) => handleToggleEnabled(record, checked)}
+                    />
+                  ),
+                },
+                {
+                  title: '创建时间',
+                  dataIndex: 'created_at',
+                  width: 170,
+                  render: (_text, record) => formatTime(record.created_at),
+                },
+                {
+                  title: '操作',
+                  dataIndex: 'op',
+                  width: 120,
+                  render: (_text, record) => (
+                    <Button size="small" theme="borderless" onClick={() => openFromCard(record)}>
+                      详情
                     </Button>
-                  </Space>
-                ),
-              },
-            ]}
-            dataSource={items}
-            rowKey="id"
-            loading={loading}
-            pagination={false}
-          />
+                  ),
+                },
+              ]}
+              dataSource={items}
+              rowKey="id"
+              loading={loading}
+              pagination={false}
+            />
           </div>
         )}
         {total > PER_PAGE && (
@@ -345,48 +455,107 @@ const SkillPage: React.FC = () => {
         )}
       </div>
 
-      <Modal
-        title={detail ? `Skill 详情 - ${detail.name}` : 'Skill 详情'}
-        visible={!!detail}
-        onCancel={() => setDetail(null)}
-        footer={null}
-        maskClosable
-        width={520}
-      >
-        {detail && (
-          <>
-            <Descriptions
-              row
-              size="small"
-              data={[
-                { key: '名称', value: detail.name },
-                { key: '版本', value: detail.version },
-                { key: '作者', value: detail.author },
-                { key: '来源', value: detail.source },
-                { key: '信任级别', value: detail.trust },
-                { key: '状态', value: detail.enabled ? '启用' : '停用' },
-                { key: '描述', value: detail.description ?? '-' },
-                { key: '创建时间', value: formatTime(detail.created_at) },
-                { key: '更新时间', value: formatTime(detail.updated_at) },
-              ]}
-            />
-            <div className={styles.detailVisibilityRow}>
-              <span className={styles.detailVisibilityLabel}>可见性</span>
-              <Select
-                value={detail.visibility ?? 'private'}
-                optionList={VISIBILITY_OPTIONS}
-                onChange={(v) => handleChangeVisibility(detail.id, v as SkillVisibility)}
-              />
-            </div>
-          </>
-        )}
-      </Modal>
+      {/* 统一新增/编辑 SideSheet 面板 */}
+      <FSidesheetForm<PanelValues>
+        key={panelKey}
+        submitting={submitting}
+        onFormApiReady={handleFormApiReady}
+        sideSheetProps={{
+          title:
+            panel?.mode === 'edit'
+              ? `编辑 Skill · ${panel.record.name}`
+              : preview
+                ? `新建 Skill · ${preview.name}`
+                : '上传技能',
+          visible: !!panel,
+          onCancel: closePanel,
+          maskClosable: true,
+        }}
+        formProps={{
+          onSubmit: handleSubmit,
+          initValues:
+            panel?.mode === 'edit' && panel.record
+              ? valuesFromParts({
+                name: panel.record.name,
+                description: panel.record.description,
+                version: panel.record.version,
+                author: panel.record.author,
+                trust: panel.record.trust,
+                visibility: panel.record.visibility,
+                allowed_tools: panel.record.allowed_tools,
+              })
+              : createInitValues,
+          children: (
+            <>
+              {/* create 模式：上传并解析（必填）；edit 模式：可选重传解析回填 */}
+              <Divider style={{ margin: '16px 0' }}>
+                {panel?.mode === 'edit' ? '上传并解析（可选）' : '上传并解析'}
+              </Divider>
+              <div className={styles.dropZone}>
+                <Upload
+                  accept={ZIP_ACCEPT}
+                  action={''}
+                  beforeUpload={() => false}
+                  onChange={(data: { fileList: Array<{ fileInstance?: File }> }) => {
+                    const f = data.fileList?.[0]?.fileInstance ?? null;
+                    setPreview(null);
+                    if (f) void handleFilePreview(f);
+                  }}
+                  dragMainText="点击或拖拽 zip 到此处"
+                  dragSubText="选择本地技能 zip 包（单个 .zip 文件），选中后自动解析回填"
+                  draggable
+                  disabled={submitting}
+                />
+              </div>
+              {preview && (
+                <div className={styles.previewHint}>
+                  已解析 {preview.file_count} 个文件，以下字段已由 SKILL.md 回填，可编辑后提交。
+                </div>
+              )}
 
-      <SkillUploadModal
-        visible={uploadVisible}
-        onCancel={() => setUploadVisible(false)}
-        onUpload={handleUpload}
-        onImported={handleImported}
+              {/* 统一元数据表单：create/update 共用同一套字段 */}
+              <Divider style={{ margin: '16px 0' }}>
+                元数据
+              </Divider>
+              <Form.Input field="name" label="名称" rules={[{ required: true, message: '请输入名称' }]} />
+              <Row gutter={12}>
+                <Col span={12}>
+                  <Form.Input field="version" label="版本" />
+                </Col>
+                <Col span={12}>
+                  <Form.Input field="author" label="作者" />
+                </Col>
+              </Row>
+              <Form.TextArea
+                field="description"
+                label="描述"
+                maxLength={1024}
+                rows={6}
+                style={{ marginBottom: 12 }}
+              />
+              <Form.TagInput
+                field="allowed_tools"
+                label="允许的工具白名单"
+                placeholder="输入后回车添加（可选）"
+              />
+              <Row gutter={12}>
+                <Col span={12}>
+                  <Form.Select field="trust" label="信任级" optionList={TRUST_OPTIONS} style={{ width: '100%' }} />
+                </Col>
+                <Col span={12}>
+                  <Form.Select
+                    field="visibility"
+                    label="可见性"
+                    optionList={VISIBILITY_OPTIONS}
+                    style={{ width: '100%' }}
+                  />
+                </Col>
+              </Row>
+            </>
+          ),
+        }}
+        onDelete={() => panel?.mode === 'edit' && panel.record && handleDelete(panel.record)}
+        hasDelete={panel?.mode === 'edit'}
       />
     </div>
   );

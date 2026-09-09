@@ -1,24 +1,55 @@
-// SkillPage 组件渲染/交互测试：mock services/skill 与 Semi UI，验证列表、详情、删除、空态、上传、启停、可见性。
+// SkillPage 组件渲染/交互测试：mock services/skill 与 Semi UI，验证列表、统一表单 create/update、preview 回填、启停、删除、空态。
 /* eslint-disable @typescript-eslint/no-explicit-any -- Semi UI 桩组件 props 动态，测试桩无需精确类型 */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 
 vi.mock('@/services/skill', () => ({
   skillService: {
     list: vi.fn(),
     getById: vi.fn(),
     remove: vi.fn(),
-    upload: vi.fn(),
-    getImportStatus: vi.fn(),
+    preview: vi.fn(),
+    create: vi.fn(),
+    update: vi.fn(),
     setEnabled: vi.fn(),
     setVisibility: vi.fn(),
   },
 }));
 
-// 上传弹窗选中的文件名（测试注入：'.zip' 结尾通过，否则验证 zip 格式预检）
-let zipFileName = 'kb.zip';
+// FSidesheetForm：捕获 onSubmit/initValues/hasDelete/onDelete，渲染 children；用可控 fakeFormApi 模拟 preview 回填后提交。
+vi.mock('@/components/f-sidesheet-form', () => {
+  const fakeFormApi = { values: {} as any, setValues: (v: any) => { fakeFormApi.values = { ...fakeFormApi.values, ...v }; } };
+  return {
+    FSidesheetForm: (props: any) => {
+      const { sideSheetProps, formProps, onDelete, hasDelete, onFormApiReady } = props;
+      // Form 挂载即暴露 formApi：以 initValues 回填 fakeFormApi，preview 经 setValues 覆盖，提交读当前值
+      fakeFormApi.values = { ...fakeFormApi.values, ...(formProps?.initValues ?? {}) };
+      if (onFormApiReady) onFormApiReady(fakeFormApi);
+      return sideSheetProps.visible ? (
+        <div data-testid="skill-sidesheet">
+          <h3>{sideSheetProps.title}</h3>
+          <div data-testid="skill-form" data-initvalues={JSON.stringify(formProps?.initValues ?? {})}>
+            {formProps?.children}
+          </div>
+          <button
+            type="button"
+            data-testid="skill-submit"
+            onClick={() => formProps?.onSubmit?.(fakeFormApi.values)}
+          >
+            提交
+          </button>
+          {hasDelete && (
+            <button type="button" data-testid="skill-delete" onClick={onDelete}>
+              删除
+            </button>
+          )}
+        </div>
+      ) : null;
+    },
+  };
+});
 
-// 桩 Semi UI：仅覆盖 SkillPage 用到的组件；Descriptions 渲染 data 值、Table 渲染 dataSource 行。
+// 桩 Semi UI：仅覆盖 SkillPage 用到的组件；Table 渲染 dataSource 行，Form.* 渲染标签+值，Switch 可点击。
 vi.mock('@douyinfe/semi-ui', () => {
   const Table = (props: any) => (
     <div data-testid="skill-table">
@@ -28,26 +59,23 @@ vi.mock('@douyinfe/semi-ui', () => {
           {(props.columns ?? [])
             .filter((c: any) => c.title === '操作')
             .map((c: any) => c.render(null, row))}
+          {(props.columns ?? [])
+            .filter((c: any) => c.title === '启用')
+            .map((c: any) => c.render(null, row))}
         </div>
       ))}
     </div>
   );
   const Button = (props: any) => (
-    <button type="button" onClick={props.onClick}>
+    <button type="button" onClick={props.onClick} disabled={props.disabled}>
       {props.children}
+      {props.icon}
     </button>
   );
   const Typography = { Title: (props: any) => <div>{props.children}</div> };
   const Divider = () => null;
   const Space = (props: any) => <div>{props.children}</div>;
-  const Select = (props: any) => (
-    <button
-      data-testid="semi-select"
-      onClick={() => props.onChange?.(props.value === 'private' ? 'tenant' : 'private')}
-    >
-      {String(props.value ?? '')}
-    </button>
-  );
+  const Select = (props: any) => <div data-testid="semi-select">{props.label}</div>;
   const Switch = (props: any) => (
     <input
       type="checkbox"
@@ -64,35 +92,31 @@ vi.mock('@douyinfe/semi-ui', () => {
         type="button"
         data-testid="upload-trigger"
         onClick={() =>
-          props.onChange?.({ fileList: [{ fileInstance: new File([], zipFileName) }] })
+          props.onChange?.({ fileList: [{ fileInstance: new File([], 'kb.zip') }] })
         }
       >
         选文件
       </button>
     </div>
   );
-  const Input = {
-    TextArea: (props: any) => (
-      <textarea
-        data-testid="upload-desc"
-        value={props.value ?? ''}
-        onChange={(e) => props.onChange?.(e.target.value)}
-      />
-    ),
-  };
-  const TextArea = Input.TextArea;
+  const Form: any = {};
+  Form.Input = (props: any) => (
+    <div data-testid="form-input" data-field={props.field} data-label={props.label}>
+      {props.label}: {String(props.initValue ?? props.value ?? '')}
+    </div>
+  );
+  Form.TextArea = Form.Input;
+  Form.TagInput = (props: any) => <div data-testid="form-taginput" data-field={props.field} />;
+  Form.Select = Form.Input;
+  Form.Switch = (props: any) => <div data-testid="form-switch" data-field={props.field} />;
+  const Row = (props: any) => <div>{props.children}</div>;
+  const Col = (props: any) => <div>{props.children}</div>;
   const Tag = (props: any) => <span>{props.children}</span>;
   const Descriptions = (props: any) => (
     <div>{(props.data ?? []).map((d: any) => <span key={d.key}>{String(d.value)}</span>)}</div>
   );
   const Pagination = () => null;
-  const Modal: any = (props: any) =>
-    props.visible ? (
-      <div data-testid="skill-modal">
-        {props.children}
-        {props.footer}
-      </div>
-    ) : null;
+  const Modal: any = () => null;
   Modal.confirm = vi.fn();
   const Toast = { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() };
   return {
@@ -104,8 +128,9 @@ vi.mock('@douyinfe/semi-ui', () => {
     Select,
     Switch,
     Upload,
-    Input,
-    TextArea,
+    Form,
+    Row,
+    Col,
     Tag,
     Descriptions,
     Pagination,
@@ -116,13 +141,24 @@ vi.mock('@douyinfe/semi-ui', () => {
 
 vi.mock('@douyinfe/semi-icons', () => ({
   IconGridView: () => null,
-  IconListView: () => null,
+  IconListView: () => <span data-testid="btn-list" />,
   IconUpload: () => null,
 }));
 
 // FEmpty：桩为渲染 title，便于断言空态文案。
 vi.mock('@/components/f-empty', () => ({
   FEmpty: (props: any) => <div data-testid="skill-empty">{props.title}</div>,
+}));
+
+// FCard：渲染 title + children，简化网格断言。
+vi.mock('@/components/f-card', () => ({
+  default: (props: any) => (
+    <div>
+      <div>{props.title}</div>
+      <div>{props.headerExtraContent}</div>
+      <div>{props.children}</div>
+    </div>
+  ),
 }));
 
 import SkillPage from '@/pages/skill';
@@ -136,7 +172,7 @@ function makeSkillDto(id = '1'): SkillApiDTO {
     name: '内部知识库',
     description: '检索企业知识',
     source: 'file:///skills/kb',
-    trust: 'trusted',
+    trust: 'low',
     enabled: true,
     version: '1.0.0',
     author: 'fac-ai',
@@ -158,7 +194,6 @@ function mockListResolved(items: SkillApiDTO[] = [makeSkillDto()]): void {
 describe('SkillPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    zipFileName = 'kb.zip';
   });
 
   it('挂载后应调用 skillService.list 并渲染网格卡片名称', async () => {
@@ -169,111 +204,103 @@ describe('SkillPage', () => {
     expect(screen.getByText('内部知识库')).toBeTruthy();
   });
 
-  it('点击「查看详情」应打开详情 Modal', async () => {
-    mockListResolved();
-    vi.mocked(skillService.getById).mockResolvedValue(makeSkillDto());
-    render(<SkillPage />);
-
-    await waitFor(() => expect(screen.getByText('查看详情')).toBeTruthy());
-    fireEvent.click(screen.getByText('查看详情'));
-
-    await waitFor(() => expect(screen.getByTestId('skill-modal')).toBeTruthy());
-    expect(skillService.getById).toHaveBeenCalledWith('1');
-  });
-
-  it('点击「删除」应弹出二次确认', async () => {
-    mockListResolved();
-    render(<SkillPage />);
-
-    await waitFor(() => expect(screen.getByText('删除')).toBeTruthy());
-    fireEvent.click(screen.getByText('删除'));
-
-    expect(Modal.confirm).toHaveBeenCalledWith(expect.objectContaining({ title: '删除确认' }));
-  });
-
   it('列表为空时应展示 FEmpty 空态', async () => {
     mockListResolved([]);
     render(<SkillPage />);
 
     await waitFor(() => expect(screen.getByTestId('skill-empty')).toBeTruthy());
-    expect(screen.getByText('暂无 skill。技能由后端从文件系统导入')).toBeTruthy();
+    expect(screen.getByText('暂无 skill。可点击右上角「上传技能」导入 zip 包')).toBeTruthy();
   });
 
-  it('点击「上传技能」应弹出上传弹窗', async () => {
+  it('点击网格卡片应打开编辑 SideSheet 并回填 initValues', async () => {
     mockListResolved();
     render(<SkillPage />);
 
-    await waitFor(() => expect(screen.getByText('上传技能')).toBeTruthy());
-    fireEvent.click(screen.getByText('上传技能'));
+    await waitFor(() => expect(screen.getByText('内部知识库')).toBeTruthy());
+    fireEvent.click(screen.getByText('内部知识库'));
 
-    expect(screen.getByText('选择 zip')).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId('skill-sidesheet')).toBeTruthy());
+    expect(screen.getByText('编辑 Skill · 内部知识库')).toBeTruthy();
+    expect(screen.getByTestId('skill-form').getAttribute('data-initvalues')).toContain('内部知识库');
   });
 
-  it('上传 zip 受理后应轮询导入状态，completed 关闭弹窗并刷新列表', async () => {
+  it('新建模式：选 zip → 解析回填(preview) → 提交调用 skillService.create', async () => {
     mockListResolved();
-    vi.mocked(skillService.upload).mockResolvedValue({ job_id: '1', status: 'accepted' });
-    vi.mocked(skillService.getImportStatus).mockResolvedValue({
-      job_id: '1',
-      status: 'completed',
-      file_count: 3,
-      skill_name: 'kb',
+    vi.mocked(skillService.preview).mockResolvedValue({
+      name: 'kb',
+      description: '新建技能',
+      version: '1.0.0',
+      author: 'fac-ai',
+      trust_level: 'medium',
+      visibility: 'tenant',
+      file_count: 5,
+      allowed_tools: [],
     });
+    vi.mocked(skillService.create).mockResolvedValue({ ...makeSkillDto('1'), name: 'kb' });
     render(<SkillPage />);
 
     await waitFor(() => expect(screen.getByText('上传技能')).toBeTruthy());
     fireEvent.click(screen.getByText('上传技能'));
-    fireEvent.click(screen.getByTestId('upload-trigger')); // 选中 kb.zip
-    fireEvent.click(screen.getByText('上传'));
+    await waitFor(() => expect(screen.getByTestId('skill-sidesheet')).toBeTruthy());
+
+    // 选 zip 并解析
+    fireEvent.click(screen.getByTestId('upload-trigger'));
+    const previewBtn = await screen.findByText('解析并回填表单');
+    fireEvent.click(previewBtn);
+    await waitFor(() => expect(skillService.preview).toHaveBeenCalled());
+    await waitFor(() => expect(Toast.success).toHaveBeenCalledWith('解析成功，请确认并编辑元数据'));
+
+    // preview 后 key 变化重挂载，重新查询最新 submit 并提交
+    const submitBtn = await screen.findByTestId('skill-submit');
+    fireEvent.click(submitBtn);
 
     await waitFor(() =>
-      expect(skillService.upload).toHaveBeenCalledWith(
-        expect.objectContaining({ name: 'kb.zip' }),
-        '',
+      expect(skillService.create).toHaveBeenCalledWith(
+        expect.objectContaining({ name: 'kb', description: '新建技能' }),
       ),
     );
-    await waitFor(() => expect(skillService.getImportStatus).toHaveBeenCalledWith('1'));
-    await waitFor(() => expect(Toast.success).toHaveBeenCalledWith('技能「kb」导入成功'));
-    expect(skillService.list).toHaveBeenCalled(); // 成功后刷新
+    await waitFor(() => expect(Toast.success).toHaveBeenCalledWith('技能「kb」创建成功'));
   });
 
-  it('选择非 .zip 文件时阻止提交并提示', async () => {
+  it('编辑模式：提交调用 skillService.update', async () => {
     mockListResolved();
     render(<SkillPage />);
 
-    await waitFor(() => expect(screen.getByText('上传技能')).toBeTruthy());
-    fireEvent.click(screen.getByText('上传技能'));
-    zipFileName = 'kb.txt';
-    fireEvent.click(screen.getByTestId('upload-trigger'));
-    fireEvent.click(screen.getByText('上传'));
+    await waitFor(() => expect(screen.getByText('内部知识库')).toBeTruthy());
+    fireEvent.click(screen.getByText('内部知识库'));
+    await waitFor(() => expect(screen.getByTestId('skill-sidesheet')).toBeTruthy());
 
-    expect(screen.getByText('仅支持 .zip 格式的技能包')).toBeTruthy();
-    expect(skillService.upload).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId('skill-submit'));
+
+    await waitFor(() =>
+      expect(skillService.update).toHaveBeenCalledWith(
+        '1',
+        expect.objectContaining({ name: '内部知识库' }),
+      ),
+    );
   });
 
-  it('导入失败(failed)时在弹窗展示 error_message，不关闭弹窗', async () => {
+  it('编辑模式下点击删除应弹出二次确认', async () => {
     mockListResolved();
-    vi.mocked(skillService.upload).mockResolvedValue({ job_id: '2', status: 'accepted' });
-    vi.mocked(skillService.getImportStatus).mockResolvedValue({
-      job_id: '2',
-      status: 'failed',
-      error_message: '缺少 SKILL.md',
-    });
     render(<SkillPage />);
 
-    await waitFor(() => expect(screen.getByText('上传技能')).toBeTruthy());
-    fireEvent.click(screen.getByText('上传技能'));
-    fireEvent.click(screen.getByTestId('upload-trigger'));
-    fireEvent.click(screen.getByText('上传'));
+    await waitFor(() => expect(screen.getByText('内部知识库')).toBeTruthy());
+    fireEvent.click(screen.getByText('内部知识库'));
+    await waitFor(() => expect(screen.getByTestId('skill-delete')).toBeTruthy());
 
-    await waitFor(() => expect(screen.getByText('缺少 SKILL.md')).toBeTruthy());
-    expect(skillService.getImportStatus).toHaveBeenCalledWith('2');
-    expect(skillService.list).toHaveBeenCalledTimes(1); // 仍为挂载那次，失败未追加刷新
+    fireEvent.click(screen.getByTestId('skill-delete'));
+
+    expect(Modal.confirm).toHaveBeenCalledWith(expect.objectContaining({ title: '删除确认' }));
   });
 
-  it('切换启停开关应先弹确认，确认后调用 skillService.setEnabled', async () => {
+  it('列表启停开关应先弹确认，确认后调用 skillService.setEnabled', async () => {
     mockListResolved();
     vi.mocked(skillService.setEnabled).mockResolvedValue({ ...makeSkillDto(), enabled: false });
     render(<SkillPage />);
+
+    // 切到列表视图（启停开关仅在 Table 中渲染）
+    await waitFor(() => expect(screen.getByTestId('btn-list')).toBeTruthy());
+    fireEvent.click(screen.getByTestId('btn-list'));
 
     await waitFor(() => expect(screen.getByTestId('semi-switch')).toBeTruthy());
     fireEvent.click(screen.getByTestId('semi-switch')); // checked=true → 下一值 false（停用）
@@ -282,26 +309,8 @@ describe('SkillPage', () => {
     const onOk = (
       vi.mocked(Modal.confirm).mock.calls[0][0] as { onOk?: () => void }
     ).onOk;
-    if (onOk) await onOk();
+    if (onOk) void onOk();
 
-    expect(skillService.setEnabled).toHaveBeenCalledWith('1', false);
-  });
-
-  it('详情中切换可见性应调用 skillService.setVisibility 并刷新详情', async () => {
-    mockListResolved();
-    vi.mocked(skillService.getById).mockResolvedValue(makeSkillDto());
-    vi.mocked(skillService.setVisibility).mockResolvedValue({
-      ...makeSkillDto(),
-      visibility: 'tenant',
-    });
-    render(<SkillPage />);
-
-    await waitFor(() => expect(screen.getByText('查看详情')).toBeTruthy());
-    fireEvent.click(screen.getByText('查看详情'));
-    await waitFor(() => expect(screen.getByTestId('skill-modal')).toBeTruthy());
-
-    fireEvent.click(within(screen.getByTestId('skill-modal')).getByTestId('semi-select')); // 详情可见性 Select（默认为 private）
-
-    await waitFor(() => expect(skillService.setVisibility).toHaveBeenCalledWith('1', 'tenant'));
+    await waitFor(() => expect(skillService.setEnabled).toHaveBeenCalledWith('1', false));
   });
 });

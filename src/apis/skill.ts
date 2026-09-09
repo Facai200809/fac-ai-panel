@@ -1,10 +1,12 @@
-// Skill 接口路径声明：分页列表 / 查单条详情 / 删除 / 上传(zip 异步) / 导入状态 / 启停 / 可见性。经 axios，后端裸返回。
-// openapi 另提供 upload(上传新增)、{id}/enable|disable(启停)、{id}/visibility(可见性)，见 ADR-013。
+// Skill 接口路径声明：分页列表 / 查单条详情 / 删除 / 预览解析 / 创建 / 更新 / 启停 / 可见性。经 axios，后端裸返回。
+// openapi：POST /skill/preview（zip 解析回填）、POST /skill/create（JSON 落库）、PUT /skill/{id}（元数据更新，缺省不更新）、
+// {id}/enable|disable(启停)、{id}/visibility(可见性)。POST /skill/upload 已废弃，新增走「preview 回填 → create」。
 // 决策依据：ADR-013、ADR-003。
 import type {
   SkillApiDTO,
-  SkillImportAcceptResponse,
-  SkillImportStatusDto,
+  SkillCreateRequest,
+  SkillPreviewResponse,
+  SkillUpdateRequest,
   SkillVisibility,
 } from '@/schemas/skill';
 import type { PaginatedResult } from '@/schemas/common';
@@ -13,8 +15,8 @@ import { http } from './base';
 const SKILL_PATHS = {
   list: '/skill/list',
   one: (id: string) => `/skill/${id}`,
-  upload: '/skill/upload',
-  import: (id: string) => `/skill/import/${id}`,
+  preview: '/skill/preview',
+  create: '/skill/create',
   enable: (id: string) => `/skill/${id}/enable`,
   disable: (id: string) => `/skill/${id}/disable`,
   visibility: (id: string) => `/skill/${id}/visibility`,
@@ -59,22 +61,27 @@ const skillApi = {
   },
 
   /**
-   * 上传技能 zip 包并受理（openapi POST /skill/upload，multipart/form-data）：字段 file（单个 .zip）+ 可选 description。
-   * 异步：受理后立即返回 {job_id, status:"accepted"}，解压/校验/落库由 worker 后台执行，用 getImportStatus(job_id) 轮询终态。
+   * 预览解析技能 zip 包（openapi POST /skill/preview，multipart/form-data）：解压校验后将文件落盘到技能目录并回填表单。
+   * 传 file（必填）+ update_skill_id（可选，编辑场景携带：目标目录已存在时作为覆盖信号，否则 422 冲突报错）。
+   * 返回 SkillPreviewResponse（name/description/version/author/trust_level/visibility/allowed_tools/file_count/base_dir），
+   * base_dir 需保存并在提交时带回 create/update 落库。
    * axios 对 FormData 自动设置 multipart/form-data 边界，不手动指定 Content-Type（否则丢 boundary）。
    */
-  upload(file: File, description?: string): Promise<SkillImportAcceptResponse> {
+  preview(file: File, opts?: { updateSkillId?: string }): Promise<SkillPreviewResponse> {
     const formData = new FormData();
     formData.append('file', file);
-    if (description) formData.append('description', description);
-    return http
-      .post<SkillImportAcceptResponse>(SKILL_PATHS.upload, formData)
-      .then((r) => r.data);
+    if (opts?.updateSkillId) formData.append('update_skill_id', opts.updateSkillId);
+    return http.post<SkillPreviewResponse>(SKILL_PATHS.preview, formData).then((r) => r.data);
   },
 
-  /** 查询技能导入任务状态（openapi GET /skill/import/{id}，zip 异步轮询用） */
-  getImportStatus(id: string): Promise<SkillImportStatusDto> {
-    return http.get<SkillImportStatusDto>(SKILL_PATHS.import(id)).then((r) => r.data);
+  /** 创建 skill（openapi POST /skill/create，JSON 直填；配合 preview 回填二次编辑后落库） */
+  create(body: SkillCreateRequest): Promise<SkillApiDTO> {
+    return http.post<SkillApiDTO>(SKILL_PATHS.create, body).then((r) => r.data);
+  },
+
+  /** 更新 skill 元数据（openapi PUT /skill/{id}；字段缺省则不更新，改 name 同步重命名目录） */
+  update(id: string, body: SkillUpdateRequest): Promise<SkillApiDTO> {
+    return http.put<SkillApiDTO>(SKILL_PATHS.one(id), body).then((r) => r.data);
   },
 
   /** 启用/停用技能（openapi PUT /skill/{id}/enable|disable，返回更新后对象） */

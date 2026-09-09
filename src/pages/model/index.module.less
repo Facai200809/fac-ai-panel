@@ -23,13 +23,8 @@
 
 /* 左栏：Provider 窄列表（形似 sidebar，约 40% 宽） */
 .provider-pane {
-    .f-card();
-    width: 40%;
+    width: 30%;
     min-width: 280px;
-    padding: var(--spacing-medium);
-    display: flex;
-    flex-direction: column;
-    gap: var(--spacing-small);
     min-height: 0;
 }
 
@@ -39,21 +34,20 @@
 
 .provider-list {
     flex: 1;
-    overflow: auto;
     display: flex;
     flex-direction: column;
-    gap: var(--spacing-small);
+    gap: var(--spacing-medium);
 }
 
 .provider-item {
     display: flex;
     justify-content: space-between;
     align-items: center;
-    gap: var(--spacing-small);
+    gap: var(--spacing-base);
+    background-color: var(--semi-color-fill-0);
     padding: 8px 10px;
     border-radius: 6px;
     cursor: pointer;
-    border: 1px solid transparent;
 }
 
 .provider-item:hover {
@@ -61,8 +55,8 @@
 }
 
 .provider-item-active {
-    background: var(--semi-color-primary-light-default);
-    border-color: var(--semi-color-primary-light-active);
+    border-left: 8px solid rgba(var(--semi-indigo-2), 1);
+    
 }
 
 .provider-item-main {
@@ -87,25 +81,24 @@
 
 /* 右栏：Model 网格卡片（约 60% 宽） */
 .model-pane {
-    .f-card();
     flex: 1;
     min-width: 0;
-    padding: var(--spacing-medium);
     display: flex;
     flex-direction: column;
-    gap: var(--spacing-small);
+    gap: var(--spacing-medium);
     min-height: 0;
 }
 
 .model-pane-header {
+    .f-card();
     .flex-row-space();
+    padding: 16px;
 }
 
 .grid-container {
     flex: 1;
-    overflow: auto;
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
     gap: var(--spacing-medium);
     align-content: start;
 }

@@ -2114,6 +2114,31 @@ paths:
       security:
       - bearer_jwt: []
       x-auth: jwt
+  /skill/create:
+    post:
+      tags:
+      - skill
+      description: 创建技能（JSON 直填 DB 字段，前端表单提交）。配合 POST /skill/preview：先解析 zip 回填字段、用户二次编辑后再调本接口落库。字段：name / description / trust_level / version / author / visibility / allowed_tools（新字段，激活期间允许使用的工具白名单）。
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SkillCreateRequest'
+        required: true
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SkillApiDTO'
+        '422':
+          description: 参数反序列化失败
+        '500':
+          description: 内部错误
+      security:
+      - bearer_jwt: []
+      x-auth: jwt
   /skill/import/{id}:
     get:
       tags:
@@ -2180,6 +2205,28 @@ paths:
       security:
       - bearer_jwt: []
       x-auth: jwt
+  /skill/preview:
+    post:
+      tags:
+      - skill
+      description: 预览解析技能压缩包（multipart/form-data）。字段：file（单个 .zip 压缩包，必传）；update_skill_id（可选，目标目录冲突时的覆盖开关，仅作为存在性信号使用）。解压并校验后将 zip 内文件直接落盘到 {skills_dir}/{tenant_id}/{name}/，解析 SKILL.md frontmatter 返回 name / description / version / author / allowed-tools / file_count / base_dir，供前端回填创建表单；用户二次编辑确认后调 POST /skill/create（携带 base_dir）落库，免二次解析。目标目录已存在（冲突）时：携带 update_skill_id 则先删后写覆盖（避免残留旧版本文件）；未携带则 422 报错提示先更新或删除旧技能。注意：预览落盘不回收，未确认创建会残留技能文件（已知缺陷）。
+      operationId: skill_preview
+      responses:
+        '200':
+          description: 解析成功，返回可回填字段
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SkillPreviewResponse'
+        '401':
+          description: 未登录
+        '422':
+          description: 参数错误：缺 file / 非 .zip / 缺 SKILL.md / frontmatter 缺少 name / 文件类型不在白名单 / 路径穿越
+        '500':
+          description: zip 落盘或解析失败
+      security:
+      - bearer_jwt: []
+      x-auth: jwt
   /skill/upload:
     post:
       tags:
@@ -2214,6 +2261,37 @@ paths:
         required: true
         schema:
           type: string
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SkillApiDTO'
+        '422':
+          description: 参数反序列化失败
+        '500':
+          description: 内部错误
+      security:
+      - bearer_jwt: []
+      x-auth: jwt
+    put:
+      tags:
+      - skill
+      description: 更新技能元数据（改 name 时同步重命名技能目录；可选传入 base_dir，来自 preview 返回的落盘目录，传入时以此为准、改名时清除旧目录）。字段缺省则不更新；allowed_tools 为新字段，激活期间允许使用的工具白名单。
+      parameters:
+      - name: id
+        in: path
+        description: 路径参数
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SkillUpdateRequest'
+        required: true
       responses:
         '200':
           description: 成功
@@ -3853,6 +3931,13 @@ components:
       - created_at
       - updated_at
       properties:
+        allowed_tools:
+          type:
+          - array
+          - 'null'
+          items:
+            type: string
+          description: 激活期间允许使用的工具白名单（nil = 未声明，按默认策略）
         author:
           type: string
         created_at:
@@ -3876,6 +3961,50 @@ components:
           format: int64
         version:
           type: string
+    SkillCreateRequest:
+      type: object
+      description: 创建 skill 请求体（POST /skill/create，前端表单直填 DB 字段）
+      required:
+      - name
+      - description
+      - base_dir
+      properties:
+        allowed_tools:
+          type:
+          - array
+          - 'null'
+          items:
+            type: string
+          description: 激活期间允许使用的工具白名单
+        author:
+          type:
+          - string
+          - 'null'
+          description: 作者（缺省 "unknown"）
+        base_dir:
+          type: string
+          description: 技能目录绝对路径（必传，须来自 POST /skill/preview 返回的 base_dir，落库不再二次解析 zip）
+        description:
+          type: string
+          description: 描述（1-1024 字符，非空）
+        name:
+          type: string
+          description: 技能名（1-64 字符，小写字母数字+连字符，须与目录名一致）
+        trust_level:
+          type:
+          - string
+          - 'null'
+          description: 信任级：high / medium / low（缺省 medium）
+        version:
+          type:
+          - string
+          - 'null'
+          description: 版本（缺省 "0.0.0"）
+        visibility:
+          type:
+          - string
+          - 'null'
+          description: 可见性：private | tenant | global（缺省 tenant）
     SkillImportAcceptResponse:
       type: object
       description: Skill 导入受理响应（zip 异步：入队后立即返回 job_id）
@@ -3970,6 +4099,58 @@ components:
         visibility:
           $ref: '#/components/schemas/Visibility'
           description: 可见性（ADR-031）：private | tenant | global
+    SkillPreviewResponse:
+      type: object
+      description: |-
+        skill 预览解析响应（POST /skill/preview，zip 只解析校验、将文件**直接落盘**到技能目录）
+
+        复用上传 zip 的解析逻辑：解压 → 校验 → 定位 SKILL.md → 解析 frontmatter，将 zip 内文件
+        直接写入 `{skills_dir}/{tenant_id}/{name}/` 并返回 `base_dir`，供前端回填输入组件并在
+        二次编辑确认后把 `base_dir` 原样带回 POST /skill/create 落库（免二次解析）。
+        注意：预览落盘不做回收，若用户最终不确认创建，会残留未登记的技能文件（已知缺陷）。
+      required:
+      - name
+      - description
+      - version
+      - author
+      - trust_level
+      - visibility
+      - file_count
+      - base_dir
+      properties:
+        allowed_tools:
+          type:
+          - array
+          - 'null'
+          items:
+            type: string
+          description: frontmatter allowed-tools 白名单（空格分隔还原为数组；nil = 未声明）
+        author:
+          type: string
+          description: frontmatter metadata.author（缺省 "unknown"）
+        base_dir:
+          type: string
+          description: 落盘后的技能根目录绝对路径（传到 POST /skill/create 的 base_dir 落库）
+        description:
+          type: string
+          description: frontmatter description
+        file_count:
+          type: integer
+          format: int64
+          description: zip 中有效文件数
+          minimum: 0
+        name:
+          type: string
+          description: frontmatter 解析出的 name（已做合法性校验）
+        trust_level:
+          type: string
+          description: 前端二次编辑的信任级默认值（tenant 来源，固定 "medium"）
+        version:
+          type: string
+          description: frontmatter metadata.version（缺省 "0.0.0"）
+        visibility:
+          type: string
+          description: 前端二次编辑的可见性默认值（固定 "tenant"）
     SkillSource:
       type: string
       description: skill 来源（决定供给路径与默认信任级）
@@ -3984,6 +4165,45 @@ components:
       - high
       - medium
       - low
+    SkillUpdateRequest:
+      type: object
+      description: 更新 skill 请求体（PUT /skill/{id}，字段缺省则不更新）
+      properties:
+        allowed_tools:
+          type:
+          - array
+          - 'null'
+          items:
+            type: string
+        author:
+          type:
+          - string
+          - 'null'
+        base_dir:
+          type:
+          - string
+          - 'null'
+          description: 技能目录绝对路径（可选，须来自 preview 返回的 base_dir；传入时以此为准，改名时清除旧目录）
+        description:
+          type:
+          - string
+          - 'null'
+        name:
+          type:
+          - string
+          - 'null'
+        trust_level:
+          type:
+          - string
+          - 'null'
+        version:
+          type:
+          - string
+          - 'null'
+        visibility:
+          type:
+          - string
+          - 'null'
     SnowflakeId:
       type: string
       description: 雪花 ID，十进制字符串（JS 无法精确表示 19 位整数，见 ADR-015）

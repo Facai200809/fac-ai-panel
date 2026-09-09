@@ -7,11 +7,12 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   Button,
-  Descriptions,
+  Col,
   Divider,
   Form,
   Modal,
   Pagination,
+  Row,
   Select,
   Space,
   Table,
@@ -19,7 +20,7 @@ import {
   Toast,
   Typography,
 } from '@douyinfe/semi-ui';
-import { IconGridView, IconListView, IconPlus } from '@douyinfe/semi-icons';
+import { IconChevronRight, IconDelete, IconGridView, IconListView, IconPlus } from '@douyinfe/semi-icons';
 import styles from './index.module.less';
 import type {
   AgentApiDTO,
@@ -35,8 +36,8 @@ import { mcpService } from '@/services/mcp';
 import { skillService } from '@/services/skill';
 import type { ModelSelectOption } from '@/schemas/model';
 import { FEmpty } from '@/components/f-empty';
-import { FModalForm } from '@/components/f-modal-form';
 import FCard from '@/components/f-card';
+import { FSidesheetForm } from '@/components/f-sidesheet-form';
 
 const PER_PAGE = 10;
 /** 绑定候选拉取量：绑定选择弹窗一次性取首页大页，满足多数场景（对齐「取首页分页」约定） */
@@ -164,6 +165,7 @@ const AgentPage: React.FC = () => {
 
   const openEdit = (record: AgentApiDTO) => {
     setEditor({ visible: true, record });
+    handleViewDetail(record);
     setFormKey((k) => k + 1);
   };
 
@@ -236,6 +238,7 @@ const AgentPage: React.FC = () => {
           try {
             await agentService.remove(record.id);
             Toast.success('已删除');
+            setEditor({ visible: false, record: null });
             await loadList();
           } catch (err) {
             Toast.error(err instanceof Error ? err.message : '删除失败');
@@ -272,10 +275,10 @@ const AgentPage: React.FC = () => {
 
   /** 绑定确认：对选中项逐个调用绑定动作，成功后刷新详情 */
   const confirmBind = useCallback(async () => {
-    if (!detail || bindModal.selectedIds.length === 0) return;
+    if (!editor.record || bindModal.selectedIds.length === 0) return;
     setBindModal((m) => ({ ...m, loading: true }));
     try {
-      const { id } = detail;
+      const { id } = editor.record;
       for (const sid of bindModal.selectedIds) {
         if (bindModal.kind === 'mcp') {
           await agentService.bindMcp(id, sid);
@@ -325,44 +328,28 @@ const AgentPage: React.FC = () => {
       : !detail?.skills.some((b) => b.id === c.id),
   );
 
-
-
   const gridContent = () => (
     <div className={styles.gridContainer}>
       {items.map((item) => (
-        <FCard
-          key={item.id}
-          title={item.name}
-          headerExtraContent={<Tag color={item.enabled ? 'green' : 'grey'}>{item.enabled ? '启用' : '停用'}</Tag>}
-        >
-          <div className={styles.gridCardContent}>
-            <div className={styles.gridCardDesc}>{item.description}</div>
-            <Tag color="purple">{modelLabelOf(item.model_id, modelOptions)}</Tag>
-            <Space >
-              <Tag color="blue">轮次 {item.max_turns}</Tag>
+        <div onClick={() => openEdit(item)} >
+          <FCard
+            style={{ cursor: 'pointer' }}
+            key={item.id}
+            title={item.name}
+            headerExtraContent={<Tag color={item.enabled ? 'green' : 'grey'}>{item.enabled ? '启用' : '停用'}</Tag>}
+          >
+            <div className={styles.gridCardContent} onClick={() => openEdit(item)}>
+              <div className={styles.gridCardDesc}>{item.description}</div>
 
-              <Tag color="orange">上限 ${item.max_cost_usd}</Tag>
-            </Space>
-          </div>
-          <div className={styles.gridCardFooter}>
-            <Space>
-              <Button size="small" theme="borderless" onClick={() => handleViewDetail(item)}>
-                查看详情
-              </Button>
-              <Button size="small" theme="borderless" onClick={() => openEdit(item)}>
-                编辑
-              </Button>
-              <Button
-                size="small"
-                type="danger"
-                theme="borderless"
-                onClick={() => handleDelete(item)}
-              >
-                删除
-              </Button>
-            </Space>
-          </div>
-        </FCard>
+              <Space style={{ justifyContent: 'flex-end' }}>
+                <Tag color="blue">轮次 {item.max_turns}</Tag>
+
+                <Tag color="orange">上限 ${item.max_cost_usd}</Tag>
+              </Space>
+              <Tag color="purple">{modelLabelOf(item.model_id, modelOptions)}</Tag>
+            </div>
+          </FCard>
+        </div>
       ))}
     </div>
   );
@@ -384,25 +371,7 @@ const AgentPage: React.FC = () => {
       {
         title: '操作',
         dataIndex: 'op',
-        width: 220,
-        render: (_text: string, record: AgentApiDTO) => (
-          <Space>
-            <Button size="small" theme="borderless" onClick={() => handleViewDetail(record)}>
-              查看详情
-            </Button>
-            <Button size="small" theme="borderless" onClick={() => openEdit(record)}>
-              编辑
-            </Button>
-            <Button
-              size="small"
-              type="danger"
-              theme="borderless"
-              onClick={() => handleDelete(record)}
-            >
-              删除
-            </Button>
-          </Space>
-        ),
+        render: (_text: string, record: AgentApiDTO) => <Button size="small" theme="borderless" icon={<IconChevronRight />} onClick={() => openEdit(record)} />,
       },
     ];
 
@@ -419,22 +388,12 @@ const AgentPage: React.FC = () => {
     );
   };
 
+
   /** 绑定区块：已绑定列表 + 绑定/解绑入口（kind 区分 mcp/skill） */
   const bindSection = (kind: 'mcp' | 'skill') => {
-    const typeText = kind === 'mcp' ? 'MCP' : 'Skill';
     const list: BoundView[] = kind === 'mcp' ? detail?.mcps ?? [] : detail?.skills ?? [];
     return (
       <div className={styles.bindSection}>
-        <div className={styles.bindSectionHeader}>
-          <Typography.Text strong>已绑定 {typeText}</Typography.Text>
-          <Button
-            size="small"
-            icon={<IconPlus size="small" />}
-            onClick={() => openBindModal(kind)}
-          >
-            绑定
-          </Button>
-        </div>
         {list.length === 0 ? (
           <Typography.Text type="tertiary" className={styles.bindEmpty}>
             暂无绑定
@@ -442,22 +401,33 @@ const AgentPage: React.FC = () => {
         ) : (
           list.map((b) => (
             <div key={b.id} className={styles.bindRow}>
-              <span className={styles.bindRowName}>{b.name}</span>
-              {kind === 'mcp' && b.endpoint && (
-                <span className={styles.bindRowMeta}>{b.endpoint}</span>
-              )}
-              <Tag color={b.enabled ? 'green' : 'grey'}>{b.enabled ? '启用' : '停用'}</Tag>
+              <Space spacing="loose">
+                <div>
+                  <Typography.Title heading={6}>{b.name}</Typography.Title>
+                  {kind === 'mcp' && b.endpoint && (
+                    <Typography.Text type="tertiary">{b.endpoint}</Typography.Text>
+                  )}
+                </div>
+                <Divider layout="vertical" />
+                <Tag color={b.enabled ? 'green' : 'grey'}>{b.enabled ? '启用' : '停用'}</Tag>
+              </Space>
+
+
               <Button
                 size="small"
                 type="danger"
                 theme="borderless"
+                icon={<IconDelete />}
                 onClick={() => handleUnbind(kind, b)}
-              >
-                解绑
-              </Button>
+              />
             </div>
           ))
         )}
+        <Button
+          style={{ width: '100%' }}
+          icon={<IconPlus />}
+          onClick={() => openBindModal(kind)}
+        />
       </div>
     );
   };
@@ -509,51 +479,80 @@ const AgentPage: React.FC = () => {
       </div>
 
       {/* 新增/编辑共用 Modal+Form：name/model/description/system_prompt 必填；编辑态追加 enabled Switch */}
-      <FModalForm<AgentFormValues>
+      <FSidesheetForm<AgentFormValues>
         key={formKey}
-        modalProps={{
+        submitting={submitting}
+        sideSheetProps={{
           title: editor.record ? `编辑 Agent - ${editor.record.name}` : '新增 Agent',
           visible: editor.visible,
           onCancel: () => setEditor({ visible: false, record: null }),
-          confirmLoading: submitting,
           maskClosable: false,
-          width: 520,
         }}
         formProps={{
           onSubmit: (v) => void handleSubmit(v),
           initValues: editor.record ? formFromRecord(editor.record) : emptyForm(),
           children: (
             <>
-              <Form.Input
-                field="name"
-                label="名称"
-                rules={[{ required: true, message: '请输入名称' }]}
-                showClear
-              />
-              {/* 模型选择：对接 /models 精简列表，按 provider 分组（对齐会话模型选择）；value=model_id，未命中回退显示 ID */}
-              <Form.Select
-                field="model_id"
-                label="模型"
-                rules={[{ required: true, message: '请选择模型' }]}
-                placeholder="选择模型"
-                style={{ width: '100%' }}
-              >
-                {groupedModelOptions(modelOptions).map(([groupName, groupOptions]) => (
-                  <Select.OptGroup key={groupName} label={groupName}>
-                    {groupOptions.map((o) => (
-                      <Select.Option key={o.value} value={o.value}>
-                        {o.label}
-                      </Select.Option>
+              <Divider style={{ margin: '12px 0' }}>基本信息</Divider>
+              <Row gutter={12}>
+                <Col span={12}>
+                  <Form.Input
+                    field="name"
+                    label="名称"
+                    rules={[{ required: true, message: '请输入名称' }]}
+                    showClear
+                  />
+                </Col>
+                <Col span={12}>
+                  {/* 模型选择：对接 /models 精简列表，按 provider 分组（对齐会话模型选择）；value=model_id，未命中回退显示 ID */}
+                  <Form.Select
+                    field="model_id"
+                    label="模型"
+                    rules={[{ required: true, message: '请选择模型' }]}
+                    placeholder="选择模型"
+                    style={{ width: '100%' }}
+                  >
+                    {groupedModelOptions(modelOptions).map(([groupName, groupOptions]) => (
+                      <Select.OptGroup key={groupName} label={groupName}>
+                        {groupOptions.map((o) => (
+                          <Select.Option key={o.value} value={o.value}>
+                            {o.label}
+                          </Select.Option>
+                        ))}
+                      </Select.OptGroup>
                     ))}
-                  </Select.OptGroup>
-                ))}
-              </Form.Select>
-              <Form.Input
-                field="description"
-                label="描述"
-                rules={[{ required: true, message: '请输入描述' }]}
-                showClear
-              />
+                  </Form.Select>
+                </Col>
+              </Row>
+
+              <Row gutter={12}>
+                <Col span={12}>
+                  <Form.Input
+                    field="description"
+                    label="描述"
+                    rules={[{ required: true, message: '请输入描述' }]}
+                    showClear
+                  />
+                </Col>
+                <Col span={12}>
+                  {editor.record && (
+                    <Form.Select
+                      style={{ width: '100%' }}
+                      optionList={[{ label: '启用', value: true }, { label: '停用', value: false }]}
+                      field="enabled"
+                      label="启用"
+                    />
+                  )}
+                </Col>
+              </Row>
+              <Row gutter={12}>
+                <Col span={12}>
+                  <Form.InputNumber style={{ width: '100%' }} field="max_turns" label="轮次上限 (0=无限制)" min={0} />
+                </Col>
+                <Col span={12}>
+                  <Form.InputNumber style={{ width: '100%' }} field="max_cost_usd" label="成本上限 (USD, 0=无限制)" min={0} />
+                </Col>
+              </Row>
               <Form.TextArea
                 field="system_prompt"
                 label="System Prompt"
@@ -561,58 +560,27 @@ const AgentPage: React.FC = () => {
                 placeholder="指导主体段，会注入完整 system_prompt 最末段"
                 autosize={{ minRows: 3, maxRows: 6 }}
               />
-              <Form.InputNumber field="max_turns" label="轮次上限 (0=无限制)" min={0} />
-              <Form.InputNumber field="max_cost_usd" label="成本上限 (USD, 0=无限制)" min={0} />
-              {editor.record && (
-                <Form.Switch field="enabled" label="启用" extraText="Agent 启停的唯一入口，提交后经更新接口生效" />
-              )}
+              <Divider style={{ margin: '16px 0' }}>「SKILLs-技能」绑定</Divider>
+              {bindSection('skill')}
+              <Divider style={{ margin: '16px 0' }}>「MCPs-拓展工具」绑定</Divider>
+              {bindSection('mcp')}
             </>
           ),
         }}
+        onDelete={() => editor.record && void handleDelete(editor.record)}
+        hasDelete={!!editor.record}
       />
-
-      {/* 详情 Modal：Descriptions 全字段 + mcp/skill 装配绑定/解绑（绑定集经 getById 刷新） */}
-      <Modal
-        title={detail ? `Agent 详情 - ${detail.name}` : 'Agent 详情'}
-        visible={!!detail}
-        onCancel={() => setDetail(null)}
-        footer={null}
-        maskClosable
-        width={680}
-      >
-        {detail && (
-          <>
-            <Descriptions
-              row
-              size="small"
-              data={[
-                { key: '名称', value: detail.name },
-                { key: '模型', value: modelLabelOf(detail.model_id, modelOptions) },
-                { key: '状态', value: detail.enabled ? '启用' : '停用' },
-                { key: '轮次上限', value: detail.max_turns },
-                { key: '成本上限(USD)', value: detail.max_cost_usd },
-                { key: '租户 ID', value: detail.tenant_id },
-                { key: 'Owner 用户 ID', value: detail.owner_user_id },
-                { key: 'System Prompt', value: detail.system_prompt },
-                { key: '描述', value: detail.description || '-' },
-              ]}
-            />
-            <Divider margin="12px">绑定配置</Divider>
-            {bindSection('mcp')}
-            <Divider margin="12px" />
-            {bindSection('skill')}
-          </>
-        )}
-      </Modal>
 
       {/* 绑定选择 Modal：候选 Table 多选，确认后逐个绑定 */}
       <Modal
-        title={`绑定 ${bindModal.kind === 'mcp' ? 'MCP server' : 'Skill'} - ${detail?.name ?? ''}`}
+        title={`绑定 ${bindModal.kind === 'mcp' ? 'MCP server' : 'Skill'} - ${editor.record?.name ?? ''}`}
         visible={bindModal.visible}
         onCancel={() => setBindModal((m) => ({ ...m, visible: false }))}
-        footer={null}
         maskClosable={false}
-        width={560}
+        width={'50%'}
+        onOk={() => void confirmBind()}
+        okButtonProps={{ disabled: bindModal.selectedIds.length === 0 }}
+        okText='绑定'
       >
         <Table
           rowKey="id"
@@ -650,23 +618,6 @@ const AgentPage: React.FC = () => {
           }
           pagination={false}
         />
-        <div style={{ textAlign: 'right', marginTop: 16 }}>
-          <Button
-            theme="borderless"
-            onClick={() => setBindModal((m) => ({ ...m, visible: false }))}
-          >
-            取消
-          </Button>
-          <Button
-            theme="solid"
-            loading={bindModal.loading}
-            disabled={bindModal.selectedIds.length === 0}
-            onClick={() => void confirmBind()}
-            style={{ marginLeft: 8 }}
-          >
-            确定绑定
-          </Button>
-        </div>
       </Modal>
     </div>
   );

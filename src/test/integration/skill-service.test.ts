@@ -6,8 +6,9 @@ vi.mock('@/apis/skill', () => ({
     list: vi.fn(),
     getById: vi.fn(),
     remove: vi.fn(),
-    upload: vi.fn(),
-    getImportStatus: vi.fn(),
+    preview: vi.fn(),
+    create: vi.fn(),
+    update: vi.fn(),
     setEnabled: vi.fn(),
     setVisibility: vi.fn(),
   },
@@ -24,7 +25,7 @@ function makeSkillDto(id = '1'): SkillApiDTO {
     name: '内部知识库',
     description: null,
     source: 'file:///skills/kb',
-    trust: 'trusted',
+    trust: 'low',
     enabled: true,
     version: '1.0.0',
     author: 'fac-ai',
@@ -62,22 +63,40 @@ describe('skillService', () => {
     expect(skillApi.remove).toHaveBeenCalledWith('9');
   });
 
-  it('upload 应透传 skillApi.upload(zip, description) 并返回受理响应', async () => {
-    const zip = new File([], 'kb.zip', { type: 'application/zip' });
-    const res = { job_id: '1700000000000000001', status: 'accepted' as const };
-    vi.mocked(skillApi.upload).mockResolvedValue(res);
+  it('preview 应透传 skillApi.preview(file) 并返回解析结果', async () => {
+    const file = new File([], 'kb.zip', { type: 'application/zip' });
+    const res = {
+      name: 'kb',
+      description: 'desc',
+      version: '1.0.0',
+      author: 'fac-ai',
+      trust_level: 'medium' as const,
+      visibility: 'tenant' as const,
+      file_count: 3,
+    };
+    vi.mocked(skillApi.preview).mockResolvedValue(res);
 
-    await expect(skillService.upload(zip, 'desc')).resolves.toEqual(res);
-    expect(skillApi.upload).toHaveBeenCalledWith(zip, 'desc');
+    await expect(skillService.preview(file)).resolves.toEqual(res);
+    expect(skillApi.preview).toHaveBeenCalledWith(file);
   });
 
-  it('getImportStatus 应透传 skillApi.getImportStatus(job_id)', async () => {
-    const res = { job_id: '1700000000000000001', status: 'completed' as const, file_count: 3 };
-    vi.mocked(skillApi.getImportStatus).mockResolvedValue(res);
+  it('create 应透传 skillApi.create(body)', async () => {
+    vi.mocked(skillApi.create).mockResolvedValue(makeSkillDto('1'));
 
-    await skillService.getImportStatus('1700000000000000001');
+    await skillService.create({ name: 'kb', description: 'desc' });
 
-    expect(skillApi.getImportStatus).toHaveBeenCalledWith('1700000000000000001');
+    expect(skillApi.create).toHaveBeenCalledWith({ name: 'kb', description: 'desc' });
+  });
+
+  it('update 应透传 skillApi.update(id, body)', async () => {
+    vi.mocked(skillApi.update).mockResolvedValue(makeSkillDto('1'));
+
+    await skillService.update('1', { description: 'new', trust_level: 'high' });
+
+    expect(skillApi.update).toHaveBeenCalledWith('1', {
+      description: 'new',
+      trust_level: 'high',
+    });
   });
 
   it('setEnabled 应透传 skillApi.setEnabled(id, enabled)', async () => {

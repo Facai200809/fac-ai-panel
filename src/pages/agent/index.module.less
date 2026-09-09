@@ -10,7 +10,6 @@
     display: flex;
     flex-direction: column;
     gap: 8px;
-    margin-bottom: 16px
 }
 
 .header {
@@ -115,7 +114,9 @@
 .bind-section {
     display: flex;
     flex-direction: column;
-    gap: var(--spacing-small);
+    gap: var(--spacing-medium);
+    // background-color: var(--semi-color-fill-0);
+    // padding: var(--spacing-medium);
 }
 
 .bind-section-header {
@@ -132,6 +133,7 @@
 .bind-row {
     display: flex;
     align-items: center;
+    justify-content: space-between;
     gap: var(--spacing-small);
     padding: 6px 8px;
     border-radius: 4px;
@@ -154,4 +156,52 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     flex: 1;
+}
+
+/* ── 详情 SideSheet 内部：纵向卡片流 ── */
+.detail-body {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-medium);
+}
+
+.overview-card,
+.desc-card {
+    .f-card();
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-small);
+    padding: var(--spacing-medium);
+}
+
+.block-title {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--semi-color-text-0);
+    margin-bottom: 2px;
+}
+
+.overview-tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--spacing-small);
+    margin-bottom: 8px;
+}
+
+.desc-text {
+    font-size: 13px;
+    color: var(--semi-color-text-1);
+    line-height: 1.7;
+}
+
+.code-block {
+    margin: 0;
+    padding: var(--spacing-medium);
+    border-radius: 6px;
+    background: var(--semi-color-fill-0);
+    font-size: 12px;
+    line-height: 1.7;
+    color: var(--semi-color-text-1);
+    white-space: pre-wrap;
+    word-break: break-word;
 }
