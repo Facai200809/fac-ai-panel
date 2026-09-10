@@ -24,6 +24,7 @@ import type { McpApiDTO, CreateMcpRequest } from '@/schemas/mcp';
 import { mcpService } from '@/services/mcp';
 import { FSidesheetForm } from '@/components/f-sidesheet-form';
 import FCard from '@/components/f-card';
+import type { optionRenderProps } from '@douyinfe/semi-ui/lib/es/select';
 
 const PER_PAGE = 10;
 
@@ -266,6 +267,18 @@ const McpPage: React.FC = () => {
 
   }
 
+  const renderOptionItem = (renderProps: optionRenderProps) => {
+    const { label, desc, onClick, onMouseEnter } = renderProps;
+    return (
+      <div style={{ padding: 16, width: "100%", cursor: 'pointer' }} className={styles.customOptionBox} onClick={e => onClick && onClick(e)} onMouseEnter={e => onMouseEnter && onMouseEnter(e)}>
+        <Space vertical align='start'>
+          <Typography.Text strong>{label}</Typography.Text>
+          <Typography.Text type="tertiary">{desc}</Typography.Text>
+        </Space>
+      </div>
+    )
+  }
+
   return (
     <div className={styles.container}>
 
@@ -322,7 +335,7 @@ const McpPage: React.FC = () => {
           onSubmit: (v) => void handleCreate(v),
           children: (
             <>
-              <Divider style={{ margin: '12px 0' }}>连接配置</Divider>
+              <Divider>基础配置</Divider>
               <Row gutter={12}>
                 <Col span={12}>
                   <Form.Input
@@ -333,30 +346,59 @@ const McpPage: React.FC = () => {
                   />
                 </Col>
                 <Col span={12}>
-                  <Form.Input
-                    field="endpoint"
-                    label="端点"
-                    rules={[{ required: true, message: '请输入端点' }]}
-                    showClear
-                    placeholder="http(s) 或 stdio 端点"
+                  <Form.Select
+                    field="transport"
+                    label="传输协议"
+                    optionList={[
+                      { label: '自动检测', value: 'auto', desc: '运行时自检测，兼容存量未知值' },
+                      { label: 'Streamable HTTP', value: 'streamable_http', desc: 'POST 驱动，强制，不探测' },
+                      { label: 'Legacy SSE', value: 'sse', desc: 'GET 事件流 + POST 消息端点，强制，不探测' },
+                    ]}
+                    renderOptionItem={renderOptionItem}
+                    style={{ width: '100%' }}
+                    rules={[{ required: true, message: '请选择传输协议' }]}
                   />
+
                 </Col>
               </Row>
+
+              <Form.Input
+                field="endpoint"
+                label="端点"
+                rules={[{ required: true, message: '请输入端点' }]}
+                showClear
+                placeholder="http(s) 端点"
+                extraText="提交后连接测试通过即注册成功"
+              />
+
+              <Form.TextArea field="description" label="描述" showClear/>
+
               <Divider style={{ margin: '12px 0' }}>认证信息</Divider>
               <Row gutter={12}>
                 <Col span={12}>
-                  <Form.Input field="auth_type" label="认证类型" showClear placeholder="如 bearer / api_key" />
+                  <Form.Select
+                    field="auth_type"
+                    label="认证类型"
+                    optionList={[
+                      { label: '无认证', value: 'none', desc: '无需认证' },
+                      { label: 'Bearer token', value: 'bearer', desc: 'Authorization: Bearer <secret>' },
+                      { label: 'API key', value: 'api_key', desc: 'Authorization: ApiKey <secret>' },
+                    ]}
+                    renderOptionItem={renderOptionItem}
+                    style={{ width: '100%' }}
+                    rules={[{ required: true, message: '请选择传输协议' }]}
+                  />
                 </Col>
                 <Col span={12}>
                   <Form.Input
                     field="auth_secret"
                     label="认证密钥"
+                    showClear
                     mode="password"
                     placeholder="仅提交时使用，不回读"
                   />
                 </Col>
               </Row>
-              <Form.Input field="description" label="描述" showClear extraText="提交后连接测试通过即注册成功" />
             </>
           ),
         }}

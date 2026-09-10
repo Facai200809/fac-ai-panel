@@ -5,6 +5,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   Button,
+  Divider,
   Empty,
   Form,
   Modal,
@@ -251,124 +252,124 @@ const ModelManagePage: React.FC = () => {
 
   return (
     <div className={styles.container}>
-      <div className={styles.header}>
-        <Typography.Title heading={5}>模型管理</Typography.Title>
-        <Button
-          size="small"
-          icon={<IconPlus size="small" />}
-          onClick={() => openModelEditor(null)}
-        >
-          新增模型
-        </Button>
-      </div>
 
-      <div className={styles.body}>
-        {/* 左栏：Provider 列表（约 40%） */}
-        <FCard
-          className={styles.providerPane}
-          title="模型提供方"
-          headerExtraContent={<Button size="small" icon={<IconPlus size="small" />} onClick={() => openProviderEditor(null)}>
-            新增
-          </Button>}
-        >
-          <div className={styles.providerList}>
-            {provLoading ? (
-              <div style={{ textAlign: 'center', padding: 16 }}>
-                <Spin />
-              </div>
-            ) : providers.length === 0 ? (
-              <Empty description="暂无提供方，点击上方新增" />
-            ) : (
-              providers.map((p) => (
-                <div
-                  key={p.id}
-                  className={`${styles.providerItem} ${p.id === selectedProviderId ? styles.providerItemActive : ''}`}
-                  onClick={() => setSelectedProviderId(p.id)}
-                >
-                  <div className={styles.providerItemMain}>
-                    <div className={styles.providerItemName}>{p.name}</div>
-                    <div className={styles.providerItemMeta}>{p.provider} · {p.base_url}</div>
-                  </div>
-                  <Space wrap={false}>
-                    <Button
-                      size="small"
-                      theme="borderless"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        openProviderEditor(p);
-                      }}
-                    >
-                      编辑
-                    </Button>
-                    <Button
-                      size="small"
-                      type="danger"
-                      theme="borderless"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleProviderDelete(p);
-                      }}
-                    >
-                      删除
-                    </Button>
-                  </Space>
+      {/* 左栏：Provider 列表（约 40%） */}
+      <FCard
+        className={styles.providerPane}
+        title="模型提供方"
+        headerExtraContent={<Button size="small" icon={<IconPlus size="small" />} onClick={() => openProviderEditor(null)}>
+          新增
+        </Button>}
+      >
+        <div className={styles.providerList}>
+          {provLoading ? (
+            <div style={{ textAlign: 'center', padding: 16 }}>
+              <Spin />
+            </div>
+          ) : providers.length === 0 ? (
+            <Empty description="暂无提供方，点击上方新增" />
+          ) : (
+            providers.map((p) => (
+              <div
+                key={p.id}
+                className={`${styles.providerItem} ${p.id === selectedProviderId ? styles.providerItemActive : ''}`}
+                onClick={() => setSelectedProviderId(p.id)}
+              >
+                <div className={styles.providerItemMain}>
+                  <div className={styles.providerItemName}>{p.name}</div>
+                  <div className={styles.providerItemMeta}>{p.provider} · {p.base_url}</div>
                 </div>
-              ))
-            )}
-          </div>
-        </FCard>
+                <Space wrap={false}>
+                  <Button
+                    size="small"
+                    theme="borderless"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      openProviderEditor(p);
+                    }}
+                  >
+                    编辑
+                  </Button>
+                  <Button
+                    size="small"
+                    type="danger"
+                    theme="borderless"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleProviderDelete(p);
+                    }}
+                  >
+                    删除
+                  </Button>
+                </Space>
+              </div>
+            ))
+          )}
+        </div>
+      </FCard>
 
-        {/* 右栏：Model 网格卡片（约 60%），展示当前选中 Provider 下的模型 */}
-        <div className={styles.modelPane}>
-          <div className={styles.modelPaneHeader}>
-            <Typography.Text strong>
-              {selectedProvider ? `${selectedProvider.name} - 模型列表` : '模型'}
-            </Typography.Text>
+      {/* 右栏：Model 网格卡片（约 60%），展示当前选中 Provider 下的模型 */}
+      <div className={styles.modelPane}>
+        <div className={styles.modelPaneHeader}>
+          <Typography.Text strong>
+            {selectedProvider ? `${selectedProvider.name} - 模型列表` : '模型'}
+          </Typography.Text>
+          <Space>
+
             <Typography.Text type="tertiary" size="small">
               {models.length} 个
             </Typography.Text>
-          </div>
-          <div className={styles.gridContainer}>
-            {modelLoading ? (
-              <div style={{ textAlign: 'center', padding: 16 }}>
-                <Spin />
-              </div>
-            ) : !selectedProvider ? (
-              <div style={{ gridColumn: '1 / -1' }}>
-                <Empty description="请先新增或选中一个提供方" />
-              </div>
-            ) : models.length === 0 ? (
-              <div style={{ gridColumn: '1 / -1' }}>
-                <Empty description="该提供方下暂无模型，点击右上角新增模型" />
-              </div>
-            ) : (
-              models.map((m) => (
-                <FCard
-                  key={m.id}
-                  title={m.model_name}
-                  bodyStyle={{padding: 8}}
-                  headerExtraContent={m.is_default && <Tag color="blue">默认</Tag>}
+            <Divider layout='vertical' />
+            <Button
+              size="small"
+              icon={<IconPlus size="small" />}
+              onClick={() => openModelEditor(null)}
+            >
+              新增模型
+            </Button>
+          </Space>
+        </div>
+        <div className={styles.gridContainer}>
+          {modelLoading ? (
+            <div style={{ textAlign: 'center', padding: 16 }}>
+              <Spin />
+            </div>
+          ) : !selectedProvider ? (
+            <div style={{ gridColumn: '1 / -1' }}>
+              <Empty description="请先新增或选中一个提供方" />
+            </div>
+          ) : models.length === 0 ? (
+            <div style={{ gridColumn: '1 / -1' }}>
+              <Empty description="该提供方下暂无模型，点击右上角新增模型" />
+            </div>
+          ) : (
+            models.map((m) => (
+              <FCard
+                key={m.id}
+                title={m.model_name}
+                bodyStyle={{ padding: 8 }}
+                headerExtraContent={m.is_default && <Tag color="blue">默认</Tag>}
 
-                >
-                  <Space style={{ width: '100%' }}>
-                    {
-                      !m.is_default && <Button block size="small" theme="solid" type='tertiary' onClick={() => void handleSetDefault(m)}>
-                        设为默认
-                      </Button>
-                    }
-                    <Button block size="small" theme="solid" onClick={() => openModelEditor(m)}>
-                      编辑
+              >
+                <Space style={{ width: '100%' }}>
+                  {
+                    !m.is_default && <Button block size="small" theme="solid" type='tertiary' onClick={() => void handleSetDefault(m)}>
+                      设为默认
                     </Button>
-                    <Button block size="small" theme='solid' type="danger" onClick={() => handleModelDelete(m)}>
-                      删除
-                    </Button>
-                  </Space>
-                </FCard>
-              ))
-            )}
-          </div>
+                  }
+                  <Button block size="small" theme="solid" onClick={() => openModelEditor(m)}>
+                    编辑
+                  </Button>
+                  <Button block size="small" theme='solid' type="danger" onClick={() => handleModelDelete(m)}>
+                    删除
+                  </Button>
+                </Space>
+              </FCard>
+            ))
+          )}
         </div>
       </div>
+
 
       {/* Provider 新增/编辑 Modal */}
       <FModalForm<ProviderFormValues>

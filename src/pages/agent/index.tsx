@@ -15,6 +15,7 @@ import {
   Row,
   Select,
   Space,
+  Switch,
   Table,
   Tag,
   Toast,
@@ -112,6 +113,8 @@ const AgentPage: React.FC = () => {
     record: null,
   });
   const [submitting, setSubmitting] = useState(false);
+  /** 编辑面板顶部启停 Switch 的请求 loading */
+  const [enabledLoading, setEnabledLoading] = useState(false);
   const [detail, setDetail] = useState<DetailView | null>(null); // 详情弹窗（含绑定展示项）
   const [mcpCandidates, setMcpCandidates] = useState<McpApiDTO[]>([]); // 绑定候选：可绑定 MCP
   const [skillCandidates, setSkillCandidates] = useState<SkillApiDTO[]>([]); // 绑定候选：可绑定 Skill
@@ -206,6 +209,27 @@ const AgentPage: React.FC = () => {
       setSubmitting(false);
     }
   };
+
+  /** 编辑面板顶部启停 Switch：无独立启停接口，走 PUT /agent/{id} 仅传 enabled（enabled 为唯一启停入口） */
+  const handleToggleEnabled = useCallback(
+    async (next: boolean) => {
+      if (!editor.record) return;
+      setEnabledLoading(true);
+      try {
+        const updated = await agentService.update(editor.record.id, { enabled: next });
+        setEditor((prev) =>
+          prev.record ? { ...prev, record: { ...prev.record, enabled: updated.enabled } } : prev,
+        );
+        setItems((prev) => prev.map((i) => (i.id === updated.id ? updated : i)));
+        Toast.success(next ? '已启用' : '已停用');
+      } catch (err) {
+        Toast.error(err instanceof Error ? err.message : '操作失败');
+      } finally {
+        setEnabledLoading(false);
+      }
+    },
+    [editor.record],
+  );
 
   /** 重新拉取当前详情（绑定/解绑后刷新绑定集） */
   const refreshDetail = useCallback(async () => {
@@ -401,17 +425,17 @@ const AgentPage: React.FC = () => {
         ) : (
           list.map((b) => (
             <div key={b.id} className={styles.bindRow}>
-              <Space spacing="loose">
-                <div>
-                  <Typography.Title heading={6}>{b.name}</Typography.Title>
-                  {kind === 'mcp' && b.endpoint && (
-                    <Typography.Text type="tertiary">{b.endpoint}</Typography.Text>
-                  )}
-                </div>
-                <Divider layout="vertical" />
-                <Tag color={b.enabled ? 'green' : 'grey'}>{b.enabled ? '启用' : '停用'}</Tag>
-              </Space>
 
+              <Space vertical align='start'>
+                <Space >
+                  <Typography.Title heading={6}>{b.name}</Typography.Title>
+                  <Divider layout="vertical" />
+                  <Tag color={b.enabled ? 'green' : 'grey'}>{b.enabled ? '启用' : '停用'}</Tag>
+                </Space>
+                {kind === 'mcp' && b.endpoint && (
+                  <Typography.Text type="tertiary">{b.endpoint}</Typography.Text>
+                )}
+              </Space>
 
               <Button
                 size="small"
@@ -483,7 +507,17 @@ const AgentPage: React.FC = () => {
         key={formKey}
         submitting={submitting}
         sideSheetProps={{
-          title: editor.record ? `编辑 Agent - ${editor.record.name}` : '新增 Agent',
+
+          title: editor.record ? <Space>
+            <p>编辑 Agent - {editor.record.name}</p>
+            <Divider layout="vertical" />
+            <Switch
+              size='small'
+              checked={editor.record.enabled}
+              loading={enabledLoading}
+              onChange={(checked) => void handleToggleEnabled(checked)}
+            />
+          </Space> : '新增 Agent',
           visible: editor.visible,
           onCancel: () => setEditor({ visible: false, record: null }),
           maskClosable: false,
@@ -524,25 +558,12 @@ const AgentPage: React.FC = () => {
                   </Form.Select>
                 </Col>
               </Row>
-
-              <Row gutter={12}>
-                <Col span={12}>
-                  <Form.Input
-                    field="description"
-                    label="描述"
-                    rules={[{ required: true, message: '请输入描述' }]}
-                    showClear
-                  />
-                </Col>
-                <Col span={12}>
-                  {editor.record && (
-                    <Form.Switch
-                      field="enabled"
-                      label="启用"
-                    />
-                  )}
-                </Col>
-              </Row>
+              <Form.TextArea
+                field="description"
+                label="描述"
+                rules={[{ required: true, message: '请输入描述' }]}
+                showClear
+              />
               <Row gutter={12}>
                 <Col span={12}>
                   <Form.InputNumber style={{ width: '100%' }} field="max_turns" label="轮次上限 (0=无限制)" min={0} />
@@ -558,10 +579,14 @@ const AgentPage: React.FC = () => {
                 placeholder="指导主体段，会注入完整 system_prompt 最末段"
                 autosize={{ minRows: 3, maxRows: 6 }}
               />
-              <Divider style={{ margin: '16px 0' }}>「SKILLs-技能」绑定</Divider>
-              {bindSection('skill')}
-              <Divider style={{ margin: '16px 0' }}>「MCPs-拓展工具」绑定</Divider>
-              {bindSection('mcp')}
+              {editor.record ? (
+                <>
+                  <Divider style={{ margin: '16px 0' }}>「SKILLs-技能」绑定</Divider>
+                  {bindSection('skill')}
+                  <Divider style={{ margin: '16px 0' }}>「MCPs-拓展工具」绑定</Divider>
+                  {bindSection('mcp')}
+                </>
+              ) : <Typography.Text strong>系统暂时无法支持新增时即绑定 skill 和 mcp ，请稍后点击Agent卡片绑定</Typography.Text>}
             </>
           ),
         }}
