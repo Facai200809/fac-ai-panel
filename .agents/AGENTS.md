@@ -13,15 +13,11 @@
 │   ├── coding-rule.md                     ← 编码规范（TypeScript + React + Semi-UI）
 │   ├── test-rule.md                       ← 测试规范（Vitest）
 │   └── domain-extra-rule.md               ← 领域专用红线（Semi-UI 设计体系）
-├── skills/                                ← facai-* 技能
-│   ├── facai-init/
-│   ├── facai-decision/
-│   ├── facai-plan/
-│   ├── facai-coding/
-│   ├── facai-contract/
-│   ├── facai-selfcheck/
-│   └── facai-review/
-└── templates/
+├── skills/                                ← facai-* 技能 + Semi-UI 指南
+│   ├── facai-init/  facai-decision/  facai-plan/  facai-coding/
+│   ├── facai-contract/  facai-selfcheck/  facai-review/
+│   └── semi-ui-skills/                    ← Semi-UI 指南（frontmatter name 为 semi-design-guide）
+└── templates/                             ← /facai-init 模板
 ```
 
 ## 规则
@@ -51,7 +47,7 @@ facai-review     语义审核（计划/代码独立审读）
 
 - `/facai-init`：项目初始化向导（已执行）
 - `/facai-decision`：维护 `decisions/` 决策存档（ADR 新建/修订 + 总纲索引同步）
-- `/facai-plan`：依据 `docs/design/` 下的设计文档，在 `docs/plans/` 生成分步骤实现计划
+- `/facai-plan`：依据需求描述与已有决策文档，在 `docs/plans/` 生成分步骤实现计划
 - `/facai-coding`：依据 `docs/plans/` 下的计划文档落地为可运行代码，完成后自动调用自检
 - `/facai-contract`：行为契约更新方法论——检查契约冲突，按用户最新语义解决
 - `/facai-selfcheck`：运行 `selfcheck.py` 对「新代码」执行自动化自检（config 驱动，契约缺失自动修补）
@@ -60,16 +56,19 @@ facai-review     语义审核（计划/代码独立审读）
 ## 关键约定
 
 - **语言**：TypeScript
-- **技术栈**：Vite + React 19 + Semi-UI + ag-ui + axios + less + Zustand
-- **构建命令**：`npx tsc -b`（类型检查）
-- **测试命令**：`npx vitest run`
+- **技术栈**：Vite 8 + React 19 + Semi-UI 2 + axios + less + Zustand。AG-UI 事件协议为**自实现**，不是 npm 依赖
+- **构建命令**：`npm run build`（= `tsc -b && vite build`）；仅类型检查用 `npx tsc -b`
+- **测试命令**：`npm test`（= `vitest run`）
 - **Lint 命令**：`npm run lint`
 - **源码根**：`src/`
 - **路径别名**：`@/` → `src/`（tsconfig + vite 已配置）
 - **架构全景**：`ARCHITECTURE.md`
-- **行为契约**：`spec/`（首次未配，按需补充）
-- **决策存档**：`decisions/`
+- **行为契约**：`spec/`（已就位 8 个领域：chat · f-ai-chat · auth · mcp · skill · agent · tenant · user，索引见 `spec/README.md`）
+- **决策存档**：`decisions/`（15 条 ADR，索引见 `decisions/README.md`）
 - **实现计划**：`docs/plans/`
+- **外部资料 / 原始需求**：`docs/external/`、`docs/origin-idea/`
+
+> 仓库根另有 `AGENTS.md`，是给各类 agent 工具自动注入的**精简索引**；本文件是其上游补充。
 
 ## 架构分层速查
 

@@ -14,7 +14,7 @@ description: 维护项目决策存档（decisions/ 目录，ADR 编号模式）�
 - 决策与理由、备选方案对比、后果 → 写进 `decisions/` ADR
 - 实现步骤与代码细节 → 归 `docs/plans/`（由 facai-plan / facai-coding 负责）
 - 历史方案调研 → 归 `docs/research/`
-- 历史方案决策正文 → 保留在 `docs/design/`，不迁移，只在索引中登记链接
+- 历史方案决策正文 → 归 `decisions/`，在 `decisions/README.md` 索引中登记链接
 
 ## 工作流程
 
@@ -78,7 +78,7 @@ description: 维护项目决策存档（decisions/ 目录，ADR 编号模式）�
 
 ## 注意事项
 
-- **不迁移历史文档**：`docs/design/` 既有方案决策正文保留原处，仅在索引「历史决策前身」表登记链接
+- **历史文档归属**：既有方案决策正文统一归入 `decisions/`，并在 `decisions/README.md` 索引中登记链接
 - **不替代实现流程**：本技能只负责建档与索引，不生成实现计划（那是 /facai-plan 的职责）；两者可衔接：先 /facai-decision 建档，再 /facai-plan 出实现计划
 - **触发即建档**：用户提出新决策 / 设计 / 改造时必须调用本技能，不得跳过存档直接进入实现
 - **领域规则联动**：若决策涉及领域专用红线（见 `domain-extra-rule.md`），同步更新该文件及其 config 检测项
