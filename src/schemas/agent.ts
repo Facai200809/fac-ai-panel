@@ -81,8 +81,18 @@ interface ToolCallStartedPayload {
 interface ToolCallEndPayload {
   toolCallId: string;
   toolCallName: string;
-  /** 工具入参（结构因工具而异） */
+  /** 工具入参（结构因工具而异）；由传输层归一化保证是对象 */
   toolCallArgs: Record<string, unknown>;
+}
+/**
+ * 工具入参增量（raw `TOOL_CALL_ARGS`）。
+ * delta 的分片边界由 LLM 输出流决定，单片不保证是完整 JSON，
+ * 消费方必须先累积再解析（见 use-ag-ui-chat 的兜底逻辑）。
+ */
+interface ToolCallArgsPayload {
+  toolCallId: string;
+  /** 增量 JSON 片段 */
+  delta: string;
 }
 interface ToolCallResultPayload {
   toolCallId: string;
@@ -114,6 +124,11 @@ interface AgentSubscriber {
   onReasoningMessageContentEvent?(p: ReasoningMessageContentPayload): void;
   onReasoningMessageEndEvent?(p: ReasoningMessageEndPayload): void;
   onToolCallStartedEvent?(p: ToolCallStartedPayload): void;
+  /**
+   * 工具入参增量：仅作 `TOOL_CALL_END` 未携带 args 时的兜底来源，非主路径。
+   * 主路径以 `TOOL_CALL_END.toolCallArgs` 为权威（ADR-016 决策 2）。
+   */
+  onToolCallArgsEvent?(p: ToolCallArgsPayload): void;
   onToolCallEndEvent?(p: ToolCallEndPayload): void;
   onToolCallResultEvent?(p: ToolCallResultPayload): void;
   onStepStartedEvent?(p: StepStartedPayload): void;
@@ -160,6 +175,7 @@ export type {
   ReasoningMessageContentPayload,
   ReasoningMessageEndPayload,
   ToolCallStartedPayload,
+  ToolCallArgsPayload,
   ToolCallEndPayload,
   ToolCallResultPayload,
   StepStartedPayload,

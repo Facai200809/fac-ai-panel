@@ -5,6 +5,8 @@
 // 支持半受控（initialMessages）与完全受控（controlledChats + onChatsChange）两种模式。
 // 防御机制（ADR-006 补充决策）：delta/END 一律先按 messageId 在 chats 中查找命中项，
 // 未命中（未收到过对应 START，多见于断线重连后孤儿增量）→ 静默丢弃，不报错不建脏数据。
+// 内容项顺序（ADR-017）：一律保持**插入序**（= 事件到达序），不按 type 重排。工具调用与思考过程
+// 据此自然穿插在正文文本之间；按 id 命中即原位替换（下标不动），未命中才追加到末尾。
 import { useState, useRef, useCallback, useEffect } from 'react';
 import type { AgentSubscriber, AgentMessage, RunAgentParameters } from '@/schemas/agent';
 import type { ChatAgentSurface } from '@/schemas/agent';
@@ -17,12 +19,11 @@ import {
   createAssistantPlaceholder,
   createUserMessage,
   buildTextContentItem,
-  appendToolCallToGroup,
-  withToolCallResultInGroup,
-  withAggregatedReasoningRounds,
+  upsertToolCall,
+  resolveToolCallArgs,
+  upsertReasoningRounds,
   withUpsertArtifact,
   withStatus,
-  withSortedContent,
   mergeSyncedChats,
   interruptToAskUserMessage,
   isAskUserInterrupt,
@@ -139,8 +140,10 @@ function useAgUiChat(params: UseAgUiChatParams): UseAgUiChatReturn {
   // text / reasoning 增量 buffer（messageId → 累计文本；CONTENT 给原始 delta，累积职责在此）
   const textBuffersRef = useRef<Map<string, string>>(new Map());
   const reasoningBuffersRef = useRef<Map<string, string>>(new Map());
-  // reasoning 块出现顺序（messageId 列表）：聚合时保证各轮按起始顺序渲染（count 轮数 = 长度）
+  // reasoning 块出现顺序（messageId 列表）：保证各轮独立思考项按起始顺序落位（不聚合、无 count，ADR-016）
   const reasoningOrderRef = useRef<string[]>([]);
+  // 工具入参 delta 缓冲（toolCallId → 累计 JSON 片段）：仅作 TOOL_CALL_END 未带 args 时的兜底
+  const toolArgsBuffersRef = useRef<Map<string, string>>(new Map());
 
   // 步骤列表（STEP_STARTED 推入，STEP_FINISHED 标记完成）
   const [steps, setSteps] = useState<StepRenderProps[]>([]);
@@ -194,6 +197,7 @@ function useAgUiChat(params: UseAgUiChatParams): UseAgUiChatReturn {
     textBuffersRef.current.clear();
     reasoningBuffersRef.current.clear();
     reasoningOrderRef.current = [];
+    toolArgsBuffersRef.current.clear();
   }, []);
 
   // ── AgentSubscriber 构建 ──
@@ -233,7 +237,7 @@ function useAgUiChat(params: UseAgUiChatParams): UseAgUiChatReturn {
               prev.map((m) => {
                 if (m.id !== msgId) return m;
                 const content = Array.isArray(m.content) ? m.content : [];
-                return withSortedContent({ ...m, content: [...content, ...askUserMsgs] });
+                return { ...m, content: [...content, ...askUserMsgs] };
               }),
             );
           }
@@ -268,7 +272,7 @@ function useAgUiChat(params: UseAgUiChatParams): UseAgUiChatReturn {
         updateChats((prev) =>
           prev.map((m) =>
             m.id === msgId
-              ? withSortedContent(replaceContentItemById(m, messageId, buildTextContentItem('', messageId)))
+              ? replaceContentItemById(m, messageId, buildTextContentItem('', messageId))
               : m,
           ),
         );
@@ -283,7 +287,7 @@ function useAgUiChat(params: UseAgUiChatParams): UseAgUiChatReturn {
         updateChats((prev) =>
           prev.map((m) =>
             m.id === holder.id
-              ? withSortedContent(replaceContentItemById(m, messageId, buildTextContentItem(next, messageId)))
+              ? replaceContentItemById(m, messageId, buildTextContentItem(next, messageId))
               : m,
           ),
         );
@@ -298,13 +302,13 @@ function useAgUiChat(params: UseAgUiChatParams): UseAgUiChatReturn {
         updateChats((prev) =>
           prev.map((m) =>
             m.id === holder.id
-              ? withSortedContent(replaceContentItemById(m, messageId, buildTextContentItem(final, messageId)))
+              ? replaceContentItemById(m, messageId, buildTextContentItem(final, messageId))
               : m,
           ),
         );
       },
 
-      // 思考 STARTED：登记本轮 buffer + 顺序；将消息内所有轮次聚合为单条思考项（标注 count）
+      // 思考 STARTED：登记本轮 buffer + 顺序；将各轮思考各自平铺为独立 reasoning 项
       onReasoningMessageStartedEvent({ messageId }) {
         ensureAssistantMessage();
         const msgId = assistantMessageIdRef.current;
@@ -313,21 +317,21 @@ function useAgUiChat(params: UseAgUiChatParams): UseAgUiChatReturn {
           reasoningBuffersRef.current.set(messageId, '');
           reasoningOrderRef.current.push(messageId);
         }
-        const rounds = reasoningOrderRef.current.map((id) => ({ text: reasoningBuffersRef.current.get(id) ?? '' }));
+        const rounds = reasoningOrderRef.current.map((id) => ({ id, text: reasoningBuffersRef.current.get(id) ?? '' }));
         updateChats((prev) =>
-          prev.map((m) => (m.id === msgId ? withAggregatedReasoningRounds(m, rounds) : m)),
+          prev.map((m) => (m.id === msgId ? upsertReasoningRounds(m, rounds) : m)),
         );
       },
 
-      // 思考 delta：累计到对应轮次 buffer，再整体重写聚合思考项
+      // 思考 delta：累计到对应轮次 buffer，再整体重写各轮独立思考项
       onReasoningMessageContentEvent({ messageId, delta }) {
         const msgId = assistantMessageIdRef.current;
         if (!msgId) return; // 无活跃回合 → 丢弃（含孤儿 REASONING_CONTENT）
         const next = (reasoningBuffersRef.current.get(messageId) ?? '') + delta;
         reasoningBuffersRef.current.set(messageId, next);
-        const rounds = reasoningOrderRef.current.map((id) => ({ text: reasoningBuffersRef.current.get(id) ?? '' }));
+        const rounds = reasoningOrderRef.current.map((id) => ({ id, text: reasoningBuffersRef.current.get(id) ?? '' }));
         updateChats((prev) =>
-          prev.map((m) => (m.id === msgId ? withAggregatedReasoningRounds(m, rounds) : m)),
+          prev.map((m) => (m.id === msgId ? upsertReasoningRounds(m, rounds) : m)),
         );
       },
 
@@ -336,11 +340,11 @@ function useAgUiChat(params: UseAgUiChatParams): UseAgUiChatReturn {
         const msgId = assistantMessageIdRef.current;
         if (!msgId) return;
         const final = reasoningMessageBuffer ?? reasoningBuffersRef.current.get(messageId) ?? '';
-        // 保留 buffer（勿 delete）：聚合项需持续引用该轮文本直到 run 终态清空
+        // 保留 buffer（勿 delete）：独立思考项需持续引用该轮文本直到 run 终态清空
         reasoningBuffersRef.current.set(messageId, final);
-        const rounds = reasoningOrderRef.current.map((id) => ({ text: reasoningBuffersRef.current.get(id) ?? '' }));
+        const rounds = reasoningOrderRef.current.map((id) => ({ id, text: reasoningBuffersRef.current.get(id) ?? '' }));
         updateChats((prev) =>
-          prev.map((m) => (m.id === msgId ? withAggregatedReasoningRounds(m, rounds) : m)),
+          prev.map((m) => (m.id === msgId ? upsertReasoningRounds(m, rounds) : m)),
         );
       },
 
@@ -352,55 +356,61 @@ function useAgUiChat(params: UseAgUiChatParams): UseAgUiChatReturn {
         updateChats((prev) =>
           prev.map((m) =>
             m.id === msgId
-              ? withSortedContent(
-                  appendToolCallToGroup(m, toolCallId, toolCallName ?? '', {}),
-                )
+              ? upsertToolCall(m, { id: toolCallId, type: 'tool_call', name: toolCallName ?? '', args: {} })
               : m,
           ),
         );
       },
 
-      // 工具调用结束：追加/原位更新到当前回合的 tool_call_group（appendToolCallToGroup 已按 toolCallId 幂等化）
+      // 工具入参增量：只累积进缓冲，不即时写入 chats。
+      // 半截 JSON 无法渲染，工具项的 args 统一在 TOOL_CALL_END 落一次（与 reasoning 逐片可渲染的语义不同）。
+      onToolCallArgsEvent({ toolCallId, delta }) {
+        toolArgsBuffersRef.current.set(
+          toolCallId,
+          (toolArgsBuffersRef.current.get(toolCallId) ?? '') + delta,
+        );
+      },
+
+      // 工具调用结束：追加/原位更新到当前回合为独立 tool_call 项（upsertToolCall 已按 toolCallId 幂等化）。
+      // args 取值走 resolveToolCallArgs：END 携带的完整值优先，缺失时回退 delta 缓冲（ADR-016 决策 2）。
       onToolCallEndEvent({ toolCallId, toolCallName, toolCallArgs }) {
         const msgId = assistantMessageIdRef.current;
         if (!msgId) return; // 无活跃回合 → 丢弃（含孤儿 TOOL_CALL_END）
+        const bufferedDelta = toolArgsBuffersRef.current.get(toolCallId);
+        toolArgsBuffersRef.current.delete(toolCallId); // 用完即清，避免跨 run 残留
+        const args = resolveToolCallArgs(toolCallArgs, bufferedDelta);
         updateChats((prev) =>
           prev.map((m) =>
             m.id === msgId
-              ? withSortedContent(appendToolCallToGroup(m, toolCallId, toolCallName, toolCallArgs))
+              ? upsertToolCall(m, { id: toolCallId, type: 'tool_call', name: toolCallName, args })
               : m,
           ),
         );
       },
 
-      // 工具结果：在 chats 中找含 toolCallId（tool_call / ask_user）的消息 → 无则静默丢弃。
-      // tool_call 嵌在 tool_call_group.children、ask_user 为顶层 item，需同时扫描两者。
+      // 工具结果：在 chats 中找含 toolCallId 的顶层内容项（tool_call / ask_user）→ 无则静默丢弃。
+      // 不再有 group.children 结构，工具项与 ask_user 均在消息 content 顶层。
       onToolCallResultEvent({ toolCallId, content, isError }) {
-        const holder = (chatsRef.current ?? []).find((m) => {
-          if (!Array.isArray(m.content)) return false;
-          return (m.content as SemiContentItem[]).some((item) => {
-            if (item?.id === toolCallId) return true; // 顶层（ask_user）
-            if (item?.type === 'tool_call_group' && 'children' in item) {
-              return (item as { children: Array<{ id: string }> }).children.some((c) => c.id === toolCallId);
-            }
-            return false;
-          });
-        });
+        const holder = (chatsRef.current ?? []).find((m) =>
+          Array.isArray(m.content) &&
+          (m.content as SemiContentItem[]).some((item) => item?.id === toolCallId),
+        );
         if (!holder) return;
         updateChats((prev) =>
           prev.map((m) => {
             if (m.id !== holder.id || !Array.isArray(m.content)) return m;
-            // tool_call_group：在 children 中匹配并回填 result + is_error
-            const updated = withToolCallResultInGroup(m, toolCallId, content, isError === true);
-            // ask_user（中断卡片，ADR-005 §1）：回填 result
-            const contentItems = updated.content as SemiContentItem[];
-            const nextContent = contentItems.map((item) => {
-              if (item.type === 'ask_user' && 'id' in item && item.id === toolCallId) {
+            // tool_call：回填 result + is_error；ask_user（中断卡片，ADR-005 §1）：回填 result
+            const contentItems = m.content.map((item) => {
+              if (item?.id !== toolCallId) return item;
+              if ((item as { type?: string }).type === 'tool_call') {
+                return { ...item, result: content, is_error: isError === true };
+              }
+              if (item.type === 'ask_user') {
                 return { ...item, result: content };
               }
               return item;
             });
-            return { ...updated, content: nextContent };
+            return { ...m, content: contentItems };
           }),
         );
       },
@@ -449,6 +459,7 @@ function useAgUiChat(params: UseAgUiChatParams): UseAgUiChatReturn {
       textBuffersRef.current.clear();
       reasoningBuffersRef.current.clear();
       reasoningOrderRef.current = [];
+      toolArgsBuffersRef.current.clear();
       const ci = conversationStatus === 'waiting' || conversationStatus === 'running';
       setGenerating(ci);
       setRunState(conversationStatus === 'waiting' ? 'waiting' : ci ? 'running' : 'idle');

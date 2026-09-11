@@ -101,7 +101,7 @@ describe('adaptMessages 跨 batch 匹配', () => {
     expect(askUserItem!.args?.options).toEqual(['A', 'B']);
   });
 
-  it('普通工具调用仍走 tool_call_group（不被误映射为 ask_user）', () => {
+  it('普通工具调用映射为 tool_call（不被误映射为 ask_user）', () => {
     const records: MessageRecord[] = [
       makeRecord(
         'a1',
@@ -133,10 +133,10 @@ describe('adaptMessages 跨 batch 匹配', () => {
 
     const result = adaptMessages(records);
     const items = result[0]!.content as AdaptedContentItem[];
-    const toolGroup = items.find((i) => i.type === 'tool_call_group');
-    expect(toolGroup).toBeDefined();
-    expect(toolGroup!.children![0].name).toBe('search');
-    expect(toolGroup!.children![0].result).toBe('result');
+    const toolItem = items.find((i) => i.type === 'tool_call');
+    expect(toolItem).toBeDefined();
+    expect(toolItem!.name).toBe('search');
+    expect(toolItem!.result).toBe('result');
   });
 
   it('ask_user 的 args 从 input 对象正确解析', () => {

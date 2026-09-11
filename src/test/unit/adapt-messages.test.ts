@@ -84,7 +84,7 @@ describe('adaptMessages', () => {
     expect(items[0].type).toBe('message');
   });
 
-  it('reasoning 块 → type=reasoning ContentItem（展示置顶）', () => {
+  it('reasoning 块 → type=reasoning ContentItem（保留原始顺序）', () => {
     const records = [
       makeRecord(
         'm1',
@@ -102,13 +102,13 @@ describe('adaptMessages', () => {
       content?: Array<{ type: string; text?: string }>;
       count?: number;
     }>;
-    // 不丢失 reasoning 块，且按展示顺序置顶
+    // 不丢失 reasoning 块，且保留原始顺序（不聚合轮数、不排序）
     expect(items.map((i) => i.type)).toEqual(['reasoning', 'message']);
-    expect(items[0].count).toBe(1);
+    expect(items[0].count).toBeUndefined();
     expect(items[0].content![0]).toEqual({ type: 'output_text', text: '我先分析用户意图。' });
   });
 
-  it('同一 batch 多条 reasoning 块聚合为一条（count 标注轮数）', () => {
+  it('同一 batch 多条 reasoning 块各自独立、保留原始顺序（不做聚合）', () => {
     const records = [
       makeRecord(
         'm1',
@@ -127,10 +127,11 @@ describe('adaptMessages', () => {
       content?: Array<{ type: string; text?: string }>;
       count?: number;
     }>;
-    // 多条 reasoning 只聚合为一条，count = 轮数
-    expect(items.map((i) => i.type)).toEqual(['reasoning', 'message']);
-    expect(items[0].count).toBe(2);
-    expect(items[0].content!.map((c) => c.text)).toEqual(['第一轮思考。', '第二轮思考。']);
+    // 两条 reasoning 独立成项，不聚合，也不标注 count
+    expect(items.map((i) => i.type)).toEqual(['reasoning', 'reasoning', 'message']);
+    expect(items.every((i) => i.count === undefined)).toBe(true);
+    expect(items[0].content![0].text).toBe('第一轮思考。');
+    expect(items[1].content![0].text).toBe('第二轮思考。');
   });
 
   it('同一 batch 的 assistant + tool 合并为一条 Message', () => {
@@ -155,16 +156,15 @@ describe('adaptMessages', () => {
     // 合并为一条 assistant 消息
     expect(result).toHaveLength(1);
     expect(result[0].role).toBe('assistant');
-    const items = result[0].content as Array<{ type: string; children?: Array<{ id?: string; result?: string }> }>;
-    // 应包含：tool_call_group（含 result，展示在文本之前）+ message
+    const items = result[0].content as Array<{ type: string; result?: string }>;
+    // tool_call：同 id merge 到单条（含 result），保留原始顺序：文本在前、工具在后
     expect(items).toHaveLength(2);
-    expect(items[0].type).toBe('tool_call_group');
-    expect(items[0].children![0].id).toBe('call_00');
-    expect(items[0].children![0].result).toBe('HTTP 403');
-    expect(items[1].type).toBe('message');
+    expect(items[0].type).toBe('message');
+    expect(items[1].type).toBe('tool_call');
+    expect(items[1].result).toBe('HTTP 403');
   });
 
-  it('content 展示顺序：tool_call_group → ask_user → message（tool 在前，text 最后）', () => {
+  it('content 保留后端原始块顺序：message → tool_call → ask_user → message（不做排序）', () => {
     const records = [
       makeRecord(
         'm1',
@@ -180,7 +180,7 @@ describe('adaptMessages', () => {
     ];
     const result = adaptMessages(records);
     const items = result[0].content as Array<{ type: string }>;
-    expect(items.map((i) => i.type)).toEqual(['tool_call_group', 'ask_user', 'message', 'message']);
+    expect(items.map((i) => i.type)).toEqual(['message', 'tool_call', 'ask_user', 'message']);
   });
 
   it('不同 batch 的 assistant 消息不合并', () => {
@@ -217,7 +217,7 @@ describe('adaptMessages', () => {
     expect(result[0].role).toBe('user');
   });
 
-  it('孤儿 tool_result（无匹配 tool_use）作为独立 tool_call_group 展示', () => {
+  it('孤儿 tool_result（无匹配 tool_use）被丢弃（不产生展示项）', () => {
     const records = [
       makeRecord(
         'm1',
@@ -227,11 +227,8 @@ describe('adaptMessages', () => {
       ),
     ];
     const result = adaptMessages(records);
-    expect(result).toHaveLength(1);
-    const items = result[0].content as Array<{ type: string; children?: Array<{ id?: string; result?: string }> }>;
-    expect(items[0].type).toBe('tool_call_group');
-    expect(items[0].children![0].id).toBe('orphan_01');
-    expect(items[0].children![0].result).toBe('结果');
+    // 孤儿子结果无 tool_use 可合并 → 整批无内容，不生成消息
+    expect(result).toHaveLength(0);
   });
 
   it('batch=null 的消息各自独立（不合并）', () => {
@@ -257,9 +254,9 @@ describe('adaptMessages', () => {
       ),
     ];
     const result = adaptMessages(records);
-    const items = result[0].content as Array<{ type: string; children?: Array<{ args?: Record<string, unknown> }> }>;
-    expect(items[0].type).toBe('tool_call_group');
-    expect(items[0].children![0].args).toEqual({ query: 'test', limit: 5 });
+    const items = result[0].content as Array<{ type: string; args?: Record<string, unknown> }>;
+    expect(items[0].type).toBe('tool_call');
+    expect(items[0].args).toEqual({ query: 'test', limit: 5 });
   });
 
   it('后端乱序返回（同 batch 终稿 text 排最前）应按 created_at 归并为正确对话次序', () => {
@@ -289,16 +286,16 @@ describe('adaptMessages', () => {
       }),
     ];
     const result = adaptMessages(records);
-    // 正确时序：用户提问在前，AI 回复（reasoning+tool+text）聚合为一条在后
+    // 正确时序：用户提问在前，AI 回复（reasoning+tool+text）散列为一条在后
     expect(result).toHaveLength(2);
     expect(result[0].role).toBe('user');
     expect(result[0].content).toBe('你好');
-    // 第二条是聚合的 assistant 消息，内容顺序：reasoning → tool_call_group → message
+    // 第二条是散列的 assistant 消息，内容按 processed 顺序：reasoning → tool_call → message
     const items = result[1].content as Array<{ type: string; count?: number }>;
-    expect(items.map((i) => i.type)).toEqual(['reasoning', 'tool_call_group', 'message']);
+    expect(items.map((i) => i.type)).toEqual(['reasoning', 'tool_call', 'message']);
   });
 
-  it('artifact 块 → 同 batch 聚合为一个 type=artifact ContentItem（artifacts 数组携带完整字段，展示在 message 之后）', () => {
+  it('artifact 块 → 同一 batch 内聚合为一个 type=artifact ContentItem（ADR-016 决策 3）', () => {
     const records = [
       makeRecord(
         'm1',
@@ -315,11 +312,43 @@ describe('adaptMessages', () => {
     const result = adaptMessages(records);
     expect(result).toHaveLength(1);
     const items = result[0].content as Array<{ type: string; artifacts?: { path: string; suffix?: string; size?: string }[] }>;
-    // 多个 artifact 聚合为一条，artifacts 收集全部
+    // 与流式通道 withUpsertArtifact 粒度对齐：产物合并为一项，项位置取首个 artifact 块的位置
     expect(items.map((i) => i.type)).toEqual(['message', 'artifact']);
     expect(items[1].artifacts).toEqual([
       { path: 'bubble-sort-tutorial.html', suffix: 'html', size: '32K' },
       { path: 'bubble-sort.css' },
     ]);
+  });
+
+  it('artifact 同 path 重复出现 → 不新增条目，仅更新 size', () => {
+    const records = [
+      makeRecord(
+        'm1',
+        'assistant',
+        [
+          { type: 'artifact', path: 'deck.pptx', suffix: 'pptx', size: '1K' },
+          { type: 'artifact', path: 'deck.pptx', suffix: 'pptx', size: '255.4K' },
+        ],
+        { batch: 1 },
+      ),
+    ];
+    const result = adaptMessages(records);
+    const items = result[0].content as Array<{ type: string; artifacts?: { path: string; suffix?: string; size?: string }[] }>;
+    expect(items).toHaveLength(1);
+    // path / suffix 取首次值，size 取最新
+    expect(items[0].artifacts).toEqual([{ path: 'deck.pptx', suffix: 'pptx', size: '255.4K' }]);
+  });
+
+  it('artifact 跨 batch → 各自聚合，不塞进同一条消息', () => {
+    const records = [
+      makeRecord('m1', 'assistant', [{ type: 'artifact', path: 'a.md' }], { batch: 1, created_at: 100 }),
+      makeRecord('m2', 'assistant', [{ type: 'artifact', path: 'b.pptx' }], { batch: 2, created_at: 200 }),
+    ];
+    const result = adaptMessages(records);
+    expect(result).toHaveLength(2);
+    const first = result[0].content as Array<{ type: string; artifacts?: { path: string }[] }>;
+    const second = result[1].content as Array<{ type: string; artifacts?: { path: string }[] }>;
+    expect(first[0].artifacts).toEqual([{ path: 'a.md' }]);
+    expect(second[0].artifacts).toEqual([{ path: 'b.pptx' }]);
   });
 });

@@ -45,6 +45,31 @@ const RECONNECT_MAX_MS = 15000;
 /** 发送前等通道就绪的兜底超时：约定时间仍未就绪也放行（POST 照发，错过事件由终态刷新兜底） */
 const STREAM_READY_TIMEOUT_MS = 3000;
 
+/**
+ * 工具入参形态归一化：把后端可能下发的多种形态收敛为对象（ADR-016 决策 2）。
+ * - 对象（非 null、非数组）→ 原样返回
+ * - JSON 字符串 → 尝试 JSON.parse，解析出对象才采用（后端可能以字符串形态下发完整 args）
+ * - 其余（null / 数组 / 非法 JSON / 其它类型 / 空串）→ 空对象
+ *
+ * 只做形态收敛，不裁剪字段；解析失败不抛错——一次 args 解析失败不应中断整条 SSE 流。
+ */
+function normalizeToolCallArgs(value: unknown): Record<string, unknown> {
+  if (typeof value === 'object' && value !== null && !Array.isArray(value)) {
+    return value as Record<string, unknown>;
+  }
+  if (typeof value === 'string' && value.length > 0) {
+    try {
+      const parsed: unknown = JSON.parse(value);
+      if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
+        return parsed as Record<string, unknown>;
+      }
+    } catch {
+      // 非法 JSON：落空对象，由调用方按「无入参」处理
+    }
+  }
+  return {};
+}
+
 class ChatAgent implements ChatAgentSurface {
   threadId: string | null;
   messages: AgentMessage[] = [];
@@ -408,14 +433,20 @@ class ChatAgent implements ChatAgentSurface {
           sub.onToolCallStartedEvent?.({ toolCallId: raw.toolCallId, toolCallName: name });
         }
         break;
+      case 'TOOL_CALL_ARGS':
+        // 入参增量：只转发，拼接与解析归 hook（与 TEXT/REASONING 的 CONTENT 分支对称）。
+        // 仅作 TOOL_CALL_END 未携带 args 时的兜底来源，非主路径（ADR-016 决策 2）。
+        if (typeof raw.toolCallId === 'string' && typeof raw.delta === 'string') {
+          sub.onToolCallArgsEvent?.({ toolCallId: raw.toolCallId, delta: raw.delta });
+        }
+        break;
       case 'TOOL_CALL_END':
         if (typeof raw.toolCallId === 'string') {
           sub.onToolCallEndEvent?.({
             toolCallId: raw.toolCallId,
             toolCallName: typeof raw.toolCallName === 'string' ? raw.toolCallName : '',
-            toolCallArgs: (typeof raw.toolCallArgs === 'object' && raw.toolCallArgs !== null
-              ? raw.toolCallArgs
-              : {}) as Record<string, unknown>,
+            // 形态归一化：后端可能下发对象或 JSON 字符串，禁止静默退化成空对象
+            toolCallArgs: normalizeToolCallArgs(raw.toolCallArgs),
           });
         }
         break;

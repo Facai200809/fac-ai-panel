@@ -40,6 +40,7 @@ interface TestSubscriber {
   onReasoningMessageContentEvent?(p: { messageId: string; delta: string }): unknown;
   onReasoningMessageEndEvent?(p: { messageId: string; reasoningMessageBuffer?: string }): unknown;
   onToolCallStartedEvent?(p: { toolCallId: string; toolCallName?: string }): unknown;
+  onToolCallArgsEvent?(p: { toolCallId: string; delta: string }): unknown;
   onToolCallEndEvent?(p: { toolCallId: string; toolCallName: string; toolCallArgs: Record<string, unknown> }): unknown;
   onToolCallResultEvent?(p: { toolCallId: string; content: string; isError?: boolean }): unknown;
 }
@@ -385,7 +386,7 @@ describe('useAgUiChat', () => {
     expect(textItem!.content[0].text).toBe('前半句后半句');
   });
 
-  it('REASONING_MESSAGE 同构：按 messageId 累积思考并在 END 收尾（单轮平铺为单条）', async () => {
+  it('REASONING_MESSAGE 同构：按 messageId 累积思考并在 END 收尾（单轮平铺为单条，不标注 count）', async () => {
     const { result } = renderHook(() => useAgUiChat({ agent }));
     await act(async () => {
       await result.current.sendMessage('hi');
@@ -397,16 +398,15 @@ describe('useAgUiChat', () => {
     act(() => subscriber.onReasoningMessageEndEvent?.({ messageId: 'mthink', reasoningMessageBuffer: '思考中收尾' }));
     const chats = result.current.chats as SemiMessage[];
     const last = chats[chats.length - 1];
-    // 单轮思考 → 平铺为单条 type:'reasoning' 项（count 未标注）
+    // 单轮思考 → 平铺为单条 type:'reasoning' 项（不标注 count）
     const content = last.content as { type?: string; count?: number; content: { text: string }[] }[];
     const reasoningItems = content.filter((c) => c.type === 'reasoning');
     expect(reasoningItems).toHaveLength(1);
-    // 单轮：count 由 upsert 重算为该轮累积轮数（1），渲染层按 count 展示括号
-    expect(reasoningItems[0].count).toBe(1);
+    expect(reasoningItems[0].count).toBeUndefined();
     expect(reasoningItems[0].content[0].text).toBe('思考中收尾');
   });
 
-  it('多轮思考被工具调用隔断 → 各自平铺为独立思考项（不再全局聚合为一条）', async () => {
+  it('多轮思考被工具调用隔断 → 各自平铺为独立思考项（不聚合、不标注 count）', async () => {
     const { result } = renderHook(() => useAgUiChat({ agent }));
     await act(async () => {
       await result.current.sendMessage('hi');
@@ -425,12 +425,12 @@ describe('useAgUiChat', () => {
     const chats = result.current.chats as SemiMessage[];
     const last = chats[chats.length - 1];
     const content = last.content as { type?: string; count?: number; content: { text: string }[] }[];
-    // 多轮思考（即便被工具调用隔断）→ 仍聚合为单条 reasoning 项并标注轮数
+    // 多轮思考（即便被工具调用隔断）→ 各自独立为一条 reasoning，均不标注 count
     const reasoningItems = content.filter((c) => c.type === 'reasoning');
-    expect(reasoningItems).toHaveLength(1);
-    expect(reasoningItems[0].count).toBe(2);
+    expect(reasoningItems).toHaveLength(2);
+    expect(reasoningItems.every((c) => c.count === undefined)).toBe(true);
     // 各轮文本按起始顺序保留
-    expect(reasoningItems[0].content.map((c) => c.text)).toEqual(['第一轮', '第二轮']);
+    expect(reasoningItems.map((c) => c.content[0].text)).toEqual(['第一轮', '第二轮']);
   });
 
   it('TOOL_CALL_END + TOOL_CALL_RESULT 应追加工具调用并附加结果', async () => {
@@ -450,12 +450,59 @@ describe('useAgUiChat', () => {
     act(() => subscriber.onToolCallResultEvent?.({ toolCallId: 'tc1', content: '{"ok":true}' }));
     const chats = result.current.chats as SemiMessage[];
     const last = chats[chats.length - 1];
-    const content = last.content as { type: string; children?: Array<{ id: string; result?: string }> }[];
-    const group = content.find((c) => c.type === 'tool_call_group');
-    expect(group).toBeDefined();
-    const tc = group!.children!.find((c) => c.id === 'tc1');
+    const content = last.content as Array<{ type: string; id?: string; result?: string }>;
+    const tc = content.find((c) => c.type === 'tool_call' && c.id === 'tc1');
     expect(tc).toBeDefined();
     expect(tc!.result).toBe('{"ok":true}');
+  });
+
+  it('TOOL_CALL_ARGS 增量累积成缓冲：END 不带 args 时回退解析（ADR-016 决策 2）', async () => {
+    const { result } = renderHook(() => useAgUiChat({ agent }));
+    await act(async () => {
+      await result.current.sendMessage('hi');
+    });
+    const subscriber = getCapturedSubscriber(agent);
+    act(() => subscriber.onRunStartedEvent?.({ runId: 'r1' }));
+    // 入参分片到达：START → ARGS(delta) → ARGS(delta) → END 剥离 args
+    act(() => subscriber.onToolCallStartedEvent?.({ toolCallId: 'tc_args', toolCallName: 'search' }));
+    act(() => subscriber.onToolCallArgsEvent?.({ toolCallId: 'tc_args', delta: '{"q":' }));
+    act(() => subscriber.onToolCallArgsEvent?.({ toolCallId: 'tc_args', delta: '"x"}' }));
+    // 中间态不写入 chats（半截 JSON 不可渲染）
+    let tc = ((result.current.chats as SemiMessage[]).at(-1)!.content as Array<{ type: string; id?: string; args?: Record<string, unknown> }>).find(
+      (c) => c.type === 'tool_call' && c.id === 'tc_args',
+    );
+    expect(tc!.args).toEqual({});
+    // END 未携带 args（空对象）→ 回退缓冲拼接后解析
+    act(() => subscriber.onToolCallEndEvent?.({ toolCallId: 'tc_args', toolCallName: 'search', toolCallArgs: {} }));
+    tc = ((result.current.chats as SemiMessage[]).at(-1)!.content as Array<{ type: string; id?: string; args?: Record<string, unknown> }>).find(
+      (c) => c.type === 'tool_call' && c.id === 'tc_args',
+    );
+    expect(tc!.args).toEqual({ q: 'x' });
+  });
+
+  it('END 携带完整 args 时以它为权威，缓冲不参与；缓冲用后即清（残留不污染下一 run）', async () => {
+    const { result } = renderHook(() => useAgUiChat({ agent }));
+    await act(async () => {
+      await result.current.sendMessage('hi');
+    });
+    const subscriber = getCapturedSubscriber(agent);
+    act(() => subscriber.onRunStartedEvent?.({ runId: 'r1' }));
+    act(() => subscriber.onToolCallStartedEvent?.({ toolCallId: 'tc2', toolCallName: 'search' }));
+    act(() => subscriber.onToolCallArgsEvent?.({ toolCallId: 'tc2', delta: '{"stale":true}' }));
+    // END 带来权威 args → 采用 END 值，而非缓冲里的 stale
+    act(() => subscriber.onToolCallEndEvent?.({ toolCallId: 'tc2', toolCallName: 'search', toolCallArgs: { fresh: 1 } }));
+    let tc = ((result.current.chats as SemiMessage[]).at(-1)!.content as Array<{ type: string; id?: string; args?: Record<string, unknown> }>).find(
+      (c) => c.type === 'tool_call' && c.id === 'tc2',
+    );
+    expect(tc!.args).toEqual({ fresh: 1 });
+
+    // 同一 run 内二次 END（迟到重发）不带 args：缓冲已清 → 空对象，不回落到 stale
+    act(() => subscriber.onToolCallEndEvent?.({ toolCallId: 'tc2', toolCallName: 'search', toolCallArgs: {} }));
+    tc = ((result.current.chats as SemiMessage[]).at(-1)!.content as Array<{ type: string; id?: string; args?: Record<string, unknown> }>).find(
+      (c) => c.type === 'tool_call' && c.id === 'tc2',
+    );
+    // upsertToolCall 的合并语义会保留旧的非空 args（防御「迟到 END 冲掉已有入参」）→ 仍为 END 首次值
+    expect(tc!.args).toEqual({ fresh: 1 });
   });
 
   it('TOOL_CALL_START 即建项（尚无 result → loading），迟到 END 不带 name/args 不覆盖已建名称', async () => {
@@ -469,11 +516,9 @@ describe('useAgUiChat', () => {
     act(() => subscriber.onToolCallStartedEvent?.({ toolCallId: 'tc_live', toolCallName: 'web_search' }));
     let chats = result.current.chats as SemiMessage[];
     let last = chats[chats.length - 1];
-    let group = (last.content as { type: string; children?: Array<{ id: string; name?: string; result?: string }> }[]).find(
-      (c) => c.type === 'tool_call_group',
+    let tc = (last.content as Array<{ type: string; id?: string; name?: string; result?: string }>).find(
+      (c) => c.type === 'tool_call' && c.id === 'tc_live',
     );
-    expect(group).toBeDefined();
-    let tc = group!.children!.find((c) => c.id === 'tc_live');
     expect(tc).toBeDefined();
     expect(tc!.name).toBe('web_search');
     expect(tc!.result).toBeUndefined(); // 无 result → loading
@@ -481,19 +526,17 @@ describe('useAgUiChat', () => {
     act(() => subscriber.onToolCallEndEvent?.({ toolCallId: 'tc_live', toolCallName: '', toolCallArgs: {} }));
     chats = result.current.chats as SemiMessage[];
     last = chats[chats.length - 1];
-    group = (last.content as { type: string; children?: Array<{ id: string; name?: string; result?: string }> }[]).find(
-      (c) => c.type === 'tool_call_group',
+    tc = (last.content as Array<{ type: string; id?: string; name?: string; result?: string }>).find(
+      (c) => c.type === 'tool_call' && c.id === 'tc_live',
     );
-    tc = group!.children!.find((c) => c.id === 'tc_live');
     expect(tc!.name).toBe('web_search'); // 保留 START 名称，未被空 END 覆盖
     // RESULT 回填后 hasResult=true（渲染为完成态）
     act(() => subscriber.onToolCallResultEvent?.({ toolCallId: 'tc_live', content: '{"ok":true}' }));
     chats = result.current.chats as SemiMessage[];
     last = chats[chats.length - 1];
-    group = (last.content as { type: string; children?: Array<{ id: string; result?: string }> }[]).find(
-      (c) => c.type === 'tool_call_group',
+    tc = (last.content as Array<{ type: string; id?: string; name?: string; result?: string }>).find(
+      (c) => c.type === 'tool_call' && c.id === 'tc_live',
     );
-    tc = group!.children!.find((c) => c.id === 'tc_live');
     expect(tc!.result).toBe('{"ok":true}');
   });
 

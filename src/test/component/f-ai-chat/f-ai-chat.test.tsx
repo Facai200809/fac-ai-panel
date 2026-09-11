@@ -125,10 +125,8 @@ describe('FAiChat', () => {
   it('renderers.toolCall 覆盖应被组装进 AIChatDialogue 的渲染映射', () => {
     const agent = createMockAgent();
     const customToolCall = vi.fn(
-      (props: { type: 'tool_call_group'; children: { id: string; name: string }[] }) => (
-        <span data-testid="custom-tc">
-          {props.children.map((c) => c.name).join(',')}
-        </span>
+      (props: { toolCall: { id: string; name: string } }) => (
+        <span data-testid="custom-tc">{props.toolCall.name}</span>
       ),
     );
     render(
@@ -144,13 +142,13 @@ describe('FAiChat', () => {
       | Record<string, (item: unknown) => ReactNode>
       | undefined;
     expect(map).toBeDefined();
-    const renderer = map?.['tool_call_group'];
+    const renderer = map?.['tool_call'];
     expect(typeof renderer).toBe('function');
-    renderer!({ type: 'tool_call_group', children: [{ id: 'c1', type: 'tool_call', name: 'search' }] });
+    renderer!({ type: 'tool_call', id: 'c1', name: 'search', args: {} });
     expect(customToolCall).toHaveBeenCalled();
     const received = customToolCall.mock.calls[0][0];
-    expect(received.children[0].id).toBe('c1');
-    expect(received.children[0].name).toBe('search');
+    expect(received.toolCall.id).toBe('c1');
+    expect(received.toolCall.name).toBe('search');
   });
 
   it('dialogueProps 应透传到 AIChatDialogue', () => {

@@ -130,7 +130,8 @@ type ConversationStatus =
 
 /**
  * 工具调用消息的数据载体（chats 中的一种 ContentItem）。
- * 两通道（历史 adaptMessages / 运行时 TOOL_CALL_END）均映射为此类型。
+ * 不再有 group 语义：tool_use 与同 id 的 tool_result 合并为单条，由 renderer 直接渲染。
+ * 两通道（历史 adaptMessages / 运行时 TOOL_CALL 事件）均映射为此类型。
  */
 interface ToolCallMessage {
   /** 工具调用 ID（= tool_use_id = call_id） */
@@ -141,21 +142,10 @@ interface ToolCallMessage {
   name: string;
   /** 工具入参（结构因工具而异） */
   args?: Record<string, unknown>;
-  /** 工具执行结果（由 tool_result 事件回填） */
+  /** 工具执行结果（由 tool_result / TOOL_CALL_RESULT 事件回填） */
   result?: string;
-  /** 结果是否为错误（由 tool_result.is_error 回填） */
+  /** 结果是否为错误（由 tool_result.is_error / TOOL_CALL_RESULT 回填） */
   is_error?: boolean;
-}
-
-/**
- * 工具调用消息组——将同一 batch 内的所有 ToolCallMessage 聚合为一组。
- * 作为 chats 中的一种 ContentItem，渲染为可折叠面板。
- */
-interface ToolCallMessageGroup {
-  /** 固定标识，用于 Semi ContentItem renderer 分流 */
-  type: 'tool_call_group';
-  /** 同 batch 内的工具调用列表 */
-  children: ToolCallMessage[];
 }
 
 // ════════════════════════════════════════════
@@ -307,7 +297,6 @@ export type {
   UpdateConversationRequest,
   ConversationStatus,
   ToolCallMessage,
-  ToolCallMessageGroup,
   AskUserType,
   AskUserArgs,
   AskUserMessage,

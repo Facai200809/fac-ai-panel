@@ -5,7 +5,7 @@ import type { AgentMessage, ChatAgentSurface, RunAgentParameters } from '@/schem
 // Semi 原生组件 props 类型从 lib/es 深路径导入（包 exports 已声明，类型稳定）
 import type { AIChatDialogueProps } from '@douyinfe/semi-ui/lib/es/aiChatDialogue/interface';
 import type { AIChatInputProps } from '@douyinfe/semi-ui/lib/es/aiChatInput/interface';
-import type { Artifact, AskUserArgs, ConversationStatus, ToolCallMessageGroup } from '@/schemas/chat';
+import type { Artifact, AskUserArgs, ConversationStatus, ToolCallMessage } from '@/schemas/chat';
 import type { ModelSelectOption } from '@/schemas/model';
 import type { AgentSelectOption } from '@/schemas/agent-management';
 // 本地 svg 资源：Vite 编译为 URL 字符串（avatar 字段接受 url）
@@ -38,12 +38,12 @@ type InputPassthroughProps = Omit<
 // 渲染覆盖类型
 // ════════════════════════════════════════════
 
-/** 思考块渲染 props */
+/** 思考块渲染 props——每轮 reasoning 独立成项，这里只承载单轮文本 */
 interface ReasoningRenderProps {
-  contents: string[];
+  /** 本轮思考文本（不聚合多轮，标题无需轮数标注） */
+  content: string;
+  /** 所在助手消息是否流式中（true 时默认展开折叠面板） */
   isStreaming?: boolean;
-  /** 聚合的思考轮数（历史回放同一 batch 多条 reasoning 块聚合后标注；流式单轮为 1） */
-  count?: number;
 }
 
 /** 产物渲染 props */
@@ -62,8 +62,8 @@ interface StepRenderProps {
 
 /** 自定义渲染覆盖项——pages 可注入精装版替换简陋默认 */
 interface AgUiRendererOverrides {
-  /** 工具调用渲染（默认用 ToolCallRenderer） */
-  toolCall?: (props: ToolCallMessageGroup) => React.ReactNode;
+  /** 工具调用渲染（默认用 ToolCallRenderer；接收单条合并后的 toolCall） */
+  toolCall?: (props: { toolCall: ToolCallMessage }) => React.ReactNode;
   /** 思考块渲染（默认用 ReasoningRenderer） */
   reasoning?: (props: ReasoningRenderProps) => React.ReactNode;
   /** 产物渲染（默认用 ArtifactRenderer） */

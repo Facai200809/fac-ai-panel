@@ -36,6 +36,7 @@ function makeSubscriber(): AgentSubscriber {
     onReasoningMessageContentEvent: vi.fn(),
     onReasoningMessageEndEvent: vi.fn(),
     onToolCallStartedEvent: vi.fn(),
+    onToolCallArgsEvent: vi.fn(),
     onToolCallEndEvent: vi.fn(),
     onToolCallResultEvent: vi.fn(),
     onStepStartedEvent: vi.fn(),
@@ -201,6 +202,69 @@ describe('ChatAgent 传输层', () => {
     expect(sub.onToolCallResultEvent).toHaveBeenCalledWith({ toolCallId: 't1', content: 'ok', isError: false });
     expect(sub.onRunFinishedEvent).toHaveBeenCalledWith({ runId: 'r1', outcome: { type: 'success' } });
     expect(agent.isRunning).toBe(false);
+  });
+
+  it('TOOL_CALL_ARGS 增量只转发 delta，不拼接不解析（拼接归 hook，ADR-016 决策 2）', async () => {
+    const agent = new ChatAgent({ threadId: 'c1', token: 'tok' });
+    const sub = makeSubscriber();
+    frames.push(
+      'data: {"type":"TOOL_CALL_START","toolCallId":"t1","toolCallName":"search"}\n\n' +
+        'data: {"type":"TOOL_CALL_ARGS","toolCallId":"t1","delta":"{\\"q\\":"}\n\n' +
+        'data: {"type":"TOOL_CALL_ARGS","toolCallId":"t1","delta":"\\"x\\"}"}\n\n',
+    );
+
+    await agent.runAgent({}, sub);
+    await flush();
+
+    expect(sub.onToolCallStartedEvent).toHaveBeenCalledWith({ toolCallId: 't1', toolCallName: 'search' });
+    // 逐片原样透传，本层不做 string 累加
+    expect(sub.onToolCallArgsEvent).toHaveBeenNthCalledWith(1, { toolCallId: 't1', delta: '{"q":' });
+    expect(sub.onToolCallArgsEvent).toHaveBeenNthCalledWith(2, { toolCallId: 't1', delta: '"x"}' });
+  });
+
+  it('TOOL_CALL_ARGS 缺 toolCallId 或 delta 时静默忽略不抛错', async () => {
+    const agent = new ChatAgent({ threadId: 'c1', token: 'tok' });
+    const sub = makeSubscriber();
+    frames.push(
+      'data: {"type":"TOOL_CALL_ARGS","delta":"{\\"q\\":"}\n\n' +
+        'data: {"type":"TOOL_CALL_ARGS","toolCallId":"t1"}\n\n',
+    );
+
+    await agent.runAgent({}, sub);
+    await flush();
+
+    expect(sub.onToolCallArgsEvent).not.toHaveBeenCalled();
+  });
+
+  it('TOOL_CALL_END 入参归一化：对象原样 / JSON 字符串解析 / 数组与非法值落空对象', async () => {
+    const agent = new ChatAgent({ threadId: 'c1', token: 'tok' });
+    const sub = makeSubscriber();
+    frames.push(
+      'data: {"type":"TOOL_CALL_END","toolCallId":"t1","toolCallName":"a","toolCallArgs":{"q":"x"}}\n\n' +
+        'data: {"type":"TOOL_CALL_END","toolCallId":"t2","toolCallName":"b","toolCallArgs":"{\\"q\\":\\"y\\"}"}\n\n' +
+        'data: {"type":"TOOL_CALL_END","toolCallId":"t3","toolCallName":"c","toolCallArgs":[1,2]}\n\n' +
+        'data: {"type":"TOOL_CALL_END","toolCallId":"t4","toolCallName":"d","toolCallArgs":"not-a-json"}\n\n' +
+        'data: {"type":"TOOL_CALL_END","toolCallId":"t5","toolCallName":"e"}\n\n',
+    );
+
+    await agent.runAgent({}, sub);
+    await flush();
+
+    expect(sub.onToolCallEndEvent).toHaveBeenNthCalledWith(1, {
+      toolCallId: 't1',
+      toolCallName: 'a',
+      toolCallArgs: { q: 'x' },
+    });
+    // JSON 字符串形态 → 解析为对象（后端可能以字符串下发完整 args）
+    expect(sub.onToolCallEndEvent).toHaveBeenNthCalledWith(2, {
+      toolCallId: 't2',
+      toolCallName: 'b',
+      toolCallArgs: { q: 'y' },
+    });
+    // 数组 / 非法 JSON / 缺失 → 空对象，且不抛错中断流
+    expect(sub.onToolCallEndEvent).toHaveBeenNthCalledWith(3, { toolCallId: 't3', toolCallName: 'c', toolCallArgs: {} });
+    expect(sub.onToolCallEndEvent).toHaveBeenNthCalledWith(4, { toolCallId: 't4', toolCallName: 'd', toolCallArgs: {} });
+    expect(sub.onToolCallEndEvent).toHaveBeenNthCalledWith(5, { toolCallId: 't5', toolCallName: 'e', toolCallArgs: {} });
   });
 
   it('artifact-updated 事件归一化为 Artifact 条目（字段类型收窄），path 缺失/非法时忽略', async () => {

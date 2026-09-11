@@ -88,14 +88,36 @@ body {
   border-bottom: none !important;
 }
 
+.tool-collapse-success{
+.semi-collapse-header {
+    margin: 0;
+    background-color: rgba(var(--semi-green-0), 1);
+    color: rgba(var(--semi-green-6), 1);
+    border-left: 4px solid rgba(var(--semi-green-6), 1);
+    padding: 4px 16px;
+  }
+}
 
-.tool-collapse {
+.tool-collapse-failed{
+.semi-collapse-header {
+    margin: 0;
+    background-color: rgba(var(--semi-pink-0), 1);
+    color: rgba(var(--semi-pink-6), 1);
+    border-left: 4px solid rgba(var(--semi-pink-6), 1);
+    padding: 4px 16px;
+  }
+}
+
+
+.tool-collapse-loading {
 
   .semi-collapse-header {
     margin: 0;
-    background-color: rgba(var(--semi-cyan-0), 1);
-    color: rgba(var(--semi-cyan-6), 1);
-    border-left: 4px solid rgba(var(--semi-cyan-6), 1);
+
+    background-color: rgba(var(--semi-violet-0), 1);
+    color: rgba(var(--semi-violet-6), 1);
+    border-left: 4px solid rgba(var(--semi-violet-6), 1);
+    padding: 4px 16px;
   }
 }
 
@@ -116,6 +138,7 @@ body {
     background-color: rgba(var(--semi-indigo-0), 1);
     color: rgba(var(--semi-indigo-6), 1);
     border-left: 4px solid rgba(var(--semi-indigo-6), 1);
+    padding: 4px 16px;
   }
 }
 

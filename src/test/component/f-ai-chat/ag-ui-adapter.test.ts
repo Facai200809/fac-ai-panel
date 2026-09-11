@@ -6,16 +6,16 @@ import {
   createUserMessage,
   createAssistantPlaceholder,
   buildTextContentItem,
-  appendToolCallToGroup,
-  withToolCallResultInGroup,
+  upsertToolCall,
+  asToolCallMessage,
+  resolveToolCallArgs,
+  withToolCallResult,
   buildReasoningContentItem,
-  withAggregatedReasoningRounds,
+  upsertReasoningRounds,
   withUpsertArtifact,
   appendContentItem,
   replaceLastContentItemOfType,
   withStatus,
-  withSortedContent,
-  sortContentItems,
   generateMessageId,
   interruptToAskUserMessage,
   isAskUserInterrupt,
@@ -30,9 +30,13 @@ type TextContentItem = {
   role: string;
   content: { type: string; text: string }[];
 };
-type ToolCallGroupContentItem = {
+type ToolCallContentItem = {
   type: string;
-  children: { id: string; type: string; name: string; args?: Record<string, unknown>; result?: string; is_error?: boolean }[];
+  id?: string;
+  name?: string;
+  args?: Record<string, unknown>;
+  result?: string;
+  is_error?: boolean;
 };
 type ReasoningContentItem = {
   type: string;
@@ -84,42 +88,77 @@ describe('ag-ui-adapter', () => {
     });
   });
 
-  describe('appendToolCallToGroup', () => {
-    it('应将工具调用追加到 tool_call_group（无 group 时新建）', () => {
+  describe('upsertToolCall', () => {
+    it('无已有项时应追加为独立 tool_call 项', () => {
       const msg = createAssistantPlaceholder();
-      const next = appendToolCallToGroup(msg, 'id1', 'search', { q: 'a' }) as unknown as { content: ToolCallGroupContentItem[] };
+      const next = upsertToolCall(msg, { id: 'id1', type: 'tool_call', name: 'search', args: { q: 'a' } }) as unknown as { content: ToolCallContentItem[] };
       expect(next.content).toHaveLength(1);
-      expect(next.content[0].type).toBe('tool_call_group');
-      expect(next.content[0].children).toHaveLength(1);
-      expect(next.content[0].children[0].id).toBe('id1');
-      expect(next.content[0].children[0].name).toBe('search');
-      expect(next.content[0].children[0].args).toEqual({ q: 'a' });
+      expect(next.content[0].type).toBe('tool_call');
+      expect(next.content[0].name).toBe('search');
+      expect(next.content[0].args).toEqual({ q: 'a' });
     });
 
-    it('已有 group 时追加到 children 而非新建', () => {
+    it('不同 toolCallId 追加为多个独立项', () => {
       const msg = createAssistantPlaceholder();
-      const step1 = appendToolCallToGroup(msg, 'id1', 'search', {});
-      const step2 = appendToolCallToGroup(step1, 'id2', 'fetch', {}) as unknown as { content: ToolCallGroupContentItem[] };
-      expect(step2.content).toHaveLength(1);
-      expect(step2.content[0].children).toHaveLength(2);
+      const step1 = upsertToolCall(msg, { id: 'id1', type: 'tool_call', name: 'search', args: {} });
+      const step2 = upsertToolCall(step1, { id: 'id2', type: 'tool_call', name: 'fetch', args: {} }) as unknown as { content: ToolCallContentItem[] };
+      expect(step2.content).toHaveLength(2);
     });
 
-    it('同 toolCallId 重复追加时原位更新而非新增（重连去重）', () => {
+    it('同 toolCallId 原位更新而非新增（重连去重），且保留已回填的 result', () => {
       const msg = createAssistantPlaceholder();
-      const step1 = appendToolCallToGroup(msg, 'id1', 'search', { q: 'a' });
-      const step2 = appendToolCallToGroup(step1, 'id1', 'search', { q: 'b' }) as unknown as { content: ToolCallGroupContentItem[] };
-      expect(step2.content[0].children).toHaveLength(1);
-      expect(step2.content[0].children[0].args).toEqual({ q: 'b' });
+      const step1 = upsertToolCall(msg, { id: 'id1', type: 'tool_call', name: 'search', args: { q: 'a' } });
+      const step1WithResult = withToolCallResult(step1, 'id1', '{"ok":true}', false);
+      const step2 = upsertToolCall(step1WithResult, { id: 'id1', type: 'tool_call', name: 'search', args: { q: 'b' } }) as unknown as { content: ToolCallContentItem[] };
+      const items = step2.content.filter((c) => c.type === 'tool_call');
+      expect(items).toHaveLength(1);
+      expect(items[0].args).toEqual({ q: 'b' });
+      expect(items[0].result).toBe('{"ok":true}');
     });
   });
 
-  describe('withToolCallResultInGroup', () => {
-    it('应在 group children 中匹配 toolCallId 并回填 result + is_error', () => {
+  describe('asToolCallMessage（Semi ContentItem → tool_call 收窄，upsertToolCall 的反方向）', () => {
+    it('应将 upsertToolCall 写入的项原样还原（id / name / args / result / is_error）', () => {
       const msg = createAssistantPlaceholder();
-      const withGroup = appendToolCallToGroup(msg, 'id1', 'search', { q: 'a' });
-      const withResult = withToolCallResultInGroup(withGroup, 'id1', '{"ok":true}', false) as unknown as { content: ToolCallGroupContentItem[] };
-      expect(withResult.content[0].children[0].result).toBe('{"ok":true}');
-      expect(withResult.content[0].children[0].is_error).toBe(false);
+      const withCall = upsertToolCall(msg, { id: 'id1', type: 'tool_call', name: 'search', args: { q: 'a' } });
+      const restored = withToolCallResult(withCall, 'id1', '{"ok":true}', true);
+      const item = (restored.content as unknown[])[0];
+
+      const toolCall = asToolCallMessage(item as Parameters<typeof asToolCallMessage>[0]);
+      expect(toolCall.id).toBe('id1');
+      expect(toolCall.type).toBe('tool_call');
+      expect(toolCall.name).toBe('search');
+      expect(toolCall.args).toEqual({ q: 'a' });
+      expect(toolCall.result).toBe('{"ok":true}');
+      expect(toolCall.is_error).toBe(true);
+    });
+  });
+
+  describe('resolveToolCallArgs（工具入参求值优先级，ADR-016 决策 2）', () => {
+    it('END 携带非空 args 时以它为权威，忽略 delta 缓冲', () => {
+      expect(resolveToolCallArgs({ q: 'end' }, '{"q":"delta"}')).toEqual({ q: 'end' });
+    });
+
+    it('END args 为空对象时回退 delta 缓冲（JSON.parse 成功才采用）', () => {
+      expect(resolveToolCallArgs({}, '{"q":"delta"}')).toEqual({ q: 'delta' });
+      expect(resolveToolCallArgs(undefined, '[1,2]')).toEqual({}); // 解析出数组不采用
+      expect(resolveToolCallArgs(undefined, 'half-json')).toEqual({}); // 分片残缺 / 非法 JSON → 空对象，不抛错
+    });
+
+    it('END 与缓冲都不可用时返回空对象（与兜底机制引入前行为等价）', () => {
+      expect(resolveToolCallArgs(undefined)).toEqual({});
+      expect(resolveToolCallArgs(undefined, '')).toEqual({});
+    });
+  });
+
+  describe('withToolCallResult', () => {
+    it('应在顶层 tool_call 中匹配 toolCallId 并回填 result + is_error', () => {
+      const msg = createAssistantPlaceholder();
+      const withCall = upsertToolCall(msg, { id: 'id1', type: 'tool_call', name: 'search', args: { q: 'a' } });
+      const withResult = withToolCallResult(withCall, 'id1', '{"ok":true}', false) as unknown as { content: ToolCallContentItem[] };
+      const item = withResult.content.filter((c) => c.type === 'tool_call')[0];
+      expect(item.result).toBe('{"ok":true}');
+      expect(item.is_error).toBe(false);
     });
   });
 
@@ -137,31 +176,32 @@ describe('ag-ui-adapter', () => {
     });
   });
 
-  describe('withAggregatedReasoningRounds', () => {
-    it('应将多轮 reasoning 合并为单条 reasoning 项并标注轮数，原有其他项原位保留', () => {
+  describe('upsertReasoningRounds', () => {
+    it('应将多轮 reasoning 各自平铺为独立 reasoning 项（不聚合、不标注 count），原有其他项原位保留', () => {
       let msg = createAssistantPlaceholder();
-      msg = appendContentItem(msg, buildReasoningContentItem('第1轮'));
+      msg = upsertReasoningRounds(msg, [{ id: 'r1', text: '第1轮' }]);
       msg = appendContentItem(msg, buildTextContentItem('正文'));
-      msg = appendContentItem(msg, buildReasoningContentItem('第2轮'));
+      msg = upsertReasoningRounds(msg, [{ id: 'r1', text: '第1轮' }, { id: 'r2', text: '第2轮' }]);
 
-      const agg = withAggregatedReasoningRounds(msg, [{ text: '第1轮' }, { text: '第2轮' }]) as {
-        content: { type: string; count?: number; content: { type: string; text: string }[] }[];
-      };
-      // 合并为单条 reasoning，count=2，且 message 保留
-      const reasons = agg.content.filter((c) => c.type === 'reasoning');
-      expect(reasons).toHaveLength(1);
-      expect(reasons[0].count).toBe(2);
-      expect(reasons[0].content).toEqual([
-        { type: 'output_text', text: '第1轮' },
-        { type: 'output_text', text: '第2轮' },
-      ]);
-      expect(agg.content.some((c) => c.type === 'message')).toBe(true);
+      const out = msg as { content: { type: string; id?: string; count?: number; content: { type: string; text: string }[] }[] };
+      const reasons = out.content.filter((c) => c.type === 'reasoning');
+      // 两轮各自独立成项，count 均不标注
+      expect(reasons).toHaveLength(2);
+      expect(reasons.every((r) => r.count === undefined)).toBe(true);
+      expect(reasons.every((r) => r.content.length === 1)).toBe(true);
+      expect(reasons.map((r) => r.content[0].text)).toEqual(['第1轮', '第2轮']);
+      // message 原位保留
+      expect(out.content.some((c) => c.type === 'message')).toBe(true);
     });
 
-    it('rounds 为空时应剔除既有 reasoning 项', () => {
-      const msg = { ...createAssistantPlaceholder(), content: [buildReasoningContentItem('旧')] };
-      const cleared = withAggregatedReasoningRounds(msg, []) as { content: unknown[] };
-      expect(cleared.content).toHaveLength(0);
+    it('同 id 重复 upsert 应原位更新文本而非新增（幂等）', () => {
+      let msg = createAssistantPlaceholder();
+      msg = upsertReasoningRounds(msg, [{ id: 'r1', text: '旧' }]);
+      msg = upsertReasoningRounds(msg, [{ id: 'r1', text: '新' }]);
+      const out = msg as { content: { type: string; id?: string; content: { type: string; text: string }[] }[] };
+      const reasons = out.content.filter((c) => c.type === 'reasoning');
+      expect(reasons).toHaveLength(1);
+      expect(reasons[0].content[0].text).toBe('新');
     });
   });
 
@@ -199,17 +239,63 @@ describe('ag-ui-adapter', () => {
     });
   });
 
-  describe('sortContentItems', () => {
-    it('未知类型排在已知类型之后，且同类型保持相对顺序（稳定排序）', () => {
-      const src = [
-        { type: 'X', v: 1 },
-        { type: 'message', v: 2 },
-        { type: 'X', v: 3 },
-        { type: 'reasoning', v: 4 },
-      ];
-      const sorted = sortContentItems(src).map((c) => c.v);
-      // reasoning → message → 两个 X（保持相对顺序 1、3）
-      expect(sorted).toEqual([4, 2, 1, 3]);
+  describe('内容项顺序（ADR-017 自然序：只保持插入序，不按 type 重排）', () => {
+    it('upsertToolCall 新项追加到末尾，不上提到消息顶部', () => {
+      let msg = createAssistantPlaceholder();
+      msg = upsertReasoningRounds(msg, [{ id: 'r1', text: '思考1' }]);
+      msg = appendContentItem(msg, buildTextContentItem('正文1'));
+      msg = upsertToolCall(msg, { id: 'call_1', type: 'tool_call', name: 'search', args: {} });
+      msg = appendContentItem(msg, buildTextContentItem('正文2'));
+
+      const types = (msg.content as { type: string }[]).map((c) => c.type);
+      // 工具项落在「正文1」与「正文2」之间 —— 与事件到达顺序一致
+      expect(types).toEqual(['reasoning', 'message', 'tool_call', 'message']);
+    });
+
+    it('upsertToolCall 命中已有项时原位更新，不移动下标', () => {
+      let msg = createAssistantPlaceholder();
+      msg = upsertToolCall(msg, { id: 'call_1', type: 'tool_call', name: 'search', args: {} });
+      msg = appendContentItem(msg, buildTextContentItem('正文'));
+      msg = upsertToolCall(msg, { id: 'call_1', type: 'tool_call', name: 'search', args: { q: 'x' } });
+
+      const types = (msg.content as { type: string }[]).map((c) => c.type);
+      expect(types).toEqual(['tool_call', 'message']);
+    });
+
+    it('upsertReasoningRounds 各轮独立成项：老轮原位更新，新轮追加到末尾', () => {
+      let msg = createAssistantPlaceholder();
+      msg = upsertReasoningRounds(msg, [{ id: 'r1', text: 'a' }]);
+      msg = upsertToolCall(msg, { id: 'call_1', type: 'tool_call', name: 'search', args: {} });
+      msg = upsertReasoningRounds(msg, [
+        { id: 'r1', text: 'a2' },
+        { id: 'r2', text: 'b' },
+      ]);
+
+      const items = msg.content as { type: string; id?: string }[];
+      expect(items.map((c) => c.type)).toEqual(['reasoning', 'tool_call', 'reasoning']);
+      expect(items[0].id).toBe('r1');
+      expect(items[2].id).toBe('r2');
+    });
+
+    it('withUpsertArtifact 新建产物项时落在事件到达位置，不强制排到消息末尾', () => {
+      let msg = createAssistantPlaceholder();
+      msg = upsertToolCall(msg, { id: 'call_1', type: 'tool_call', name: 'write_file', args: {} });
+      msg = withUpsertArtifact(msg, { path: '/a.pptx', suffix: 'pptx' });
+      msg = appendContentItem(msg, buildTextContentItem('收尾正文'));
+
+      const types = (msg.content as { type: string }[]).map((c) => c.type);
+      expect(types).toEqual(['tool_call', 'artifact', 'message']);
+    });
+
+    it('withToolCallResult 回填结果不改变工具项位置', () => {
+      let msg = createAssistantPlaceholder();
+      msg = appendContentItem(msg, buildTextContentItem('前文'));
+      msg = upsertToolCall(msg, { id: 'call_1', type: 'tool_call', name: 'search', args: {} });
+      msg = appendContentItem(msg, buildTextContentItem('后文'));
+      msg = withToolCallResult(msg, 'call_1', 'ok', false);
+
+      const types = (msg.content as { type: string }[]).map((c) => c.type);
+      expect(types).toEqual(['message', 'tool_call', 'message']);
     });
   });
 
@@ -274,33 +360,6 @@ describe('ag-ui-adapter', () => {
       const a = generateMessageId();
       const b = generateMessageId();
       expect(a).not.toBe(b);
-    });
-  });
-
-  describe('withSortedContent', () => {
-    it('应按 reasoning → tool_call_group → ask_user → message 排序（稳定）', () => {
-      // 构造乱序 content：message → ask_user → tool_call_group → reasoning → message
-      let msg = createAssistantPlaceholder();
-      msg = appendContentItem(msg, buildTextContentItem('t1'));
-      msg = {
-        ...msg,
-        content: [
-          ...(msg.content as unknown[]),
-          { type: 'ask_user', id: 'ask_1', args: { question: 'q', type: 'text' } },
-        ],
-      } as typeof msg;
-      msg = appendToolCallToGroup(msg, 'call_1', 'search', {});
-      msg = appendContentItem(msg, buildReasoningContentItem('think'));
-      msg = appendContentItem(msg, buildTextContentItem('t2'));
-
-      const sorted = withSortedContent(msg);
-      const types = (sorted.content as { type: string }[]).map((c) => c.type);
-      expect(types).toEqual(['reasoning', 'tool_call_group', 'ask_user', 'message', 'message']);
-    });
-
-    it('content 为 string（非数组）时应原样返回', () => {
-      const msg = createUserMessage('plain');
-      expect(withSortedContent(msg)).toBe(msg);
     });
   });
 

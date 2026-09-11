@@ -2,12 +2,13 @@
 // FAiChat 主组件——对外唯一入口。
 // 组装 useAgUiChat hook + Semi AIChatDialogue/AIChatInput + 默认 renderers + props 透传，
 // 输出一个配置即用的完整对话组件。
-import React, { useMemo, useCallback } from 'react';
+import React, { useMemo, useCallback, useEffect } from 'react';
 import { AIChatDialogue, AIChatInput, Empty } from '@douyinfe/semi-ui';
 import type { DialogueContentItemRendererMap } from '@douyinfe/semi-ui/lib/es/aiChatDialogue/interface';
 import type { MessageContent } from '@douyinfe/semi-ui/lib/es/aiChatInput/interface';
 
 import { useAgUiChat } from './use-ag-ui-chat';
+import { asToolCallMessage } from './ag-ui-adapter';
 import { DEFAULT_ROLE_CONFIG } from './types';
 import type { FAiChatProps, AgUiRendererOverrides, ArtifactRenderProps } from './types';
 import type { ConversationStatus, ResumeEntry, AskUserArgs } from '@/schemas/chat';
@@ -18,6 +19,8 @@ import StepRenderer from './renderers/step-renderer';
 import ArtifactRenderer from './renderers/artifact-renderer';
 import AskUserCard from './renderers/ask-user-card';
 import InputConfigureArea from './input-configure-area';
+// ⚠️ 临时联调埋点（讨论完折叠方案后删除本 import 与下方 useEffect）
+import { dumpChats } from './debug-dump';
 
 // ════════════════════════════════════════════
 // 默认 renderers（简陋版，包装为 (props) => ReactNode）
@@ -47,19 +50,13 @@ function extractTextFromContent(content: MessageContent): string {
     .join('\n');
 }
 
-/** 从 Reasoning ContentItem 中拼接思考文本 */
-function extractReasoningText(item: unknown): string[] {
+/** 从单条 Reasoning ContentItem 中拼接本轮思考文本（每轮独立成项，内部 output_text 通常仅一段） */
+function extractReasoningContent(item: unknown): string {
   const reasoning = item as { content?: { text?: string }[] };
   if (Array.isArray(reasoning?.content)) {
-    return reasoning.content.map((c) => c?.text ?? '');
+    return reasoning.content.map((c) => c?.text ?? '').join('');
   }
-  return [];
-}
-
-/** 从 Reasoning ContentItem 中提取聚合轮数（缺省 1） */
-function extractReasoningCount(item: unknown): number {
-  const reasoning = item as { count?: number };
-  return typeof reasoning?.count === 'number' && reasoning.count > 0 ? reasoning.count : 1;
+  return '';
 }
 
 /**
@@ -73,20 +70,16 @@ function buildContentItemRenderer(
 ): DialogueContentItemRendererMap {
   const map: DialogueContentItemRendererMap = {};
   if (renderers.toolCall) {
-    map['tool_call_group'] = (item) => {
-      const groupItem = item as { type: string; children: unknown[] };
-      return renderers.toolCall!({
-        type: 'tool_call_group',
-        children: (groupItem.children ?? []) as never,
+    map['tool_call'] = (item) =>
+      renderers.toolCall!({
+        toolCall: asToolCallMessage(item),
       });
-    };
   }
   if (renderers.reasoning) {
     map['reasoning'] = (item, message) =>
       renderers.reasoning!({
-        contents: extractReasoningText(item),
+        content: extractReasoningContent(item),
         isStreaming: message?.status === 'in_progress',
-        count: extractReasoningCount(item),
       });
   }
   // ── artifact → ArtifactRenderer（产物文件展示，同 batch 聚合为 artifacts 列表）──
@@ -235,6 +228,12 @@ const FAiChat: React.FC<FAiChatProps> = (props) => {
   const inputLocked = generating || runState === 'waiting';
 
   const hasChats = !!chats && chats.length > 0;
+
+  // ⚠️ 临时联调埋点：把真正交给 Semi 的 chats 打表（历史 / 流式两条通道都经此收口）。
+  // 讨论折叠 / 隐藏渲染方案结束后，删掉本 useEffect + debug-dump.ts。
+  useEffect(() => {
+    dumpChats(chats);
+  }, [chats]);
 
   // ── 组装 ──
   return (
