@@ -137,9 +137,9 @@
 
   - **batch 聚合**：同一 `batch` 内的 assistant/tool 记录 **MUST** 合并为一条 Semi `Message`（`content: ContentItem[]`），使每个 batch（= 一次 user\_input 轮次）的 AI 头像 / 名字只出现一次。
 
-  - **ContentBlock → ContentItem 映射**：`text → { type:'message', content:[{ type:'output_text', text }] }`；`reasoning → { type:'reasoning', content:[{ type:'output_text', text }] }`（推理/思考过程；同一 batch 多条 **聚合为一条** 并标注 `count`（轮数），语义与运行时流式一致）；`tool_use → { type:'tool_call', id, name, args }`，同 batch 内聚合为一个 `{ type:'tool_call_group', children }`（**例外**：`tool_use{name='ask_user'}` 映射为 `{ type:'ask_user', id, call_id, args }`，由 `FAiChat` 的 `renderDialogueContentItem` 分流到 AskUserCard 渲染，见 [spec/f-ai-chat.md](./f-ai-chat.md) §中断交互）；`tool_result → 经 `    tool\_use\_id`**跨 batch** 匹配对应 tool_use 项附加`result    ` 字段（tool_result 与 tool_use 可能跨 batch，如 ask_user 的 tool_use 在 batch N、用户回答的 tool_result 在 batch N+1）；`artifact → 同 batch 聚合为一个 { type:'artifact', paths }\`（paths 为全部产物路径数组，对齐 tool\_call\_group 分组展示）。
+  - **ContentBlock → ContentItem 映射**：`text → { type:'message', content:[{ type:'output_text', text }] }`；`reasoning → { type:'reasoning', content:[{ type:'output_text', text }] }`（推理/思考过程；每块**独立成项**，**不聚合轮数、不标注 `count`**，与运行时流式一致）；`tool_use → { type:'tool_call', id, name, args }`（**每个工具调用独立成项，不建 `tool_call_group` 分组**；`args` 取 `input`：对象直接用、JSON 字符串解析、解析失败则不写该字段），唯一例外 `tool_use{name='ask_user'} → { type:'ask_user', id, call_id, args }`（由 `FAiChat` 的 `renderDialogueContentItem` 分流到 AskUserCard 渲染，见 [spec/f-ai-chat.md](./f-ai-chat.md) §中断交互）；`tool_result → 经 `tool_use_id` **跨 batch** 匹配对应 `tool_call` / `ask_user` 项并回填 `result`（`tool_call` 另回填 `is_error`）字段（tool_result 与 tool_use 可能跨 batch，如 ask_user 的 tool_use 在 batch N、用户回答的 tool_result 在 batch N+1）；`artifact → 同 batch 聚合为**一项** `{ type:'artifact', artifacts: [{ path, suffix?, size? }] }`（`artifacts` 为产物条目数组；同 `path` 命中只更新 `size`，粒度与运行时流式一致）。
 
-  - **content 展示顺序**：batch 冲刷时按 `reasoning → tool_call_group → ask_user → message → artifact` 稳定排序（与运行时流式通道一致，见 [spec/f-ai-chat.md](./f-ai-chat.md) §事件适配）。
+  - **content 展示顺序**：**MUST NOT** 排序——**完全保留后端块原序**（ADR-017「自然序」）。后端块序本身就是「思考 → 提问 / 工具 → 文本」交替的**执行叙事序**，工具调用与思考过程据此自然穿插在正文文本之间，**MUST NOT** 按 `type` 上提到消息顶部。与运行时流式通道口径一致（流式按**事件到达序**，见 [spec/f-ai-chat.md](./f-ai-chat.md) §事件适配），故 run 终态历史刷新**不会**再造成内容项重排。
 
   - user 消息保持独立 Semi `Message`（`content: string`，纯文本拼接）。
 

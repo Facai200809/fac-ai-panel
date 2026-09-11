@@ -13,7 +13,7 @@
 
   - `use-ag-ui-chat.ts`：内部 hook，消费 `AgentSubscriber`（自 `schemas/agent`）维护消息 / 生成状态，落地防御式增量模型与终态刷新。
 
-  - `ag-ui-adapter.ts`：内部纯函数，ag-ui 事件 → Semi `Message` / `ContentItem`（文本内容项携带 `messageId` 供查找；思考内容项流式聚合为单条带 `count`）。
+  - `ag-ui-adapter.ts`：内部纯函数，ag-ui 事件 → Semi `Message` / `ContentItem`（文本 / 思考 / 工具内容项均携带 `messageId` / `toolCallId` 供查找；思考内容项按轮次**独立成项**，不聚合、不标注 `count`）。
 
   - `types.ts`：组件 props / 配置类型（仅依赖 `@/schemas` 与 Semi 类型，agent 表面来自 `schemas/agent`）。
 
@@ -81,7 +81,7 @@
 
 - **MUST** 通过 `agent.runAgent(parameters, subscriber)` 传入 `AgentSubscriber`（自 `schemas/agent`），经其 per-event 回调消费事件；subscriber 的 CONTENT 回调收到**原始** **`delta`**（`@ag-ui/client` 已移除，不再有「滞后一个 delta」的 buffer 语义，ADR-006）。
 
-- **MUST** 事件→Semi 结构的映射遵循 ADR-002 映射表：`TEXT_MESSAGE_*` → `OutputMessage`/`OutputText`（内容项携带 `messageId`）；`TOOL_CALL_*` → `CustomToolCall`（`TOOL_CALL_RESULT` 写入 `result`）；`REASONING_MESSAGE_*` → `Reasoning`（内容项携带 `messageId`）；`STEP_*` → `AIChatDialogue.Step`；`RUN_*` → 占位消息 `status` 流转；`CUSTOM`/`RAW`（含订阅就绪事件）→ 忽略。
+- **MUST** 事件→Semi 结构的映射遵循 ADR-002 映射表 + ADR-016 口径：`TEXT_MESSAGE_*` → `OutputMessage`/`OutputText`（内容项携带 `messageId`）；`TOOL_CALL_*` → `CustomToolCall`（`TOOL_CALL_END` 的 `toolCallArgs` **MUST** 做形态归一化——对象原样透传、JSON 字符串解析为对象、数组 / 非法 JSON / 缺失 → `{}`，且解析失败**不得**抛错中断事件流；`TOOL_CALL_RESULT` 写入 `result` / `is_error`）；`REASONING_MESSAGE_*` → `Reasoning`（内容项携带 `messageId`）；`STEP_*` → `AIChatDialogue.Step`；`RUN_*` → 占位消息 `status` 流转；`CUSTOM`/`RAW`（含订阅就绪事件）→ 忽略。
 
 - **MUST** 防御式增量模型（补充决策 3：断线重连后端**不补发**错过事件）：
 
@@ -93,15 +93,21 @@
 
   - `TEXT_MESSAGE_END` / `REASONING_MESSAGE_END`：同上查找；找到则收尾（后端若携带完整 `textMessageBuffer` 则兜底替换，否则保持已累积文本），清累积；找不到 → 静默丢弃。
 
-  - `TOOL_CALL_END` / `TOOL_CALL_RESULT`：按 `toolCallId` 查找（去重——重连/重复事件不重复追加）；无活跃回合或找不到 → 静默丢弃。
+  - `TOOL_CALL_ARGS`（`delta`）：**仅累积进内存缓冲**（`toolCallId → 拼接后的 JSON 片段`），**不即时写入 chats**（半截 JSON 无法渲染）；**仅作** `TOOL_CALL_END` 未携带 args 时的兜底来源，非主路径（ADR-016 决策 2）。缺 `toolCallId` 或 `delta` → 忽略。
+
+  - `TOOL_CALL_END`：按 `toolCallId` **原位 upsert**（去重——重连 / 重复事件不重复追加；已有项时新 `name` / `args` 为空则保留旧值，防迟到 END 冲掉已建名称与入参）；`args` 取值 **MUST** 走优先级「END 携带的非空 `toolCallArgs` > `TOOL_CALL_ARGS` 累积缓冲 `JSON.parse` 成功 > `{}`」；缓冲**用后即清**（不跨 run 残留）；无活跃回合 → 静默丢弃（孤儿 TOOL\_CALL\_END）。
+
+  - `TOOL_CALL_RESULT`：按 `toolCallId` 查找顶层 `tool_call` / `ask_user` 内容项并回填（`tool_call` → `result` + `is_error`；`ask_user` → 仅 `result`）；无活跃回合或找不到 → 静默丢弃。
 
 - **MUST** `RUN_STARTED` 触发 `generating=true` + 追加助手占位消息（`status=in_progress`）；`sendMessage` / `resumeRun` 时**乐观**提前插入占位消息 + 置 `generating=true` + `runState='running'`（不等 `RUN_STARTED`），`RUN_STARTED` 检测到已有占位则不重复插入；`RUN_FINISHED`（`outcome.type=success`） → `status=completed`、`generating=false`、`runState=idle`，并触发 `onRunFinished`；`RUN_FINISHED`（`outcome.type=interrupt`） → `status=completed`、`generating=false`、`runState=waiting`，并解析 `interrupts[]` 驱动 ask\_user 卡片（见「中断交互」），**不触发** `onRunFinished`；`RUN_ERROR` → `status=failed` 且 `generating=false` 并上抛 `onError` + 触发 `onRunFinished`。
 
 - **MUST** `RUN_FINISHED` / `RUN_ERROR` 做 **runId 守卫**：只处理与当前活跃 run 匹配的事件，防止重连后上一个 run 的迟到收尾错误复位本轮状态。
 
-- **MUST** 助手消息 `content` 的展示顺序固定为：`reasoning`（思考）→ `tool_call_group`（工具调用组）→ `ask_user`（问答卡片）→ `message`（文本），与事件到达顺序无关；每次 content 增量更新后按此顺序稳定排序（同类型保持相对顺序，经 `ag-ui-adapter` 的 `sortContentItems` / `withSortedContent` 统一实现，历史适配通道复用）。
+- **MUST** 助手消息 `content` 的展示顺序 = **事件到达顺序**（ADR-017「自然序」）：内容项按「按 id 命中 → 原位替换（下标不动）；未命中 → 追加到末尾」维护，**MUST NOT** 按 `type` 重排。工具调用与思考过程据此**自然穿插**在正文文本之间，而非统一上提到消息顶部；`artifact` 落在首次 `ARTIFACT_UPDATED` 到达处，**不强制置尾**。与历史适配通道（保留后端块原序）口径一致，故 run 终态历史刷新**不会**造成内容项重排。
 
-- **MUST** reasoning（思考）内容项的轮数标注：历史适配通道将同一 batch 的多条 `reasoning` 块**聚合为一条**内容项并携带 `count`（轮数）；运行时流式通道同样将当前回合所有思考块（按不同 `reasoningMessageId` 区分轮次）**聚合为一条**思考项并携带 `count`（各轮文本按起始顺序保存在 `content` 数组）。Reasoning 渲染器读取 `count`，当 `count > 1` 时标题后缀「（N轮）」标识多轮思考。两条通道的聚合结构一致（`{ type:'reasoning', count, content: output_text[] }`），确保终态历史回落与流式展示对齐。
+- **MUST** reasoning（思考）内容项**按轮次独立成项**：以 `reasoningMessageId` 为稳定 id，每轮各占一条 `{ type:'reasoning', id, content: output_text[] }`，**不聚合为单条、不标注 `count`**，各轮按起始顺序平铺；两条通道口径一致（历史适配通道亦每块独立成项），确保终态历史回落与流式展示对齐。
+
+- **MUST** artifact（产物）内容项**每条助手消息至多一项**（ADR-016 决策 3）：`ARTIFACT_UPDATED`（`artifact-updated`）事件在当前回合助手消息的 `{ type:'artifact', artifacts: Artifact[] }` 项内按 `path` upsert——命中同 `path` 只更新 `size`（`suffix` / `path` 保持首次值），未命中则追加新条目；尚无该项时新建聚合项；无活跃回合 → 静默丢弃（孤儿 ARTIFACT\_UPDATED）。与历史适配通道「每 batch 聚合为一项」粒度一致。
 
 - **MUST NOT** 组件内部向 `@/schemas/chat.ts` 的业务 `ChatMessage` 做反向耦合；业务↔组件消息同步由 pages 经 `onMessagesChange` 负责。
 
@@ -167,7 +173,7 @@
 
   - **通道二（运行时流式）**：`RUN_FINISHED` 且 `outcome.type === 'interrupt'` 时进入 `runState='waiting'`（非 `idle`），`generating=false`，占位消息置 `status=completed`；将 `interrupts[]` 直接映射为 `AskUserMessage`（不带 `result`）。随后后端发 `TOOL_CALL_RESULT` 事件时，将 result 更新进对应 `AskUserMessage`。
 
-- **MUST NOT** 拼接 `TOOL_CALL_ARGS` delta 来渲染卡片（通道二靠 `interrupts[].metadata`，通道一靠 `tool_use.input`，两者数据一致且完整）。
+- **MUST NOT** 拼接 `TOOL_CALL_ARGS` delta 来渲染 **ask_user 卡片**（通道二靠 `interrupts[].metadata`，通道一靠 `tool_use.input`，两者数据一致且完整）。此限制**不适用于普通工具调用**——`tool_call` 项的 `args` 允许在 `TOOL_CALL_END` 未携带入参时回退 `TOOL_CALL_ARGS` 缓冲（见 §事件适配）。
 
 - **MUST** `AskUserCard` 的 UI 状态由 **`result`** **有无 +** **`conversation.status`** **+** **`submitting`** 决定（`conversation.status` 由 pages 经 props 传入，`submitting` 由组件内部 `generating` 注入）：
 
@@ -187,7 +193,7 @@
 
 - **MUST** 工具调用 / 思考块 / 步骤提供简陋默认渲染（基于 Semi 组件 + 设计 token，不追求美观）。
 
-- **MUST** 工具调用组默认渲染（`renderers/tool-call-renderer.tsx`）：栅格布局每行 4 列；每个工具调用渲染为**状态标签**——无结果=loading（`IconLoading` + `light-blue`）、失败（`is_error`）=`IconClose` + `red`、成功=`IconTick` + `green`；折叠头显示工具名与调用数。
+- **MUST** 工具调用默认渲染（`renderers/tool-call-renderer.tsx`，ADR-016 决策 4）：每条 `tool_call` **独立渲染**（无分组、无计数折叠头）。**状态标签**：无 `result` = loading（`IconSpin` + `light-blue`）、失败（`is_error`）= `IconClose` + `red`、成功 = `IconTick` + `green`；标签内显示工具名（配 `IconWrench`）。**调用详情**（`Collapse`，`itemKey='toolDetail'`）**默认折叠**，标题「调用详情」，内部分「入参」与「结果」两块——入参为 `JSON.stringify(args, null, 2)` 的 `<pre>`，结果保持后端**原文**（不二次格式化，避免破坏脚本输出 / 文件路径）；二者皆空时不渲染详情面板（流式中尚未收到 `TOOL_CALL_END` 的极短窗口）。
 
 - **MUST** 产物默认渲染（`renderers/artifact-renderer.tsx`）：卡片化展示产物条目（`Artifact`，`{path,suffix?,size?}`），图标/主题色按后缀映射；**MUST** 默认 artifact renderer 把 `onArtifactClick` 透传到每张卡片（卡片点击上抛该 artifact，pages 打开全局预览，ADR-012 决策 3）；用户经 `renderers.artifact` 自定义产物渲染时自行处理点击回调，组件不强制注入。
 
