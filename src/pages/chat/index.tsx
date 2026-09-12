@@ -8,6 +8,7 @@ import { List, Empty, Spin, Typography, Toast, Space, Button, Divider, Modal, In
 import styles from './index.module.less';
 import FCard from '@/components/f-card';
 import FAiChat, { DEFAULT_ROLE_CONFIG } from '@/components/f-ai-chat';
+import type { AgUiChatRunState } from '@/components/f-ai-chat';
 import { ArtifactCardItem } from '@/components/f-ai-chat/renderers/artifact-renderer';
 import { chatService } from '@/services/chat';
 import { modelService } from '@/services/model';
@@ -148,6 +149,7 @@ const ChatPage: React.FC = () => {
         registerConversation,
         refreshMessages,
         refreshConversation,
+        syncConversationStatus,
         renameConversation,
         updateConversationModelId,
         deleteConversation,
@@ -222,6 +224,21 @@ const ChatPage: React.FC = () => {
         const id = useChatStore.getState().conversationId;
         if (id) void refreshConversation(id);
     }, [refreshConversation]);
+
+    // run 状态变更分发（onRunStateChange，由 SSE 事件驱动，经 FAiChat → hook updateRunState 上抛）：
+    // - running：sendMessage / ask_user 回复（resumeRun）在乐观段立即置 running，早于 RUN_STARTED 事件，
+    //   本地把会话列表 status 置 running，让页面立即进 loading，消解后端事件延迟造成的空档/卡死假象；
+    // - waiting：ask_user 中断（RUN_FINISHED.interrupt）触发，需以权威数据刷新，调接口把会话 status 置 waiting。
+    // 取舍：running 用本地乐观写（快、防假死）；waiting 用接口刷新（列表等待态需后端确认）。
+    const handleRunStateChange = useCallback((state: AgUiChatRunState) => {
+        const id = useChatStore.getState().conversationId;
+        if (!id) return;
+        if (state === 'running') {
+            syncConversationStatus(id, 'running');
+        } else if (state === 'waiting') {
+            void refreshConversation(id);
+        }
+    }, [refreshConversation, syncConversationStatus]);
 
     // 打开产物预览：仅在存在真实会话时允许（media URL 需 conversation_id；草稿态无会话则忽略点击）
     const openArtifactPreview = useCallback((artifact: Artifact) => {
@@ -498,6 +515,7 @@ const ChatPage: React.FC = () => {
                         syncedMessages={initialMessages}
                         onRunFinished={handleRunFinished}
                         onRunStarted={handleRunStarted}
+                        onRunStateChange={handleRunStateChange}
                         placeholder="输入消息，Enter 发送"
                         // 空态由页面注入：业务空态（选 Agent 引导，拉真实 agents + 分页）属页面职责，
                         // 组件层不耦合具体空态实现（ADR-006 草稿态唯一入口）

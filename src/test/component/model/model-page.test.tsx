@@ -40,7 +40,8 @@ vi.mock('@douyinfe/semi-ui', () => {
     />
   );
   const Toast = { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() };
-  return { Button, Empty, Typography, Space, Spin, Tag, Modal, Form, Toast };
+  const Row = (props: any) => <div>{props.children}</div>;
+  return { Button, Empty, Typography, Space, Spin, Tag, Modal, Form, Toast, Row };
 });
 
 vi.mock('@douyinfe/semi-icons', () => ({

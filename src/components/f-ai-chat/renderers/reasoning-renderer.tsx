@@ -24,6 +24,14 @@ const headerTextStyle: React.CSSProperties = {
 };
 
 /**
+ * 流式生成时标题预览的尾部截取长度。
+ * 生成中从后往前展示最新思考，但 CSS text-overflow 的省略号只会裁掉文本末尾
+ * （即最新内容），所以必须在 JS 侧预裁 slice(-N) 并加前导「…」。
+ * 取 40：按 12px 字号、CJK 字宽 ≈ 12px 估算约 480px，常见聊天列宽下不会触发 CSS 省略。
+ */
+const headerTailMaxChars = 40;
+
+/**
  * 思考块简陋渲染。
  * 用 Collapse 折叠展示单轮思考内容，标题显示「思考过程」。
  * 流式中（isStreaming）默认展开以便跟随输出。
@@ -35,6 +43,11 @@ const ReasoningRenderer: React.FC<ReasoningRenderProps> = ({ content, isStreamin
     const el = bodyRef.current;
     if (el) el.scrollTop = el.scrollHeight;
   }, [content]);
+  // 生成中（isStreaming）标题从后往前展示最新思考，旧内容向左溢出省略；生成结束后回退为从头预览
+  const headerText =
+    isStreaming && content.length > headerTailMaxChars
+      ? `…${content.slice(-headerTailMaxChars)}`
+      : content;
   const childContentStyle: React.CSSProperties = {
     display: 'flex',
     flexDirection: 'column',
@@ -47,12 +60,12 @@ const ReasoningRenderer: React.FC<ReasoningRenderProps> = ({ content, isStreamin
   };
   return (
     <div style={{ margin: '8px 0' }}>
-      <Collapse defaultActiveKey={isStreaming ? ['reasoning'] : []} style={{ width: '100%' }}>
+      <Collapse style={{ width: '100%' }}>
         <Collapse.Panel
           className="reasoning-collapse"
-          header={<Space align='center' style={{ marginLeft: 8, minWidth: 0 }}>
+          header={<Space align='center' style={{ width: '100%', minWidth: 0 }}>
             <IconAIStrokedLevel1 size='small' />
-            <p style={headerTextStyle}>思考 · {content}</p>
+            <p style={headerTextStyle}>思考 · {headerText}</p>
           </Space>}
           itemKey="reasoning"
         >

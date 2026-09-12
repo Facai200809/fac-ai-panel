@@ -7,7 +7,23 @@
 import React, { type ReactNode } from 'react';
 import { Collapse, Space, Typography } from '@douyinfe/semi-ui';
 import type { ToolCallMessage } from '@/schemas/chat';
-import { IconClose, IconSpin, IconTick } from '@douyinfe/semi-icons';
+import {
+  IconBell,
+  IconBolt,
+  IconBook,
+  IconClose,
+  IconCode,
+  IconEdit,
+  IconFile,
+  IconFolderOpen,
+  IconLink,
+  IconOrderedList,
+  IconPuzzle,
+  IconSearch,
+  IconSpin,
+  IconTick,
+  IconWrench,
+} from '@douyinfe/semi-icons';
 
 
 /** 单个工具调用渲染的 props */
@@ -55,24 +71,42 @@ function hasResult(toolCall: ToolCallMessage): boolean {
   return typeof toolCall.result === 'string' && toolCall.result.length > 0;
 }
 
-/** 标题预览文本：优先入参单行 JSON，其次结果原文（nowrap 会把结果内换行折叠为空格） */
-function buildPreview(toolCall: ToolCallMessage): string {
-  if (hasArgs(toolCall)) return JSON.stringify(toolCall.args);
-  return toolCall.result ?? '';
-}
-
 /** 单个工具调用状态标签 */
-const toolCallStatus = ( toolCall :ToolCallMessage): "success" | "failed" | "loading" => {
+const toolCallStatus = (toolCall: ToolCallMessage): "success" | "failed" | "loading" => {
   if (!hasResult(toolCall)) return "loading";
   if (toolCall.is_error) return "failed";
   return "success";
 };
 
 
-const statusIconMap: {success: ReactNode,failed:ReactNode,loading:ReactNode} = {
-  success: <IconTick size='small'/>,
-  failed: <IconClose size='small'/>,
-  loading: <IconSpin size='small' spin/>
+const statusIconMap: { success: ReactNode, failed: ReactNode, loading: ReactNode } = {
+  success: <IconTick size='small' />,
+  failed: <IconClose size='small' />,
+  loading: <IconSpin size='small' spin />
+}
+
+/**
+ * 工具名 → 展示元信息（图标 + 中文别名），用于折叠标题。
+ * 图标目前是占位（已从 semi-icons 按语义大致对应挑选），后续可手动逐个替换。
+ * 未收录的工具名回退为显示原始 name、不渲染图标。
+ */
+const toolNameMap: { [key: string]: { icon: ReactNode; alias: string } } = {
+  run_script_by_deno: { icon: <IconCode size='small' />, alias: '跑脚本' },
+  run_script: { icon: <IconCode size='small' />, alias: '跑脚本' },
+  run_python_script: { icon: <IconCode size='small' />, alias: '跑脚本' },
+  read_file: { icon: <IconFile size='small' />, alias: '读文件' },
+  write_file: { icon: <IconEdit size='small' />, alias: '写文件' },
+  edit_file: { icon: <IconEdit size='small' />, alias: '改文件' },
+  ls_dir: { icon: <IconFolderOpen size='small' />, alias: '查目录' },
+  http_request: { icon: <IconLink size='small' />, alias: '上网' },
+  web_structure: { icon: <IconSearch size='small' />, alias: '查资料' },
+  web_fetch: { icon: <IconSearch size='small' />, alias: '查资料' },
+  web_search: { icon: <IconSearch size='small' />, alias: '查资料' },
+  memory_read: { icon: <IconBook size='small' />, alias: '回忆' },
+  memory_write: { icon: <IconOrderedList size='small' />, alias: '记事' },
+  ask_user: { icon: <IconBell size='small' />, alias: '提问题' },
+  activate_skill: { icon: <IconBolt size='small' />, alias: '激活技能' },
+  run_skill_script: { icon: <IconCode size='small' />, alias: '跑脚本' },
 }
 
 /**
@@ -91,13 +125,31 @@ const ToolCallRenderer: React.FC<ToolCallRendererProps> = ({ toolCall }) => {
   const showResult = hasResult(toolCall);
   const status = toolCallStatus(toolCall)
 
+  const extraInfo = toolCall.args?.comment? ` | ${toolCall.args.comment}` : ' | AI 偷懒了，没有写调用说明 😛';
+  
+
+  const getToolMeta = () => {
+    // 优先用有映射的
+    if (toolNameMap[toolCall.name]) return toolNameMap[toolCall.name];
+    //判断是否 MCP
+    if (toolCall.name.startsWith('mcp__')) {
+      // 只取第二段的命名空间
+      const namespace = toolCall.name.split('__')[1];
+      return { icon: <IconPuzzle size='small' />, alias: `MCP · ${namespace}` }
+    };
+    // 其他情况，回退为显示原始 name、渲染默认图标
+    return { icon: <IconWrench size='small' />, alias: toolCall.name };
+  }
+
+  const toolMeta = getToolMeta();
+
   return (
     <div style={{ width: '100%', margin: '8px 0' }}>
       <Collapse style={{ width: '100%' }}>
         <Collapse.Panel
-          header={<Space align='center' style={{ marginLeft: 8, minWidth: 0 }}>
-            {statusIconMap[status]}
-            <p style={headerTextStyle}>{toolCall.name}</p>
+          header={<Space align='center' style={{ minWidth: 0 }}>
+            {status === "success" ? toolMeta?.icon : statusIconMap[status]}
+            <p style={headerTextStyle}>{toolMeta?.alias ?? toolCall.name}{extraInfo}</p>
           </Space>}
           className={`tool-collapse-${status}`}
           itemKey='toolDetail'

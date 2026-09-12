@@ -276,7 +276,7 @@ describe('adaptMessages', () => {
         'assistant',
         [
           { type: 'reasoning', reasoning: '用户只是说你好，直接回复即可。' },
-          { type: 'tool_use', id: 'call_00', name: 'finish', input: { summary: '已向用户致以问候…' } },
+          { type: 'tool_use', id: 'call_00', name: 'search', input: { query: '你好' } },
         ],
         { batch: 1, created_at: 1787120500918 },
       ),
@@ -293,6 +293,31 @@ describe('adaptMessages', () => {
     // 第二条是散列的 assistant 消息，内容按 processed 顺序：reasoning → tool_call → message
     const items = result[1].content as Array<{ type: string; count?: number }>;
     expect(items.map((i) => i.type)).toEqual(['reasoning', 'tool_call', 'message']);
+  });
+
+  it('tool_use name=finish → 丢弃：不生成 tool_call，其 tool_result 按孤儿丢弃', () => {
+    const records = [
+      makeRecord(
+        'm1',
+        'assistant',
+        [
+          { type: 'tool_use', id: 'finish_1', name: 'finish', input: { summary: '已完成' } },
+          { type: 'text', text: '已回复' },
+        ],
+        { batch: 1 },
+      ),
+      makeRecord(
+        't1',
+        'tool',
+        [{ type: 'tool_result', tool_use_id: 'finish_1', content: 'ok', is_error: false }],
+        { batch: 1 },
+      ),
+    ];
+    const result = adaptMessages(records);
+    const items = result[0].content as Array<{ type: string; id?: string }>;
+    // finish 不渲染：不出现 finish 的 tool_call，对应的 tool_result 也不强造展示项
+    expect(items.map((i) => i.type)).toEqual(['message']);
+    expect(items.some((i) => i.id === 'finish_1')).toBe(false);
   });
 
   it('artifact 块 → 同一 batch 内聚合为一个 type=artifact ContentItem（ADR-016 决策 3）', () => {

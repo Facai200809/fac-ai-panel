@@ -144,6 +144,9 @@ function useAgUiChat(params: UseAgUiChatParams): UseAgUiChatReturn {
   const reasoningOrderRef = useRef<string[]>([]);
   // 工具入参 delta 缓冲（toolCallId → 累计 JSON 片段）：仅作 TOOL_CALL_END 未带 args 时的兜底
   const toolArgsBuffersRef = useRef<Map<string, string>>(new Map());
+  // 已丢弃的工具调用 id（finish 收尾信号）：仅 START 携带 name，识别后登记 id，
+  // 供后续 TOOL_CALL_ARGS/END/RESULT 按 id 兜底丢弃（END 往往不带 name，否则会误建空名工具卡）
+  const discardedToolCallIdsRef = useRef<Set<string>>(new Set());
 
   // 步骤列表（STEP_STARTED 推入，STEP_FINISHED 标记完成）
   const [steps, setSteps] = useState<StepRenderProps[]>([]);
@@ -198,6 +201,7 @@ function useAgUiChat(params: UseAgUiChatParams): UseAgUiChatReturn {
     reasoningBuffersRef.current.clear();
     reasoningOrderRef.current = [];
     toolArgsBuffersRef.current.clear();
+    discardedToolCallIdsRef.current.clear();
   }, []);
 
   // ── AgentSubscriber 构建 ──
@@ -353,6 +357,12 @@ function useAgUiChat(params: UseAgUiChatParams): UseAgUiChatReturn {
       onToolCallStartedEvent({ toolCallId, toolCallName }) {
         const msgId = assistantMessageIdRef.current;
         if (!msgId) return; // 无活跃回合 → 丢弃（含孤儿 TOOL_CALL_START）
+        // finish：AF 内部收尾信号工具，与 ask_user 同理单独提取——不建项、直接丢弃。
+        // 仅 START 携带 name，故登记其 id，供后续 ARGS/END/RESULT 按 id 兜底丢弃（防 END 空名误建）
+        if (toolCallName === 'finish') {
+          discardedToolCallIdsRef.current.add(toolCallId);
+          return;
+        }
         updateChats((prev) =>
           prev.map((m) =>
             m.id === msgId
@@ -365,6 +375,7 @@ function useAgUiChat(params: UseAgUiChatParams): UseAgUiChatReturn {
       // 工具入参增量：只累积进缓冲，不即时写入 chats。
       // 半截 JSON 无法渲染，工具项的 args 统一在 TOOL_CALL_END 落一次（与 reasoning 逐片可渲染的语义不同）。
       onToolCallArgsEvent({ toolCallId, delta }) {
+        if (discardedToolCallIdsRef.current.has(toolCallId)) return; // finish 入参增量不累积
         toolArgsBuffersRef.current.set(
           toolCallId,
           (toolArgsBuffersRef.current.get(toolCallId) ?? '') + delta,
@@ -378,6 +389,12 @@ function useAgUiChat(params: UseAgUiChatParams): UseAgUiChatReturn {
         if (!msgId) return; // 无活跃回合 → 丢弃（含孤儿 TOOL_CALL_END）
         const bufferedDelta = toolArgsBuffersRef.current.get(toolCallId);
         toolArgsBuffersRef.current.delete(toolCallId); // 用完即清，避免跨 run 残留
+        // finish：END 往往不带 name（此时 name 为空串），故按 START 登记的 id 兜底丢弃；
+        // name 命中作双保险（覆盖 START 遗失、仅 END 抵达的重连场景）
+        if (toolCallName === 'finish' || discardedToolCallIdsRef.current.has(toolCallId)) {
+          discardedToolCallIdsRef.current.delete(toolCallId);
+          return;
+        }
         const args = resolveToolCallArgs(toolCallArgs, bufferedDelta);
         updateChats((prev) =>
           prev.map((m) =>
@@ -391,6 +408,7 @@ function useAgUiChat(params: UseAgUiChatParams): UseAgUiChatReturn {
       // 工具结果：在 chats 中找含 toolCallId 的顶层内容项（tool_call / ask_user）→ 无则静默丢弃。
       // 不再有 group.children 结构，工具项与 ask_user 均在消息 content 顶层。
       onToolCallResultEvent({ toolCallId, content, isError }) {
+        if (discardedToolCallIdsRef.current.has(toolCallId)) return; // finish 结果不回填
         const holder = (chatsRef.current ?? []).find((m) =>
           Array.isArray(m.content) &&
           (m.content as SemiContentItem[]).some((item) => item?.id === toolCallId),
@@ -451,6 +469,7 @@ function useAgUiChat(params: UseAgUiChatParams): UseAgUiChatReturn {
     agent.attach(conversationId ?? null);
     const prev = mountedConvRef.current;
     mountedConvRef.current = conversationId ?? null;
+    const isGenerating = conversationStatus === 'waiting' || conversationStatus === 'running';
     if (prev !== null && prev !== (conversationId ?? null)) {
       setInternalChats([]);
       setSteps([]);
@@ -460,11 +479,16 @@ function useAgUiChat(params: UseAgUiChatParams): UseAgUiChatReturn {
       reasoningBuffersRef.current.clear();
       reasoningOrderRef.current = [];
       toolArgsBuffersRef.current.clear();
-      const ci = conversationStatus === 'waiting' || conversationStatus === 'running';
-      setGenerating(ci);
-      setRunState(conversationStatus === 'waiting' ? 'waiting' : ci ? 'running' : 'idle');
+      setGenerating(isGenerating);
+      setRunState(conversationStatus === 'waiting' ? 'waiting' : isGenerating ? 'running' : 'idle');
     }
-  }, [agent, conversationId, conversationStatus]);
+    // 续接进行中 run（当前会话 generating：running / waiting）：挂 subscriber 消费后续事件，
+    // 而**不** POST 新 run。attach 仅开通道不挂 subscriber，会让进行中 run 的事件在 agent.dispatch
+    // 处被 `subscriber 为 null` 静默丢弃 → 刷新 / 切换页面后消息断流、看不了进度（ADR-006 续接语义）。
+    if (conversationId && isGenerating) {
+      agent.catchUp(buildSubscriber());
+    }
+  }, [agent, conversationId, conversationStatus, buildSubscriber]);
 
   // 卸载：关闭通道 + 清订阅者
   useEffect(() => {

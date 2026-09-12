@@ -205,6 +205,9 @@ export function adaptMessages(records: MessageRecord[]): AdaptedMessage[] {
           content: [{ type: 'output_text', text: block.reasoning }],
         });
       } else if (block.type === 'tool_use') {
+        // finish：AF 内部收尾信号工具，与 ask_user 同理单独提取——不渲染、直接丢弃
+        // （不建 tool_call 项、不入 toolById 索引，其 tool_result 因索引未命中按孤儿丢弃）
+        if (block.name === 'finish') continue;
         if (block.name === 'ask_user') {
           // ── ask_user：映射为 type:'ask_user' ContentItem（ADR-005 §1）──
           const askUserItem: AdaptedContentItem = {

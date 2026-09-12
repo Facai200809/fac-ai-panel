@@ -456,6 +456,26 @@ describe('useAgUiChat', () => {
     expect(tc!.result).toBe('{"ok":true}');
   });
 
+  it('finish 工具 → 直接丢弃不渲染（START 带名登记 id，END 无名的空串也被按 id 兜底丢弃，不建空名卡）', async () => {
+    const { result } = renderHook(() => useAgUiChat({ agent }));
+    await act(async () => {
+      await result.current.sendMessage('hi');
+    });
+    const subscriber = getCapturedSubscriber(agent);
+    act(() => subscriber.onRunStartedEvent?.({ runId: 'r1' }));
+    // 真实序列：START 带 name=finish；TOOL_CALL_END 往往不带 name（空串）；仍有 RESULT
+    act(() => subscriber.onToolCallStartedEvent?.({ toolCallId: 'finish_1', toolCallName: 'finish' }));
+    act(() => subscriber.onToolCallArgsEvent?.({ toolCallId: 'finish_1', delta: '{"summary":"已完成"}' }));
+    act(() => subscriber.onToolCallEndEvent?.({ toolCallId: 'finish_1', toolCallName: '', toolCallArgs: { summary: '已完成' } }));
+    act(() => subscriber.onToolCallResultEvent?.({ toolCallId: 'finish_1', content: 'ok' }));
+    const chats = result.current.chats as SemiMessage[];
+    const last = chats[chats.length - 1];
+    const content = (last.content ?? []) as Array<{ type: string; id?: string }>;
+    // finish 全程不建任何 tool_call 项：既无带 id 的，也无 END 空名误建的空名卡
+    expect(content.some((c) => c.type === 'tool_call' && c.id === 'finish_1')).toBe(false);
+    expect(content.some((c) => c.type === 'tool_call')).toBe(false);
+  });
+
   it('TOOL_CALL_ARGS 增量累积成缓冲：END 不带 args 时回退解析（ADR-016 决策 2）', async () => {
     const { result } = renderHook(() => useAgUiChat({ agent }));
     await act(async () => {

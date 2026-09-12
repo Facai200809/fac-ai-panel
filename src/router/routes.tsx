@@ -53,9 +53,7 @@ const routes: RouteObject[] = [
       {
         path: 'mine',
         element: (
-          <RequireRole roles={['super_admin', 'tenant_admin']}>
-            <MinePage />
-          </RequireRole>
+          <MinePage />
         ),
       },
       {

@@ -112,6 +112,11 @@ vi.mock('@douyinfe/semi-ui', () => {
   const Row = (props: any) => <div>{props.children}</div>;
   const Col = (props: any) => <div>{props.children}</div>;
   const Tag = (props: any) => <span>{props.children}</span>;
+  const TagGroup = (props: any) => (
+    <span data-testid="skill-taggroup">
+      {(props.tagList ?? []).map((t: any) => String(t?.name ?? t)).join(' ')}
+    </span>
+  );
   const Descriptions = (props: any) => (
     <div>{(props.data ?? []).map((d: any) => <span key={d.key}>{String(d.value)}</span>)}</div>
   );
@@ -132,6 +137,7 @@ vi.mock('@douyinfe/semi-ui', () => {
     Row,
     Col,
     Tag,
+    TagGroup,
     Descriptions,
     Pagination,
     Modal,
