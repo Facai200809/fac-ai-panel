@@ -5,6 +5,9 @@
 // 支持半受控（initialMessages）与完全受控（controlledChats + onChatsChange）两种模式。
 // 防御机制（ADR-006 补充决策）：delta/END 一律先按 messageId 在 chats 中查找命中项，
 // 未命中（未收到过对应 START，多见于断线重连后孤儿增量）→ 静默丢弃，不报错不建脏数据。
+// 例外（tool_call 时序乱序防护）：TOOL_CALL_END / TOOL_CALL_RESULT 无主（对应 START 未到达，
+// 或尚无活跃回合）时**不丢弃**——先按 toolCallId 挂起缓存，待 START 到达后在
+// onToolCallStartedEvent 中配对合入 chats；run 终态时随 resetRunContext 一并清空。
 // 内容项顺序（ADR-017）：一律保持**插入序**（= 事件到达序），不按 type 重排。工具调用与思考过程
 // 据此自然穿插在正文文本之间；按 id 命中即原位替换（下标不动），未命中才追加到末尾。
 import { useState, useRef, useCallback, useEffect } from 'react';
@@ -147,6 +150,14 @@ function useAgUiChat(params: UseAgUiChatParams): UseAgUiChatReturn {
   // 已丢弃的工具调用 id（finish 收尾信号）：仅 START 携带 name，识别后登记 id，
   // 供后续 TOOL_CALL_ARGS/END/RESULT 按 id 兜底丢弃（END 往往不带 name，否则会误建空名工具卡）
   const discardedToolCallIdsRef = useRef<Set<string>>(new Set());
+  // ── 无主事件挂起队列（tool_call 时序乱序防护）──
+  // TOOL_CALL_END / TOOL_CALL_RESULT 先于对应 TOOL_CALL_START 到达（断线重连事件重放、
+  // 通道乱序）时，不丢不渲染：先按 toolCallId 缓存，待 START 到达后在 onToolCallStartedEvent
+  // 中配对合入 chats；run 终态（resetRunContext）时一并清空，避免跨 run 残留。
+  const pendingToolCallEndsRef = useRef<Map<string, { toolCallName: string; args: Record<string, unknown> }>>(
+    new Map(),
+  );
+  const pendingToolCallResultsRef = useRef<Map<string, { content: string; isError?: boolean }>>(new Map());
 
   // 步骤列表（STEP_STARTED 推入，STEP_FINISHED 标记完成）
   const [steps, setSteps] = useState<StepRenderProps[]>([]);
@@ -202,6 +213,8 @@ function useAgUiChat(params: UseAgUiChatParams): UseAgUiChatReturn {
     reasoningOrderRef.current = [];
     toolArgsBuffersRef.current.clear();
     discardedToolCallIdsRef.current.clear();
+    pendingToolCallEndsRef.current.clear();
+    pendingToolCallResultsRef.current.clear();
   }, []);
 
   // ── AgentSubscriber 构建 ──
@@ -363,13 +376,27 @@ function useAgUiChat(params: UseAgUiChatParams): UseAgUiChatReturn {
           discardedToolCallIdsRef.current.add(toolCallId);
           return;
         }
+        // ── 挂起配对：此前先到的孤儿 END/RESULT（无主挂起队列）此刻合入并清挂起 ──
+        // START 往往先到，pendingEnd/pendingResult 通常为空；仅在乱序/重放场景命中。
+        const pendingEnd = pendingToolCallEndsRef.current.get(toolCallId);
+        const pendingResult = pendingToolCallResultsRef.current.get(toolCallId);
         updateChats((prev) =>
           prev.map((m) =>
             m.id === msgId
-              ? upsertToolCall(m, { id: toolCallId, type: 'tool_call', name: toolCallName ?? '', args: {} })
+              ? upsertToolCall(m, {
+                  id: toolCallId,
+                  type: 'tool_call',
+                  name: toolCallName ?? pendingEnd?.toolCallName ?? '',
+                  args: pendingEnd?.args ?? {},
+                  ...(pendingResult
+                    ? { result: pendingResult.content, is_error: pendingResult.isError === true }
+                    : {}),
+                })
               : m,
           ),
         );
+        if (pendingEnd) pendingToolCallEndsRef.current.delete(toolCallId);
+        if (pendingResult) pendingToolCallResultsRef.current.delete(toolCallId);
       },
 
       // 工具入参增量：只累积进缓冲，不即时写入 chats。
@@ -386,7 +413,6 @@ function useAgUiChat(params: UseAgUiChatParams): UseAgUiChatReturn {
       // args 取值走 resolveToolCallArgs：END 携带的完整值优先，缺失时回退 delta 缓冲（ADR-016 决策 2）。
       onToolCallEndEvent({ toolCallId, toolCallName, toolCallArgs }) {
         const msgId = assistantMessageIdRef.current;
-        if (!msgId) return; // 无活跃回合 → 丢弃（含孤儿 TOOL_CALL_END）
         const bufferedDelta = toolArgsBuffersRef.current.get(toolCallId);
         toolArgsBuffersRef.current.delete(toolCallId); // 用完即清，避免跨 run 残留
         // finish：END 往往不带 name（此时 name 为空串），故按 START 登记的 id 兜底丢弃；
@@ -396,6 +422,15 @@ function useAgUiChat(params: UseAgUiChatParams): UseAgUiChatReturn {
           return;
         }
         const args = resolveToolCallArgs(toolCallArgs, bufferedDelta);
+        // ── 无主 END：无活跃回合，或 chats 中尚无该 tool_call 项（START 未到达）→ 挂起 ──
+        // 不丢不渲染，待对应 START 到达时在 onToolCallStartedEvent 配对合入 chats。
+        const holder = msgId
+          ? findMessageWithContentItem(chatsRef.current ?? [], toolCallId)
+          : undefined;
+        if (!holder) {
+          pendingToolCallEndsRef.current.set(toolCallId, { toolCallName, args });
+          return;
+        }
         updateChats((prev) =>
           prev.map((m) =>
             m.id === msgId
@@ -405,7 +440,7 @@ function useAgUiChat(params: UseAgUiChatParams): UseAgUiChatReturn {
         );
       },
 
-      // 工具结果：在 chats 中找含 toolCallId 的顶层内容项（tool_call / ask_user）→ 无则静默丢弃。
+      // 工具结果：在 chats 中找含 toolCallId 的顶层内容项（tool_call / ask_user）→ 无则挂起。
       // 不再有 group.children 结构，工具项与 ask_user 均在消息 content 顶层。
       onToolCallResultEvent({ toolCallId, content, isError }) {
         if (discardedToolCallIdsRef.current.has(toolCallId)) return; // finish 结果不回填
@@ -413,7 +448,12 @@ function useAgUiChat(params: UseAgUiChatParams): UseAgUiChatReturn {
           Array.isArray(m.content) &&
           (m.content as SemiContentItem[]).some((item) => item?.id === toolCallId),
         );
-        if (!holder) return;
+        if (!holder) {
+          // ── 无主 RESULT：对应 START 尚未到达（乱序/重放）→ 挂起，不丢不渲染 ──
+          // 待 START 到达时在 onToolCallStartedEvent 配对回填；run 终态随 resetRunContext 清空。
+          pendingToolCallResultsRef.current.set(toolCallId, { content, isError });
+          return;
+        }
         updateChats((prev) =>
           prev.map((m) => {
             if (m.id !== holder.id || !Array.isArray(m.content)) return m;
@@ -479,6 +519,9 @@ function useAgUiChat(params: UseAgUiChatParams): UseAgUiChatReturn {
       reasoningBuffersRef.current.clear();
       reasoningOrderRef.current = [];
       toolArgsBuffersRef.current.clear();
+      discardedToolCallIdsRef.current.clear();
+      pendingToolCallEndsRef.current.clear();
+      pendingToolCallResultsRef.current.clear();
       setGenerating(isGenerating);
       setRunState(conversationStatus === 'waiting' ? 'waiting' : isGenerating ? 'running' : 'idle');
     }
