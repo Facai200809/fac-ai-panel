@@ -7,11 +7,13 @@ import type {
   CreateConversationRequest,
   UpdateConversationRequest,
   MessageRecord,
+  UploadFileResponse,
 } from '@/schemas/chat';
 import type { ChatAgentSurface } from '@/schemas/agent';
 import type { PaginatedResult } from '@/schemas/common';
 import { conversationApi } from '@/apis/conversation';
 import { messageApi } from '@/apis/message';
+import { uploadApi } from '@/apis/upload';
 
 /** 列表查询参数（透传给 apis/conversation.ts） */
 interface ListConversationsParams {
@@ -56,8 +58,7 @@ const chatService = {
     return conversationApi.remove(id);
   },
 
-  /**
-   * 会话历史消息（分页）。取首页（page=1，per_page 默认 100 覆盖常规对话长度）。
+  /** 会话历史消息（分页）。取首页（page=1，per_page 默认 100 覆盖常规对话长度）。
    * 返回 PaginatedResult<MessageRecord>，store 持有 items。
    */
   async listMessages(conversationId: string): Promise<PaginatedResult<MessageRecord>> {
@@ -66,6 +67,11 @@ const chatService = {
       page: 1,
       per_page: 100,
     });
+  },
+
+  /** 上传用户文件到会话工作空间（POST /upload/{conversation_id}）。返回 workspace 相对路径（file 块引用用）。 */
+  async uploadConversationFile(conversationId: string, file: File): Promise<UploadFileResponse> {
+    return uploadApi.upload(conversationId, file);
   },
 
   /**

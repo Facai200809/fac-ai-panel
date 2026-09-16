@@ -2,13 +2,18 @@
 // 纯类型文件：只放 interface / type，不放函数与副作用（对齐 schemas 约定）
 // 结构对齐 ag-ui / 后端契约（ADR-006 §2 修订：类型自建，不依赖 @ag-ui/core）
 // 依赖方向：叶子模块，仅引用同为叶子的 schemas/chat（取 ResumeEntry），不 import 任何上层。
-import type { Artifact, ChatAcceptResponse, ResumeEntry } from './chat';
+import type { Artifact, ChatAcceptResponse, ContentBlock, ResumeEntry } from './chat';
 
 /** agent.messages 元素（对齐 ag-ui Message 的最小结构，组件侧不依赖 ag-ui 包） */
 interface AgentMessage {
   id: string;
   role: 'user' | 'assistant' | 'system' | 'tool';
-  content?: string;
+  /**
+   * 消息内容：纯字符串（无附件场景）或内容块数组（用户消息携带 file 块时）。
+   * 对齐后端 AguiMessage.content（serde untagged：旧字符串 / 新版块数组均透传）。
+   * 文件引用块 `{ type:'file', path }` 的 path 为 POST /upload 返回的 workspace 相对路径。
+   */
+  content?: string | ContentBlock[];
   name?: string;
   toolCallId?: string;
 }
@@ -145,6 +150,11 @@ interface ChatAgentSurface {
   isRunning: boolean;
   /** 解析于 POST 受理（job 入队确认），发送失败 reject；终态改由事件驱动 */
   runAgent(parameters: RunAgentParameters, subscriber: AgentSubscriber): Promise<ChatAcceptResponse>;
+  /**
+   * 幂等保证 threadId 非空：草稿态首调用经注入 createConversation 惰性建会话并回填。
+   * 供「文件上传编排」在 runAgent 前显式建立会话（先建会话 → 上传挂起文件 → 再组装含 file 块的消息发送）。
+   */
+  ensureThreadId(): Promise<void>;
   /** POST /chat/stop（协作式停止）+ 停止事件分发 */
   abortRun(): void | Promise<void>;
   /**

@@ -42,6 +42,8 @@ export type AdaptedContentItem = {
   result?: string;
   /** artifact（产物）专用：产物条目列表（{path,suffix,size}） */
   artifacts?: Artifact[];
+  /** file（用户上传文件引用块）专用：workspace 相对路径 */
+  path?: string;
   // ── tool_call / ask_user 通用（ADR-005）──
   /** = tool_use_id = call_id（AskUserMessage.id） */
   id?: string;
@@ -174,13 +176,32 @@ export function adaptMessages(records: MessageRecord[]): AdaptedMessage[] {
     if (role === 'user') {
       // 先冲刷待提交的 assistant batch
       flushBatch();
-      messages.push({
-        id: record.id,
-        role: 'user',
-        content: extractText(record.content),
-        status: 'completed',
-        createdAt: record.created_at,
-      });
+      // 用户消息默认展示为纯文本 string；若含 file 块（用户上传文件）则改为 ContentItem[]，
+      // 逐块映射 text→message 项、file→file 项（与流式通道 createUserMessageWithFiles 粒度对齐）。
+      const fileBlocks = record.content.filter(
+        (b): b is Extract<ContentBlock, { type: 'file' }> => b.type === 'file',
+      );
+      if (fileBlocks.length > 0) {
+        const items: AdaptedContentItem[] = [
+          { type: 'message', role: 'user', content: [{ type: 'output_text', text: extractText(record.content) }] },
+          ...fileBlocks.map((b) => ({ type: 'file', path: b.path })),
+        ];
+        messages.push({
+          id: record.id,
+          role: 'user',
+          content: items,
+          status: 'completed',
+          createdAt: record.created_at,
+        });
+      } else {
+        messages.push({
+          id: record.id,
+          role: 'user',
+          content: extractText(record.content),
+          status: 'completed',
+          createdAt: record.created_at,
+        });
+      }
       continue;
     }
 

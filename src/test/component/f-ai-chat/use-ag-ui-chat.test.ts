@@ -22,6 +22,10 @@ function createMockAgent(): ChatAgentSurface {
     attach: vi.fn(),
     addMessage: vi.fn(),
     setMessages: vi.fn(),
+    ensureThreadId: vi.fn(async function (this: unknown) {
+      // 模拟惰性建会话：ensureThreadId 后回填 threadId（草稿 → 真实会话）
+      (this as { threadId: string | null }).threadId = 'test-thread';
+    }) as unknown as () => Promise<void>,
   } as unknown as ChatAgentSurface;
 }
 
@@ -81,6 +85,59 @@ describe('useAgUiChat', () => {
     // 占位消息紧随用户消息之后（loading 气泡）
     expect(chats[chats.length - 1].role).toBe('assistant');
     expect(agent.runAgent).toHaveBeenCalledTimes(1);
+  });
+
+  it('sendMessage 带挂起附件（无 path）→ 惰性建会话后逐个上传，回填 path 并生成 file 块', async () => {
+    const uploadFile = vi.fn().mockImplementation(async (_cid: string, file: File) => ({
+      filename: file.name,
+      path: `uploads/${file.name}`,
+      size: 3,
+    }));
+    // 无会话（草稿）：threadId 为空
+    agent.threadId = null as unknown as string;
+    const ensureSpy = agent.ensureThreadId as unknown as ReturnType<typeof vi.fn>;
+    const { result } = renderHook(() => useAgUiChat({ agent, uploadFile }));
+    const f1 = { name: 'a.csv', size: 1 } as File;
+    const f2 = { name: 'b.pdf', size: 2 } as File;
+    await act(async () => {
+      await result.current.sendMessage('分析', [{ file: f1, name: 'a.csv' }, { file: f2, name: 'b.pdf' }]);
+    });
+    // 草稿无会话 → 触发 ensureThreadId（幂等建会话）
+    expect(ensureSpy).toHaveBeenCalledTimes(1);
+    // 挂起文件逐一上传到同会话
+    expect(uploadFile).toHaveBeenCalledTimes(2);
+    expect(uploadFile).toHaveBeenNthCalledWith(1, 'test-thread', f1);
+    expect(uploadFile).toHaveBeenNthCalledWith(2, 'test-thread', f2);
+    // 用户消息 content 为 [message 项, ...file 项]
+    const chats = result.current.chats as SemiMessage[];
+    const userMsg = chats.find((m) => m.role === 'user');
+    const content = userMsg!.content as Array<{ type: string; path?: string; content?: { type: string; text: string }[] }>;
+    expect(content[0].type).toBe('message');
+    expect(content[0].content?.[0].text).toBe('分析');
+    expect(content.slice(1).map((c) => c.path)).toEqual(['uploads/a.csv', 'uploads/b.pdf']);
+  });
+
+  it('sendMessage 附件已带 path（续聊 attach 即传）→ 不再调 uploadFile，直接入 file 块', async () => {
+    const uploadFile = vi.fn();
+    const { result } = renderHook(() => useAgUiChat({ agent, uploadFile }));
+    await act(async () => {
+      await result.current.sendMessage('继续', [{ file: { name: 'a.csv' } as File, name: 'a.csv', path: 'uploads/a.csv' }]);
+    });
+    expect(uploadFile).not.toHaveBeenCalled();
+    const chats = result.current.chats as SemiMessage[];
+    const userMsg = chats.find((m) => m.role === 'user');
+    const content = userMsg!.content as Array<{ type: string; path?: string }>;
+    expect(content.filter((c) => c.type === 'file').map((c) => c.path)).toEqual(['uploads/a.csv']);
+  });
+
+  it('sendMessage 带挂起附件但未注入 uploadFile → 报错且不触发 runAgent', async () => {
+    const onError = vi.fn();
+    const { result } = renderHook(() => useAgUiChat({ agent, onError }));
+    await act(async () => {
+      await result.current.sendMessage('带文件', [{ file: { name: 'a.csv' } as File, name: 'a.csv' }]);
+    });
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(agent.runAgent).not.toHaveBeenCalled();
   });
 
   it('sendMessage 应乐观置 generating=true + runState=running（不等 RUN_STARTED）', async () => {

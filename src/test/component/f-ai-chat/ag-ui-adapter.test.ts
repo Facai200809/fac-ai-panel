@@ -4,6 +4,8 @@ import { describe, it, expect } from 'vitest';
 
 import {
   createUserMessage,
+  createUserMessageWithFiles,
+  buildFileContentItem,
   createAssistantPlaceholder,
   buildTextContentItem,
   upsertToolCall,
@@ -56,6 +58,38 @@ describe('ag-ui-adapter', () => {
       expect(msg.content).toBe('hello');
       expect(typeof msg.id).toBe('string');
       expect(msg.id.length).toBeGreaterThan(0);
+    });
+  });
+
+  describe('createUserMessageWithFiles（发送带文件：text 块 + file 块）', () => {
+    it('应生成 role=user 的消息，content 为 [message 项, ...file 项]，message 内含文本', () => {
+      const msg = createUserMessageWithFiles('帮我分析', ['files/a.csv']);
+      expect(msg.role).toBe('user');
+      expect(msg.status).toBe('completed');
+      const items = msg.content as { type: string; role?: string; content?: { type: string; text: string }[]; path?: string }[];
+      expect(items).toHaveLength(2);
+      expect(items[0].type).toBe('message');
+      expect(items[0].role).toBe('user');
+      expect(items[0].content?.[0]).toEqual({ type: 'output_text', text: '帮我分析' });
+      expect(items[1]).toEqual({ type: 'file', path: 'files/a.csv' });
+    });
+
+    it('多个文件时每个 file 各占一项，顺序与入参一致', () => {
+      const msg = createUserMessageWithFiles('合并', ['a.pdf', 'b.docx']);
+      const files = (msg.content as { type: string; path?: string }[]).filter((c) => c.type === 'file');
+      expect(files.map((f) => f.path)).toEqual(['a.pdf', 'b.docx']);
+    });
+
+    it('无文件时仅 message 项（文件列表为空）', () => {
+      const msg = createUserMessageWithFiles('纯文本', []);
+      const items = msg.content as { type: string }[];
+      expect(items.map((c) => c.type)).toEqual(['message']);
+    });
+  });
+
+  describe('buildFileContentItem（file 块内容项）', () => {
+    it('应返回 { type:file, path } 结构', () => {
+      expect(buildFileContentItem('files/x.xlsx')).toEqual({ type: 'file', path: 'files/x.xlsx' });
     });
   });
 

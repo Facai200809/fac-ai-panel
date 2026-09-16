@@ -16,6 +16,17 @@ h6 {
   padding: 0;
 }
 
+/* AIChatInput 附件占位卡：加垂直呼吸感，避免贴边挤压（Semi 内置 .semi-aiChatInput-attachment） */
+.semi-aiChatInput-attachment {
+  height: auto !important;
+}
+
+.semi-ai-chat-dialogue-container-right .semi-ai-chat-dialogue-content-custom-renderer {
+  display: flex;
+  text-align: right;
+  justify-content: flex-end;
+}
+
 
 *::-webkit-scrollbar {
   /*滚动条整体样式*/
@@ -72,7 +83,7 @@ body {
   border-right: 4px solid rgba(var(--semi-indigo-5), 1);
 }
 
-.semi-radio-cardRadioGroup_checked_disabled.semi-radio-cardRadioGroup{
+.semi-radio-cardRadioGroup_checked_disabled.semi-radio-cardRadioGroup {
   background-color: rgba(var(--semi-indigo-0), 1);
   border-color: transparent;
   border-right: 4px solid rgba(var(--semi-indigo-5), 1);
@@ -81,15 +92,15 @@ body {
 .semi-radio-cardRadioGroup_checked:hover {
   border-color: transparent;
   border-right: 4px solid rgba(var(--semi-indigo-5), 1) !important;
-  
+
 }
 
 .semi-collapse-item {
   border-bottom: none !important;
 }
 
-.tool-collapse-success{
-.semi-collapse-header {
+.tool-collapse-success {
+  .semi-collapse-header {
     margin: 0;
     background-color: rgba(var(--semi-green-0), 1);
     color: rgba(var(--semi-green-6), 1);
@@ -98,8 +109,8 @@ body {
   }
 }
 
-.tool-collapse-failed{
-.semi-collapse-header {
+.tool-collapse-failed {
+  .semi-collapse-header {
     margin: 0;
     background-color: rgba(var(--semi-pink-0), 1);
     color: rgba(var(--semi-pink-6), 1);

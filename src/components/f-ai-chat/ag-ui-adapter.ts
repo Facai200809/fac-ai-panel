@@ -55,6 +55,33 @@ function createUserMessage(text: string): SemiMessage {
   };
 }
 
+/**
+ * 创建带文件附件的用户消息（onMessageSend 携带已上传文件路径时调用）。
+ * content 为内容项数组：首个为文本 message 项，其后紧跟各 file 块卡片项——
+ * 对话区用户消息的自然展示顺序即「先文字、后文件面板」。
+ * `as unknown as SemiContentItem` 为既有逃逸点（file 为自定义内容类型，Semi 联合未收录）。
+ */
+function createUserMessageWithFiles(text: string, filePaths: string[]): SemiMessage {
+  const items: SemiContentItem[] = [
+    { type: 'message', role: 'user', content: [{ type: 'output_text', text }] },
+  ];
+  for (const path of filePaths) items.push(buildFileContentItem(path));
+  return {
+    id: generateMessageId(),
+    role: 'user',
+    status: 'completed',
+    content: items,
+  };
+}
+
+/**
+ * 文件块内容项：`{ type:'file', path }`（用户上传文件引用，不对齐 Semi 原生消息/输出类型）。
+ * 由 createUserMessageWithFiles（发送）与运行时通道追加（历史/回显复用）调用。
+ */
+function buildFileContentItem(path: string): SemiContentItem {
+  return { type: 'file', path } as unknown as SemiContentItem;
+}
+
 // ════════════════════════════════════════════
 // ContentItem 生成函数
 // ════════════════════════════════════════════
@@ -445,6 +472,8 @@ export {
   generateMessageId,
   createAssistantPlaceholder,
   createUserMessage,
+  createUserMessageWithFiles,
+  buildFileContentItem,
   buildTextContentItem,
   upsertToolCall,
   asToolCallMessage,

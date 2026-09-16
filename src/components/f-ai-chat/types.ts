@@ -5,7 +5,7 @@ import type { AgentMessage, ChatAgentSurface, RunAgentParameters } from '@/schem
 // Semi 原生组件 props 类型从 lib/es 深路径导入（包 exports 已声明，类型稳定）
 import type { AIChatDialogueProps } from '@douyinfe/semi-ui/lib/es/aiChatDialogue/interface';
 import type { AIChatInputProps } from '@douyinfe/semi-ui/lib/es/aiChatInput/interface';
-import type { Artifact, AskUserArgs, ConversationStatus, ToolCallMessage } from '@/schemas/chat';
+import type { Artifact, AskUserArgs, ConversationStatus, ToolCallMessage, UploadFileResponse } from '@/schemas/chat';
 import type { ModelSelectOption } from '@/schemas/model';
 import type { AgentSelectOption } from '@/schemas/agent-management';
 // 本地 svg 资源：Vite 编译为 URL 字符串（avatar 字段接受 url）
@@ -68,6 +68,8 @@ interface AgUiRendererOverrides {
   reasoning?: (props: ReasoningRenderProps) => React.ReactNode;
   /** 产物渲染（默认用 ArtifactRenderer） */
   artifact?: (props: ArtifactRenderProps) => React.ReactNode;
+  /** 用户上传文件块渲染（默认 FileRenderer：单文件卡片，复用 ArtifactCardItem 视觉） */
+  file?: (props: { path: string }) => React.ReactNode;
   /** 步骤渲染（默认用 StepRenderer） */
   step?: (props: StepRenderProps) => React.ReactNode;
 }
@@ -98,6 +100,20 @@ interface AskUserCardProps {
 // ════════════════════════════════════════════
 // FAiChatProps — 主组件 props
 // ════════════════════════════════════════════
+
+/**
+ * 待发送的用户附件（输入区 attachments → sendMessage）。
+ * 已上传的携带 `path`（续聊 attach 即上传，存 attachment.response.path）；
+ * 挂起的只有 `file`（首聊草稿无 conversation_id，发送时才上传拿 path）。
+ */
+interface ChatAttachmentInput {
+  /** 本地文件实例 */
+  file: File;
+  /** 原始文件名 */
+  name: string;
+  /** workspace 相对路径（已上传才有） */
+  path?: string;
+}
 
 /**
  * FAiChat 组件 props。
@@ -166,6 +182,8 @@ interface FAiChatProps {
   emptyState?: React.ReactNode;
   /** 产物卡片点击回调（pages 注入，打开全局 SideSheet 预览；默认无） */
   onArtifactClick?: (artifact: Artifact) => void;
+  /** 用户文件上传回调（pages 注入，内部经 services/uploadConversationFile）：返回 workspace 相对路径（file 块 path 用） */
+  uploadFile?: (conversationId: string, file: File) => Promise<UploadFileResponse>;
 
   // ── 杂项 ──
   /** 输入框占位符 */
@@ -221,6 +239,7 @@ export type {
   StepRenderProps,
   AgUiRendererOverrides,
   AskUserCardProps,
+  ChatAttachmentInput,
   FAiChatProps,
 };
 

@@ -4,19 +4,23 @@
 // 输出一个配置即用的完整对话组件。
 import React, { useMemo, useCallback, useEffect } from 'react';
 import { AIChatDialogue, AIChatInput, Empty } from '@douyinfe/semi-ui';
+import type { UploadProps } from '@douyinfe/semi-ui/lib/es/upload';
 import type { DialogueContentItemRendererMap } from '@douyinfe/semi-ui/lib/es/aiChatDialogue/interface';
 import type { MessageContent } from '@douyinfe/semi-ui/lib/es/aiChatInput/interface';
+import type { FileItem } from '@douyinfe/semi-ui/lib/es/upload';
+import type { customRequestArgs } from '@douyinfe/semi-ui/lib/es/upload/interface';
 
 import { useAgUiChat } from './use-ag-ui-chat';
 import { asToolCallMessage } from './ag-ui-adapter';
 import { DEFAULT_ROLE_CONFIG } from './types';
-import type { FAiChatProps, AgUiRendererOverrides, ArtifactRenderProps } from './types';
+import type { FAiChatProps, AgUiRendererOverrides, ArtifactRenderProps, ChatAttachmentInput } from './types';
 import type { ConversationStatus, ResumeEntry, AskUserArgs } from '@/schemas/chat';
 
 import ToolCallRenderer from './renderers/tool-call-renderer';
 import ReasoningRenderer from './renderers/reasoning-renderer';
 import StepRenderer from './renderers/step-renderer';
 import ArtifactRenderer from './renderers/artifact-renderer';
+import FileRenderer from './renderers/file-renderer';
 import AskUserCard from './renderers/ask-user-card';
 import InputConfigureArea from './input-configure-area';
 // ⚠️ 临时联调埋点（讨论完折叠方案后删除本 import 与下方 useEffect）
@@ -30,6 +34,7 @@ const DEFAULT_RENDERERS: AgUiRendererOverrides = {
   toolCall: (props) => <ToolCallRenderer {...props} />,
   reasoning: (props) => <ReasoningRenderer {...props} />,
   artifact: (props) => <ArtifactRenderer {...props} />,
+  file: (props) => <FileRenderer path={props.path} />,
   step: (props) => <StepRenderer {...props} />,
 };
 
@@ -48,6 +53,21 @@ function extractTextFromContent(content: MessageContent): string {
     })
     .filter(Boolean)
     .join('\n');
+}
+
+/**
+ * 单个附件（Semi FileItem）→ 待发送元（ChatAttachmentInput）。
+ * 已上传（续聊 attach 即传，响应存 `response.path`）→ 携带 path；否则视为挂起（仅 file，发送时再上传）。
+ * `it.fileInstance` 为上传控件保证存在的本地文件实例。
+ */
+function fileItemToChatAttachment(it: FileItem): ChatAttachmentInput {
+  const resp = it.response as { path?: unknown } | undefined;
+  const path = typeof resp?.path === 'string' ? resp.path : undefined;
+  return {
+    file: it.fileInstance!,
+    name: it.name,
+    ...(path ? { path } : {}),
+  };
 }
 
 /** 从单条 Reasoning ContentItem 中拼接本轮思考文本（每轮独立成项，内部 output_text 通常仅一段） */
@@ -96,6 +116,13 @@ function buildContentItemRenderer(
       return renderers.artifact!({ artifacts });
     };
   }
+  // ── file → FileRenderer（用户上传文件引用块，单文件卡片）──
+  if (renderers.file) {
+    map['file'] = (item) => {
+      const fileItem = item as { path?: unknown };
+      return renderers.file!({ path: typeof fileItem.path === 'string' ? fileItem.path : '' });
+    };
+  }
   // ── ask_user → AskUserCard（ADR-005 §5）──
   map['ask_user'] = (item) => {
     const askItem = item as {
@@ -136,6 +163,8 @@ const FAiChat: React.FC<FAiChatProps> = (props) => {
     // 转换与参数
     transformInput,
     runParameters,
+    // 用户文件上传回调（pages 注入；挂起附件 / 续聊 attach 上传用）
+    uploadFile,
     // 钩子
     onMessagesChange,
     onRunStateChange,
@@ -179,6 +208,7 @@ const FAiChat: React.FC<FAiChatProps> = (props) => {
     initialMessages,
     transformInput,
     runParameters,
+    uploadFile,
     conversationStatus,
     onMessagesChange,
     onRunStateChange,
@@ -226,6 +256,44 @@ const FAiChat: React.FC<FAiChatProps> = (props) => {
 
   // ── 输入框锁定：waiting 态也禁用（ADR-005 §3）──
   const inputLocked = generating || runState === 'waiting';
+
+  // ── 附件自定义上传（ADR-018：文件上传 + chat 携带 file 块）──
+  // Semi AIChatInput 选完文件即触发 customRequest。据此分两段串接后端两段式流程：
+  // - 首聊草稿（threadId 为空）：此刻尚无 conversation_id，无法上传 → **挂起不 resolve**，
+  //   仅把文件留在附件列表展示；真正上传推迟到 onMessageSend → sendMessage 内 ensureThreadId 后统一传。
+  // - 续聊 / 已建会话（threadId 非空）：attach 即用 conversation_id 立即上传，回填 path 供 file 块使用。
+  // 未注入 uploadFile（组件无上传能力）时一律挂起（发送时由 sendMessage 报错）。
+  const customRequest = useCallback(
+    (opts: customRequestArgs) => {
+      const { fileInstance, onSuccess, onError } = opts;
+      // ⚠️ 临时联调埋点：观察 pick 后 customRequest 是否触发、uploadFile/cid 是否存在
+      console.info('[facai-debug] customRequest 触发', JSON.stringify({
+        fileName: fileInstance?.name ?? null,
+        size: fileInstance?.size ?? null,
+        hasUploadFile: !!uploadFile,
+        cid: conversationId ?? agent.threadId ?? null,
+      }));
+      if (!uploadFile) return; // 无上传能力 → 挂起
+      const cid = conversationId ?? agent.threadId;
+      if (!cid) return; // 首聊草稿，无会话 id → 挂起（发送时再传）
+      uploadFile(cid, fileInstance)
+        .then((resp) => {
+          // ⚠️ 临时联调埋点：上传成功后确认 path 是否回填
+          console.info('[facai-debug] customRequest 上传成功', JSON.stringify(resp));
+          onSuccess(resp);
+        })
+        .catch((err) => {
+          // ⚠️ 临时联调埋点：上传失败原因
+          console.error('[facai-debug] customRequest 上传失败', err instanceof Error ? err.message : String(err));
+          // 上传失败：调用方介入错误提示，不 resolve（Semi 会保留文件项并提示上传失败态）
+          onError({ status: 0 });
+        });
+    },
+    [uploadFile, conversationId, agent],
+  );
+
+  // customRequest 场景下 action 不被实际使用，但 UploadProps 类型要求必填，补占位空串以满足类型契约。
+  const uploadProps = useMemo<UploadProps>(() => ({ customRequest, action: '' }), [customRequest]);
 
   const hasChats = !!chats && chats.length > 0;
 
@@ -295,11 +363,18 @@ const FAiChat: React.FC<FAiChatProps> = (props) => {
         )}
         onMessageSend={(content) => {
           const text = extractTextFromContent(content);
-          if (text) {
-            void sendMessage(text);
+          // 附件从 content.attachments（Semi FileItem[]）归一为待发送元（含已上传 path 或挂起 file）
+          const atts = (content.attachments ?? []).map((it) => fileItemToChatAttachment(it));
+          // 文本或附件任一存在即可发送（纯文件消息也合法，chat 含 file 块 + 空 text）
+          if (text || atts.length > 0) {
+            void sendMessage(text, atts.length > 0 ? atts : undefined);
           }
         }}
         onStopGenerate={stopGenerate}
+        // uploadProps 是 Semi 的嵌套对象 prop（UploadProps），必须整体传入，不能展开。
+        // 展开成 customRequest= 会让 AIChatInput.props.uploadProps 为 undefined，
+        // pick 文件时 UploadFoundation.addFilesToList 解构 onChange 抛 TypeError（传文件无反应）。
+        uploadProps={uploadProps}
         {...inputProps}
       />
     </div>

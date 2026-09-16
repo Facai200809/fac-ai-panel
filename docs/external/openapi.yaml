@@ -2585,6 +2585,38 @@ paths:
       security:
       - bearer_jwt: []
       x-auth: super_admin
+  /upload/{conversation_id}:
+    post:
+      tags:
+      - upload
+      description: '上传用户文件到会话工作空间 uploads/ 目录（multipart/form-data，字段：file，单个文件）。返回 workspace 相对路径（如 uploads/report.md），前端将其放入 POST /chat 消息的 file 块（content: [{type:''file'', path}]），AI 据此调 read_file 工具读取分析（ADR-053）。鉴权=JWT+会话归属（管理员豁免）；安全=扩展名白名单+越界防护+10MB 上限+重名防覆盖。'
+      operationId: upload_file
+      parameters:
+      - name: conversation_id
+        in: path
+        description: 会话 ID（雪花 ID 十进制）
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: 上传成功，返回 workspace 相对路径
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UploadFileResponse'
+        '401':
+          description: 未登录或无权上传到该 conversation
+        '404':
+          description: conversation 不存在
+        '422':
+          description: 参数错误：缺文件 / 文件过大 / 扩展名不在白名单 / multipart 解析失败
+        '500':
+          description: 落盘失败（创建目录 / 写入文件）
+      security:
+      - bearer_jwt: []
+      x-auth: jwt
   /user/create:
     post:
       tags:
@@ -2936,15 +2968,22 @@ components:
           type: string
     AguiMessage:
       type: object
-      description: AG-UI 消息（简化版，只需提取文本内容）
+      description: |-
+        AG-UI 消息（ADR-053 改造：content 支持块数组，向后兼容旧纯字符串格式）
+
+        `content` 接受两种形态（serde untagged 自动分发）：
+        - 旧格式：纯字符串 `"帮我分析这个文件"` → 包装为 `[Text { text }]`
+        - 新格式：块数组 `[{type:"text",text:"..."},{type:"file",path:"uploads/xxx.md"}]` → 原样
+        空字符串 → 空 `Vec`。缺省字段 → 空 `Vec`。
+        用户上传文件场景：把 POST /upload 返回的相对路径放进 file 块，AI 据此调 read_file 读取。
       required:
       - role
       properties:
         content:
-          type:
-          - string
-          - 'null'
-          description: 文本内容（可空——assistant 可只带 toolCalls）
+          type: array
+          items:
+            $ref: '#/components/schemas/ContentBlock'
+          description: 消息内容块（兼容字符串 / 块数组两种 wire 形态）
         role:
           type: string
           description: 消息角色（user / assistant / system / ...）
@@ -3113,6 +3152,26 @@ components:
             type: string
             enum:
             - artifact
+      - type: object
+        description: |-
+          用户上传文件引用块（ADR-053）
+
+          仅存储 workspace 相对路径（如 "uploads/report.md"），**不嵌入文件内容**。
+          用户先经 POST /upload 上传文件落盘到会话工作空间 uploads/ 目录，再把相对路径
+          放进消息的 file 块；构建 LLM 上下文时转成提示文本引导模型调用 read_file 读取
+          （区别于 Artifact 块——后者是 agent 产物、不进 LLM 上下文）。
+          序列化 tag = `file`：`{ "type": "file", "path": "uploads/xxx.md" }`
+        required:
+        - path
+        - type
+        properties:
+          path:
+            type: string
+            description: workspace 相对路径（conv-{id}/ 下，即 "uploads/xxx.md"）
+          type:
+            type: string
+            enum:
+            - file
       description: |-
         消息内容块——LLM 输出和工具结果的基本单元
 
@@ -3292,6 +3351,11 @@ components:
           type: string
         name:
           type: string
+        transport:
+          type:
+          - string
+          - 'null'
+          description: 传输形式 Optional；None = auto（运行时探测）。合法：auto/streamable_http/sse
     CreateMemoryRequest:
       type: object
       description: 创建记忆请求
@@ -3576,8 +3640,8 @@ components:
           $ref: '#/components/schemas/McpServerStatus'
           description: 运行态
         transport:
-          type: string
-          description: 传输形式（本期固定 streamable_http，字段预留枚举语义）
+          $ref: '#/components/schemas/McpTransport'
+          description: 传输形式（三态：auto | streamable_http | sse，ADR-041 按存储值强制分派）
         visibility:
           $ref: '#/components/schemas/Visibility'
           description: 可见性（ADR-031）：仅 private | tenant（mcp 不上市场，无 global）
@@ -3621,6 +3685,13 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/McpToolInfo'
+    McpTransport:
+      type: string
+      description: MCP 传输形式（ADR-041：多传输；按存储值强制分派）
+      enum:
+      - auto
+      - streamable_http
+      - sse
     MemoryRecord:
       type: object
       description: |-
@@ -4413,6 +4484,27 @@ components:
           type:
           - string
           - 'null'
+    UploadFileResponse:
+      type: object
+      description: |-
+        用户文件上传响应（POST /upload/{conversation_id}，ADR-053）
+
+        前端得到 `path`（workspace 相对路径，如 `uploads/report.md`）后，
+        在 POST /chat 消息的 file 块中引用该路径，AI 据此调 read_file 读取分析。
+      required:
+      - path
+      - filename
+      - size
+      properties:
+        filename:
+          type: string
+          description: 原始文件名（清洗后 basename）
+        path:
+          type: string
+          description: workspace 相对路径（前端放入消息 file 块的 path 字段）
+        size:
+          type: string
+          description: 文件大小智能单位字符串（如 "50B" / "32K" / "64M"）
     User:
       type: object
       description: 用户（不含 password_hash）

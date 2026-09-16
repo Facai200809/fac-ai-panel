@@ -1,5 +1,4 @@
 // use-ag-ui-chat.ts
-// selfcheck:ignore-contract -- 本次仅补充 useCallback 依赖数组（lint 修复），可观测行为不变。
 // 内部 hook：封装两段式事件订阅（ChatAgent subscriber）→ Semi chats 状态机（防御式增量模型）。
 // 管理消息列表、generating、runState，暴露 sendMessage / stopGenerate / resumeRun。
 // 支持半受控（initialMessages）与完全受控（controlledChats + onChatsChange）两种模式。
@@ -13,11 +12,13 @@ import type { ChatAgentSurface } from '@/schemas/agent';
 import type { AIChatDialogueProps } from '@douyinfe/semi-ui/lib/es/aiChatDialogue/interface';
 
 import type { AgUiChatRunState, StepRenderProps } from './types';
-import type { ResumeEntry, ConversationStatus } from '@/schemas/chat';
+import type { ResumeEntry, ConversationStatus, UploadFileResponse } from '@/schemas/chat';
+import type { ChatAttachmentInput } from './types';
 import {
   generateMessageId,
   createAssistantPlaceholder,
   createUserMessage,
+  createUserMessageWithFiles,
   buildTextContentItem,
   upsertToolCall,
   resolveToolCallArgs,
@@ -53,6 +54,8 @@ interface UseAgUiChatParams {
   initialMessages?: SemiChats;
   /** 发送前改写 agent.messages 数组（可加 system prompt / 附加上下文 / 改写文本），默认 identity */
   transformInput?: (messages: AgentMessage[]) => AgentMessage[];
+  /** 用户文件上传回调（pages 注入）：发送挂起附件 / 续聊 attach 上传时调用，返回 workspace 相对路径（file 块 path 用） */
+  uploadFile?: (conversationId: string, file: File) => Promise<UploadFileResponse>;
   runParameters?: RunAgentParameters;
   /**
    * 当前会话状态（后端 source of truth）。
@@ -86,7 +89,7 @@ interface UseAgUiChatReturn {
   generating: boolean;
   runState: AgUiChatRunState;
   // 动作
-  sendMessage: (text: string) => Promise<void>;
+  sendMessage: (text: string, attachments?: ChatAttachmentInput[]) => Promise<void>;
   stopGenerate: () => Promise<void>;
   /** resume 恢复中断 run（仅 waiting 态有效） */
   resumeRun: (entries: ResumeEntry[]) => Promise<void>;
@@ -109,6 +112,7 @@ function useAgUiChat(params: UseAgUiChatParams): UseAgUiChatReturn {
     initialMessages,
     transformInput,
     runParameters,
+    uploadFile,
     conversationStatus,
     onRunFinished,
     syncedMessages,
@@ -516,18 +520,48 @@ function useAgUiChat(params: UseAgUiChatParams): UseAgUiChatReturn {
    * POST 受理失败（422 running/waiting 等非法请求，无事件回补）→ catch 中手动把占位消息置 failed。
    */
   const sendMessage = useCallback(
-    async (text: string) => {
+    async (text: string, attachments?: ChatAttachmentInput[]) => {
       if (generating || runState === 'waiting') return; // 防重入（waiting 态需先 resume）
 
+      // 0. 文件上传编排（挂起附件 / 续聊引入的附件）：
+      //    - 首聊草稿（threadId 为空）：先 ensureThreadId 惰性建会话，再逐个上传挂起文件拿 path；
+      //    - 续聊（threadId 已有）：attach 即已上传（attachment 带 path）；对仍挂起的兜底上传。
+      //    上传完成回填 a.path，供下方组装 file 块。
+      const pending = (attachments ?? []).filter((a) => !a.path);
+      // ⚠️ 临时联调埋点：观察发送时附件编排状态
+      console.info('[facai-debug] sendMessage 附件编排', JSON.stringify({
+        attachments: (attachments ?? []).map((a) => ({ name: a.name, hasPath: !!a.path, path: a.path ?? null })),
+        pendingCount: pending.length,
+        hasUploadFile: !!uploadFile,
+        threadId: agent.threadId ?? null,
+      }));
+      if (pending.length > 0) {
+        if (!uploadFile) {
+          onError?.(new Error('缺少文件上传能力'));
+          return;
+        }
+        await agent.ensureThreadId(); // 幂等：草稿建会话回填，续聊立即通过
+        const cid = agent.threadId!; // override：ensureThreadId 后必非空（建会话失败已 throw）
+        const resps = await Promise.all(pending.map((a) => uploadFile(cid, a.file)));
+        for (let i = 0; i < pending.length; i += 1) pending[i].path = resps[i].path;
+      }
+      const uploadedPaths = (attachments ?? [])
+        .filter((a) => !!a.path)
+        .map((a) => a.path!); // override：filter 已收窄非空
+      const hasFiles = uploadedPaths.length > 0;
+
       // 1. 追加用户消息到 Semi chats（用于显示）
-      const userMsg = createUserMessage(text);
+      const userMsg = hasFiles ? createUserMessageWithFiles(text, uploadedPaths) : createUserMessage(text);
       updateChats((prev) => [...prev, userMsg]);
 
       // 2. 构造 user AgentMessage 并加入 agent（供 ChatAgent 组装 RunAgentInput）
       const agentUserMessage: AgentMessage = {
         id: generateMessageId(),
         role: 'user',
-        content: text,
+        // 带文件 → 块数组（text 块 + 各 file 块）；无文件保持纯字符串（对齐后端 untagged，行为不回归）
+        content: hasFiles
+          ? [{ type: 'text', text }, ...uploadedPaths.map((path) => ({ type: 'file' as const, path }))]
+          : text,
       };
 
       if (transformInput) {
@@ -568,6 +602,7 @@ function useAgUiChat(params: UseAgUiChatParams): UseAgUiChatReturn {
       agent,
       transformInput,
       runParameters,
+      uploadFile,
       buildSubscriber,
       updateChats,
       onError,

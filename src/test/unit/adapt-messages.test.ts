@@ -351,4 +351,60 @@ describe('adaptMessages', () => {
     expect(first[0].artifacts).toEqual([{ path: 'a.md' }]);
     expect(second[0].artifacts).toEqual([{ path: 'b.pptx' }]);
   });
+
+  it('user 消息含 file 块 → content 改为 ContentItem[]（message 项 + file 项，与流式粒度对齐）', () => {
+    const records = [
+      makeRecord('m1', 'user', [
+        { type: 'text', text: '请分析这份报告' },
+        { type: 'file', path: 'files/report.pdf' },
+        { type: 'file', path: 'files/data.csv' },
+      ]),
+    ];
+    const result = adaptMessages(records);
+    expect(result).toHaveLength(1);
+    expect(result[0].role).toBe('user');
+    const items = result[0].content as Array<{
+      type: string;
+      role?: string;
+      content?: { type: string; text: string }[];
+      path?: string;
+    }>;
+    expect(items.map((i) => i.type)).toEqual(['message', 'file', 'file']);
+    expect(items[0].content?.[0]).toEqual({ type: 'output_text', text: '请分析这份报告' });
+    expect(items[1]).toEqual({ type: 'file', path: 'files/report.pdf' });
+    expect(items[2]).toEqual({ type: 'file', path: 'files/data.csv' });
+  });
+
+  it('user 消息含 file 块但无 text 块 → 仍输出 message 项（空文本）+ file 项', () => {
+    const records = [
+      makeRecord('m1', 'user', [{ type: 'file', path: 'files/only.pdf' }]),
+    ];
+    const result = adaptMessages(records);
+    const items = result[0].content as Array<{ type: string; content?: { type: string; text: string }[] }>;
+    expect(items.map((i) => i.type)).toEqual(['message', 'file']);
+    expect(items[0].content?.[0].text).toBe('');
+  });
+
+  it('user 消息无 file 块 → 保持纯文本 string（不回退）', () => {
+    const records = [
+      makeRecord('m1', 'user', [{ type: 'text', text: '普通提问' }]),
+    ];
+    const result = adaptMessages(records);
+    expect(result[0].content).toBe('普通提问');
+  });
+
+  it('user 消息含 file 块 → 不破坏后续 assistant batch 散列', () => {
+    const records = [
+      makeRecord('u1', 'user', [{ type: 'file', path: 'files/a.xlsx' }, { type: 'text', text: '分析' }]),
+      makeRecord('a1', 'assistant', [{ type: 'text', text: '结果如下' }], { batch: 1 }),
+    ];
+    const result = adaptMessages(records);
+    expect(result).toHaveLength(2);
+    expect(result[0].role).toBe('user');
+    expect(Array.isArray(result[0].content)).toBe(true);
+    expect(result[1].role).toBe('assistant');
+    const aItems = result[1].content as Array<{ type: string }>;
+    expect(aItems).toHaveLength(1);
+    expect(aItems[0].type).toBe('message');
+  });
 });

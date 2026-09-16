@@ -19,6 +19,8 @@
 
 - **apis/message.ts**：消息接口路径声明（列表（分页，可按 `conversation_id` 过滤）/ 查单条），入参 / 返回引用 schemas。
 
+- **apis/upload.ts**：用户文件上传接口（`POST /upload/{conversation_id}`），multipart form-data 传单文件，返回 `UploadFileResponse{filename,path,size}`；经 axios（Bearer 鉴权）。
+
 - **apis/chat.ts**：两段式传输端点 URL 构造（`POST /chat` 发送 / `GET /chat/stream` 事件通道 / `POST /chat/stop` 停止），供 `ChatAgent` 直接 fetch 消费；不经 axios。
 
 - **services/chat.ts**：业务编排层，调用 apis 做会话列表 / 创建 / 历史消息查询，并构造 / 提供 `ChatAgentSurface`（自建 `ChatAgent`：两段式传输 + 鉴权 token，threadId 可空 = 草稿态）；错误 `throw new Error` 上抛。
@@ -37,7 +39,7 @@
 
 - `ChatMessage`（interface：`id` / `role` / `content` / `status` / `created_at` / `model?`）—— 流式消息（纯文本 `content: string`），由 `FAiChat` 组件维护
 
-- `ContentBlock`（type：判别联合 `TextBlock`（`{ type: 'text'; text }`）/ `ToolUseBlock`（`{ type: 'tool_use'; id; name; input }`）/ `ToolResultBlock`（`{ type: 'tool_result'; tool_use_id; content; is_error }`））—— ag-ui / Claude content block 结构
+- `ContentBlock`（type：判别联合 `TextBlock`（`{ type: 'text'; text }`）/ `FileBlock`（`{ type: 'file'; path }`，用户上传文件引用，path 为 workspace 相对路径）/ `ToolUseBlock`（`{ type: 'tool_use'; id; name; input }`）/ `ToolResultBlock`（`{ type: 'tool_result'; tool_use_id; content; is_error }`））—— ag-ui / Claude content block 结构；`FileBlock` 用于 chat 消息携带用户文件（先经 `POST /upload` 拿 path，再放入 file 块）
 
 - `MessageRecord`（interface：`id` / `tenant_id` / `conversation_id` / `role` / `content: ContentBlock[]` / `created_at` / `updated_at` / `batch?` / `token_count?` / `turn?`）—— 后端历史消息（`content` 为结构化数组，区别于流式 `ChatMessage`）
 
@@ -52,6 +54,8 @@
 - `ChatStopInput`（interface：`threadId`）—— `POST /chat/stop` 请求体
 
 - `ChatStopResponse`（interface：`status`（`'accepted' | 'waiting_hint' | 'noop'`）/ `message`）—— `POST /chat/stop` 响应（幂等恒 200）
+
+- `UploadFileResponse`（interface：`filename` / `path` / `size`）—— `POST /upload/{conversation_id}` 响应；`path` 为会话工作空间相对路径（如 `uploads/report.md`），前端放入 chat 消息的 `file` 块供 AI `read_file` 读取
 
 - 发送的请求体为**自建** **`RunAgentInput`**（`schemas/agent` 描述结构与字段，ADR-006 §2 修订：类型自建、不依赖 `@ag-ui/core`）；含 `threadId`（= conversation\_id）/ `messages` 等，非领域 DTO；事件经 `GET /chat/stream` SSE 通道订阅；流结束后的助手消息复用 `ChatMessage`
 
@@ -71,13 +75,15 @@
 
 - `messageApi.fetchOne(id)` → `MessageRecord`
 
+- `uploadApi.upload(conversationId, file)` → `UploadFileResponse`（`POST /upload/{conversation_id}`，multipart form-data 单文件 `file`；经 axios，Bearer 鉴权；`path` 为 workspace 相对路径，用于 chat 消息 `file` 块）
+
 - `chatApi.chatRunUrl()`（返回 `${API_BASE_URL}/chat` 发送端点 URL，供 `ChatAgent` POST run/resume，不经 axios）
 
 - `chatApi.chatStreamUrl(conversationId)`（返回 `${API_BASE_URL}/chat/stream?conversation_id=<id>` SSE 通道 URL；`conversation_id` **必填**、URL 编码）
 
 - `chatApi.chatStopUrl()`（返回 `${API_BASE_URL}/chat/stop` 停止端点 URL，供 `ChatAgent.abortRun`）
 
-- 路径常量 `CONVERSATION_PATHS`（`list` / `create` / `one(id)`）、`MESSAGE_PATHS`（`list` / `one(id)`）、`CHAT_PATHS`（`chat` / `stream` / `stop` / `health`）随各 api 导出，集中声明后端路径
+- 路径常量 `CONVERSATION_PATHS`（`list` / `create` / `one(id)`）、`MESSAGE_PATHS`（`list` / `one(id)`）、`UPLOAD_PATHS`（`upload(id)` → `/upload/{id}`）、`CHAT_PATHS`（`chat` / `stream` / `stop` / `health`）随各 api 导出，集中声明后端路径
 
 > 已移除（后端无对应接口）：`fetchMessages` / `messagesStreamUrl(conversationId)` / `stopGenerate` / `deleteConversation`。
 
@@ -90,6 +96,8 @@
 - `chatService.getConversation(id)`（返回 `Conversation`）
 
 - `chatService.listMessages(conversationId)`（返回 `PaginatedResult<MessageRecord>`，page=1 / per\_page=100，取首页覆盖常规对话长度）
+
+- `chatService.uploadConversationFile(conversationId, file)`（转调 `uploadApi.upload`，返回 `{ filename, path, size }`；`path` 供 chat 消息 `file` 块引用；上传失败 `throw new Error` 上抛）
 
 - `chatService.createAgent(conversationId: string | null, token, options?: CreateAgentOptions)`（构造并返回 `ChatAgentSurface`（自建 `ChatAgent`，两段式传输：POST 发送 + GET SSE 通道）；`conversationId` **可空 = 草稿态**——首条消息发送时 agent 内部惰性建会话（复用 `createConversation` 默认 title），成功后回调 `options.onConversationCreated(conv)`；`options.model_id?`（ADR-011 §5）为选中的 model\_id、`options.agent_id?`（ADR-032）为选中的 agent\_id，惰性建会话时分别作为 `createConversation.model_id` / `.agent_id`（`model_id` 未选则不传、后端 is\_default 兜底；`agent_id` 未选不绑定，各仅显式传入才注入），`ChatAgent` 侧零感知 model\_id / agent\_id；`token` 由 pages 从 auth-store 注入，经 agent fetch headers 带 `Authorization: Bearer <token>`；事件分发由 `FAiChat` 组件消费；`@ag-ui/client` 运行时依赖已移除（ADR-006 决策 3））
 
@@ -137,11 +145,11 @@
 
   - **batch 聚合**：同一 `batch` 内的 assistant/tool 记录 **MUST** 合并为一条 Semi `Message`（`content: ContentItem[]`），使每个 batch（= 一次 user\_input 轮次）的 AI 头像 / 名字只出现一次。
 
-  - **ContentBlock → ContentItem 映射**：`text → { type:'message', content:[{ type:'output_text', text }] }`；`reasoning → { type:'reasoning', content:[{ type:'output_text', text }] }`（推理/思考过程；每块**独立成项**，**不聚合轮数、不标注 `count`**，与运行时流式一致）；`tool_use → { type:'tool_call', id, name, args }`（**每个工具调用独立成项，不建 `tool_call_group` 分组**；`args` 取 `input`：对象直接用、JSON 字符串解析、解析失败则不写该字段），唯一例外 `tool_use{name='ask_user'} → { type:'ask_user', id, call_id, args }`（由 `FAiChat` 的 `renderDialogueContentItem` 分流到 AskUserCard 渲染，见 [spec/f-ai-chat.md](./f-ai-chat.md) §中断交互）；`tool_result → 经 `tool_use_id` **跨 batch** 匹配对应 `tool_call` / `ask_user` 项并回填 `result`（`tool_call` 另回填 `is_error`）字段（tool_result 与 tool_use 可能跨 batch，如 ask_user 的 tool_use 在 batch N、用户回答的 tool_result 在 batch N+1）；`artifact → 同 batch 聚合为**一项** `{ type:'artifact', artifacts: [{ path, suffix?, size? }] }`（`artifacts` 为产物条目数组；同 `path` 命中只更新 `size`，粒度与运行时流式一致）。
+  - **ContentBlock → ContentItem 映射**：`text → { type:'message', content:[{ type:'output_text', text }] }`；`reasoning → { type:'reasoning', content:[{ type:'output_text', text }] }`（推理/思考过程；每块**独立成项**，**不聚合轮数、不标注 `count`**，与运行时流式一致）；`tool_use → { type:'tool_call', id, name, args }`（**每个工具调用独立成项，不建 `tool_call_group` 分组**；`args` 取 `input`：对象直接用、JSON 字符串解析、解析失败则不写该字段），唯一例外 `tool_use{name='ask_user'} → { type:'ask_user', id, call_id, args }`（由 `FAiChat` 的 `renderDialogueContentItem` 分流到 AskUserCard 渲染，见 [spec/f-ai-chat.md](./f-ai-chat.md) §中断交互）；`tool_result → 经 `tool_use_id` **跨 batch** 匹配对应 `tool_call` / `ask_user` 项并回填 `result`（`tool_call` 另回填 `is_error`）字段（tool_result 与 tool_use 可能跨 batch，如 ask_user 的 tool_use 在 batch N、用户回答的 tool_result 在 batch N+1）；`file → { type:'file', path }`（用户上传文件引用块，path 为 workspace 相对路径；仅出现在 user 消息，见下「user 消息」规则）；`artifact → 同 batch 聚合为**一项** `{ type:'artifact', artifacts: [{ path, suffix?, size? }] }`（`artifacts` 为产物条目数组；同 `path` 命中只更新 `size`，粒度与运行时流式一致）。
 
   - **content 展示顺序**：**MUST NOT** 排序——**完全保留后端块原序**（ADR-017「自然序」）。后端块序本身就是「思考 → 提问 / 工具 → 文本」交替的**执行叙事序**，工具调用与思考过程据此自然穿插在正文文本之间，**MUST NOT** 按 `type` 上提到消息顶部。与运行时流式通道口径一致（流式按**事件到达序**，见 [spec/f-ai-chat.md](./f-ai-chat.md) §事件适配），故 run 终态历史刷新**不会**再造成内容项重排。
 
-  - user 消息保持独立 Semi `Message`（`content: string`，纯文本拼接）。
+  - user 消息保持独立 Semi `Message`（`content` 为纯文本 string；**若含 `file` 块则改为** `ContentItem[]`：`text` → `{ type:'message', ... }` 项 + 各 `file` 块 → `{ type:'file', path }` 项，与运行时流式 `createUserMessageWithFiles` 粒度一致，保证历史回显与发送通道渲染一致）。
 
 - **流式消息归属（ADR-002 落地）**：chat 页面 **MUST** 采用 `FAiChat` 封装组件（`components/f-ai-chat/`，见 [spec/f-ai-chat.md](./f-ai-chat.md)），由该组件拥有 ag-ui 事件订阅与运行中的流式消息状态机（占位消息增量、`status` 流转、`generating`）。store 持有历史消息（`MessageRecord[]`），但**不持有**运行中消息的逐字副本。
 
@@ -168,6 +176,8 @@
 - **MUST** `POST /chat` 请求体为**自建** **`RunAgentInput`**（`schemas/agent` 定义，字段对齐 ag-ui 结构与后端契约，ADR-006 §2 修订：类型自建、不依赖 `@ag-ui/core`），支持两种 job 模式（由是否含 `resume` 区分）：**run 模式**（无 `resume`，`messages` 取末条 user 消息，发起正常对话）；**resume 模式**（带 `resume: ResumeEntry[]`，`messages` 可为空，恢复 ask\_user 中断）。`Conversation.status` 为 `running` / `waiting` 时后端 422 拦截非法请求（`running` 拒绝任何请求，`waiting` 仅放行 resume）。
 
 - **MUST** 停止走 `POST /chat/stop`（协作式停止，ADR-025）：`FAiChat` 的 `stopGenerate` → `agent.abortRun()` → POST `ChatStopInput{threadId}`；幂等（`accepted` / `waiting_hint` / `noop` 均 200）。
+
+- **MUST** 用户文件上传走两段式（ADR-018）：先 `POST /upload/{conversation_id}`（multipart 单文件，经 axios Bearer 鉴权）拿到 `path`，再经 `FAiChat` 注入的 `uploadFile` 回调把 path 放入 `POST /chat` 消息的 `file` 块（`content` 为块数组时含 `{type:'file', path}`）。时序由 `FAiChat` 内部编排（见 [spec/f-ai-chat.md](./f-ai-chat.md) §文件上传）：首聊草稿 attach 时无 conversation_id → **挂起不当即上传**，发送时 `ensureThreadId` 建会话后再统一上传；续聊 attach 即传拿 path。pages **MUST** 向 `FAiChat` 注入 `uploadFile`（转调 `chatService.uploadConversationFile`），否则带文件发送报错。
 
 - **MUST** 传输请求（`ChatAgent` fetch）带 `Authorization: Bearer <token>` 鉴权（token 由 pages 从 auth-store 取，注入 `chatService.createAgent(conversationId | null, token)`）；`ChatAgent` 自行规范化 HTTP 错误（非 2xx → `throw new Error`）。
 
@@ -235,7 +245,7 @@
 
 - `GET /chat/health`（可用性探测）仅声明端点，前端暂不消费（心跳留待后续）。
 
-- 富文本附件（图片 / 文件）上传与会话内 `ContentItem[]` 结构化内容（首版 `content` 为纯文本）。
+- 富文本附件（图片等媒体）上传与会话内 `ContentItem[]` 结构化内容（当前 `content` 为纯文本 / 块数组，其中 `file` 块已支持用户上传文件；图片等媒体预览留待后续）。
 
 - 消息反馈（点赞 / 点踩 / 复制 / 删除 / 重置）回调的业务落地。
 

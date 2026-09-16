@@ -78,8 +78,20 @@ interface ArtifactBlock {
   suffix?: string;
 }
 
+/**
+ * 用户上传文件引用块（对齐 openapi file 块，ADR-053）。
+ * 仅存 workspace 相对路径（如 "uploads/report.md"），**不嵌入文件内容**。
+ * 用户先经 POST /upload 上传文件落盘到会话工作空间 uploads/ 目录，再把相对路径
+ * 放进消息的 file 块；后端构建 LLM 上下文时转成提示文本引导模型调 read_file 读取。
+ */
+interface FileBlock {
+  type: 'file';
+  /** workspace 相对路径（如 "uploads/report.md"） */
+  path: string;
+}
+
 /** 消息内容块（判别联合，type 为判别字段） */
-type ContentBlock = TextBlock | ToolUseBlock | ToolResultBlock | ReasoningBlock | ArtifactBlock;
+type ContentBlock = TextBlock | ToolUseBlock | ToolResultBlock | ReasoningBlock | ArtifactBlock | FileBlock;
 
 // ════════════════════════════════════════════
 // 历史消息记录（对应 openapi MessageRecord，后端 /message/list 返回）
@@ -281,6 +293,20 @@ interface ChatStopResponse {
   message: string;
 }
 
+/**
+ * 用户文件上传响应（对应 openapi UploadFileResponse，POST /upload/{conversation_id}）。
+ * 前端得到 `path`（workspace 相对路径，如 `uploads/report.md`）后，
+ * 在 POST /chat 消息的 file 块中引用该路径，AI 据此调 read_file 读取分析。
+ */
+interface UploadFileResponse {
+  /** 原始文件名（后端清洗后 basename） */
+  filename: string;
+  /** workspace 相对路径（前端放入消息 file 块的 path 字段） */
+  path: string;
+  /** 文件大小智能单位字符串（如 "50B" / "32K" / "64M"） */
+  size: string;
+}
+
 export type {
   ChatRole,
   ChatStatus,
@@ -290,6 +316,7 @@ export type {
   ToolResultBlock,
   ReasoningBlock,
   ArtifactBlock,
+  FileBlock,
   ContentBlock,
   MessageRecord,
   Conversation,
@@ -304,5 +331,6 @@ export type {
   ChatAcceptResponse,
   ChatStopInput,
   ChatStopResponse,
+  UploadFileResponse,
   Artifact,
 };

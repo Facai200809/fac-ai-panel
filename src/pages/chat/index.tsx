@@ -511,6 +511,8 @@ const ChatPage: React.FC = () => {
                         selectedAgentId={agentId}
                         onAgentSelect={handleAgentSelect}
                         onArtifactClick={openArtifactPreview}
+                        // 用户文件上传：经 service 转发到 POST /upload/{conversation_id}（挂起附件 / 续聊 attach 上传用）
+                        uploadFile={(conversationId, file) => chatService.uploadConversationFile(conversationId, file)}
                     />
                 ) : (
                     <div className={styles.center}>

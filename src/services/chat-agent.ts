@@ -184,8 +184,12 @@ class ChatAgent implements ChatAgentSurface {
 
   // ── 私有：threadId / 通道 ──
 
-  /** 保证 threadId 非空：草稿态首条消息先经 createConversation 建会话（缺省注入则报错） */
-  private async ensureThreadId(): Promise<void> {
+  /**
+   * 保证 threadId 非空：草稿态首条消息先经 createConversation 建会话（缺省注入则报错）。
+   * 公开暴露（ChatAgentSurface.ensureThreadId）供「文件上传编排」在 runAgent 前显式建会话；
+   * 幂等（threadId 已非空直接返回），runAgent 仍复用同一逻辑。
+   */
+  async ensureThreadId(): Promise<void> {
     if (this.threadId) return;
     if (!this.options.createConversation) {
       throw new Error('ChatAgent 缺少会话创建能力');

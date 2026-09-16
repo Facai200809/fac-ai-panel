@@ -51,6 +51,7 @@
 | 半受控         | `initialMessages`  | 否  | 非受控模式的初始消息，默认 `[]`                                                                                                        |
 | **发送前转换**   | `transformInput`   | 否  | `(messages: AgentMessage[]) => AgentMessage[]`，发送前改写 agent 的 messages 数组（加 system prompt / 附加 context / 改写文本）；默认 identity |
 | **运行参数**    | `runParameters`    | 否  | 透传 `agent.runAgent(parameters)` 的 `tools`/`context`/`forwardedProps`/`resume`                                             |
+| **文件上传**    | `uploadFile`       | 否  | `(conversationId: string, file: File) => Promise<{filename; path; size}>`，用户文件上传回调（pages 注入，转调 `chatService.uploadConversationFile`）；ADR-018 时序编排用（未注入时带文件发送报错） |
 | 钩子          | `onMessagesChange` | 否  | 消息列表变更观测回调（受控/半受控均触发）                                                                                                     |
 | 钩子          | `onRunStateChange` | 否  | 运行状态变更（`AgUiChatRunState`）                                                                                                |
 | 钩子          | `onError`          | 否  | 错误回调（`RUN_ERROR` / 订阅异常 / POST 受理失败）                                                                                      |
@@ -133,6 +134,19 @@
 
 - **MUST NOT** `generating=true` 或 `runState='waiting'` 期间允许再次发起普通 `runAgent`（前端禁用发送，`AIChatInput` 显示停止按钮 / 禁用态）；`waiting` 态的答案只能经 ask\_user 卡片提交（走 resume）。
 
+### 文件上传（ADR-018）
+
+- **MUST** 经 `AIChatInput.uploadProps.customRequest` 承载「上传时序判断」：读取 `conversationId ?? agent.threadId`——
+  - 有会话 id 且已注入 `uploadFile` → **立即上传**，成功后 `onSuccess(resp)` 把 `path` 回填进 Semi FileItem（经 `response.path`）；失败 `onError`（Semi 保留上传失败态）。
+  - 无会话 id（首聊草稿）/ 未注入 `uploadFile` → **挂起不当即 resolve**，文件停留在附件列表，发送时再传。
+  - 依赖：Semi `canSend()` 只检查「有文本或附件」、不检查上传状态，故首聊挂起不会死锁输入框。
+
+- **MUST** `sendMessage(text, attachments?)` 内统一编排挂起附件上传：对仍无 `path` 的附件——未注入 `uploadFile` 先报 `onError` 返回；否则 `agent.ensureThreadId()`（草稿惰性建会话、回填 id，ADR-014）→ 逐个 `uploadFile` 回填 `path`；已带 `path` 的附件（续聊 attach 即传）不再上传。组装用户消息：**有文件 → 块数组** `[{type:'text', text}, ...uploadedPaths.map(path => {type:'file', path})]`；**无文件 → 纯字符串**（对齐后端 untagged，行为不回归）。
+
+- **MUST** `onMessageSend` 从 `content` 提取文本 + 归一附件（Semi FileItem → 待发送元 `{file, name, path?}`，`response.path` 即已上传 path）；文本或附件任一存在即发送（纯文件消息合法）。
+
+- **MUST** 自定义渲染覆盖 `renderers.file`（`AgUiRendererOverrides.file`）承接 `{path}` 渲染用户文件块；内置默认复用 `ArtifactCardItem artifact={{path}}`（自动推导标题/后缀，ADR-018）。
+
 ### 终态历史刷新（补充决策 4）
 
 - **MUST** 每次 run 进入终态（success / error / cancelled）后触发 `onRunFinished`，由 pages 拉取该会话历史做**权威刷新**（补齐断线丢失 delta、工具结果等后端落库内容）；`waiting`（ask\_user 中断）是暂停态，**不触发**。
@@ -196,6 +210,8 @@
 - **MUST** 工具调用默认渲染（`renderers/tool-call-renderer.tsx`，ADR-016 决策 4）：每条 `tool_call` **独立渲染**（无分组、无计数折叠头）。**状态标签**：无 `result` = loading（`IconSpin` + `light-blue`）、失败（`is_error`）= `IconClose` + `red`、成功 = `IconTick` + `green`；标签内显示工具名（配 `IconWrench`）。**调用详情**（`Collapse`，`itemKey='toolDetail'`）**默认折叠**，标题「调用详情」，内部分「入参」与「结果」两块——入参为 `JSON.stringify(args, null, 2)` 的 `<pre>`，结果保持后端**原文**（不二次格式化，避免破坏脚本输出 / 文件路径）；二者皆空时不渲染详情面板（流式中尚未收到 `TOOL_CALL_END` 的极短窗口）。
 
 - **MUST** 产物默认渲染（`renderers/artifact-renderer.tsx`）：卡片化展示产物条目（`Artifact`，`{path,suffix?,size?}`），图标/主题色按后缀映射；**MUST** 默认 artifact renderer 把 `onArtifactClick` 透传到每张卡片（卡片点击上抛该 artifact，pages 打开全局预览，ADR-012 决策 3）；用户经 `renderers.artifact` 自定义产物渲染时自行处理点击回调，组件不强制注入。
+
+- **MUST** 用户文件块默认渲染（`renderers/file-renderer.tsx`，ADR-018）：接收 `{ path }`，复用 `ArtifactCardItem artifact={{ path }}`（自动推导标题/后缀）；经 `renderers.file` 覆盖自定义。
 
 - **MUST** 支持 `renderers`（`AgUiRendererOverrides`）覆盖上述三类渲染，pages 可注入精装版而不改核心。
 
