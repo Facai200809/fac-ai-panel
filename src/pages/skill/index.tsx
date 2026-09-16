@@ -496,8 +496,8 @@ const SkillPage: React.FC = () => {
                   accept={ZIP_ACCEPT}
                   action={''}
                   beforeUpload={() => false}
-                  onChange={(data: { fileList: Array<{ fileInstance?: File }> }) => {
-                    const f = data.fileList?.[0]?.fileInstance ?? null;
+                  onFileChange={(files: File[]) => {
+                    const f = files?.[0] ?? null;
                     setPreview(null);
                     if (f) void handleFilePreview(f);
                   }}

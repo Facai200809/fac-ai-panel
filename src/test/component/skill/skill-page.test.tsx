@@ -92,7 +92,7 @@ vi.mock('@douyinfe/semi-ui', () => {
         type="button"
         data-testid="upload-trigger"
         onClick={() =>
-          props.onChange?.({ fileList: [{ fileInstance: new File([], 'kb.zip') }] })
+          props.onFileChange?.([new File([], 'kb.zip')])
         }
       >
         选文件
@@ -250,14 +250,11 @@ describe('SkillPage', () => {
     fireEvent.click(screen.getByText('上传技能'));
     await waitFor(() => expect(screen.getByTestId('skill-sidesheet')).toBeTruthy());
 
-    // 选 zip 并解析
+    // 选 zip 即自动解析回填（post /skill/preview 一次）
     fireEvent.click(screen.getByTestId('upload-trigger'));
-    const previewBtn = await screen.findByText('解析并回填表单');
-    fireEvent.click(previewBtn);
-    await waitFor(() => expect(skillService.preview).toHaveBeenCalled());
-    await waitFor(() => expect(Toast.success).toHaveBeenCalledWith('解析成功，请确认并编辑元数据'));
+    await waitFor(() => expect(skillService.preview).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(Toast.success).toHaveBeenCalledWith('解析成功，已回填表单'));
 
-    // preview 后 key 变化重挂载，重新查询最新 submit 并提交
     const submitBtn = await screen.findByTestId('skill-submit');
     fireEvent.click(submitBtn);
 
