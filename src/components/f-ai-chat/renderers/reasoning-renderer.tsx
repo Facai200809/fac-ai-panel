@@ -29,7 +29,7 @@ const headerTextStyle: React.CSSProperties = {
  * （即最新内容），所以必须在 JS 侧预裁 slice(-N) 并加前导「…」。
  * 取 40：按 12px 字号、CJK 字宽 ≈ 12px 估算约 480px，常见聊天列宽下不会触发 CSS 省略。
  */
-const headerTailMaxChars = 40;
+const headerTailMaxChars = 200;
 
 /**
  * 思考块简陋渲染。
