@@ -164,6 +164,12 @@ interface ChatAgentSurface {
   attach(conversationId: string | null): void;
   /** 打开 GET 通道（挂载时 attach 该会话事件流；草稿态为 no-op） */
   connect(): void;
+  /**
+   * 续接**进行中** run（attach 到 running / waiting 会话时由组件调用）：
+   * 安装 subscriber 消费该会话后续事件流，**不** POST 新 run（不触发新任务）。
+   * 草稿态（无 threadId）为 no-op。通道未打开 / 已断连则打开 / 重连。
+   */
+  catchUp(subscriber: AgentSubscriber): void;
   /** 关闭通道 + 清 subscriber（卸载清理，不 POST stop） */
   dispose(): void;
   addMessage(message: AgentMessage): void;

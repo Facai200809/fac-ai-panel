@@ -147,10 +147,19 @@ export function adaptMessages(records: MessageRecord[]): AdaptedMessage[] {
   // 与流式通道 withUpsertArtifact 的粒度对齐（ADR-016 决策 3）。
   let currentArtifactItem: AdaptedContentItem | null = null;
 
-  // ── 全会话索引：tool_use_id → 已渲染 ContentItem 的对象引用（不随 flush 清除）──
-  // 跨 batch 匹配 tool_result（ask_user tool_use 在 batch N、tool_result 在 batch N+1）：
-  // 因 content 中的 tool_call / ask_user 与索引共享同一对象引用，直接改字段即联动已渲染消息。
-  const toolById = new Map<string, AdaptedContentItem>();
+  // ── 预扫描：tool_use_id → tool_result（{content, is_error}）──
+  // 顺序无关配对：/message/list 按 updated_at DESC 返回且无次级排序，同一毫秒落库的
+  // tool_use / tool_result 对在返回数组里可能 result 记录排在 use 之前；前端按 created_at
+  // 稳定排序后仍保持该错序，若继续「先 use 后 result」单遍配对会漏配 → tool_call 永久 loading。
+  // 预扫描建索引后，建 tool_call / ask_user 项时即可直接回填，与到达顺序完全解耦（含跨 batch）。
+  const resultById = new Map<string, { content: string; is_error?: boolean }>();
+  for (const record of ordered) {
+    for (const block of record.content) {
+      if (block.type === 'tool_result') {
+        resultById.set(block.tool_use_id, { content: block.content, is_error: block.is_error });
+      }
+    }
+  }
 
   const flushBatch = () => {
     if (currentBatch && currentBatch.items.length > 0) {
@@ -226,6 +235,9 @@ export function adaptMessages(records: MessageRecord[]): AdaptedMessage[] {
           content: [{ type: 'output_text', text: block.reasoning }],
         });
       } else if (block.type === 'tool_use') {
+        // finish：AF 内部收尾信号工具，与 ask_user 同理单独提取——不渲染、直接丢弃
+        // （不建 tool_call 项、不入 toolById 索引，其 tool_result 因索引未命中按孤儿丢弃）
+        if (block.name === 'finish') continue;
         if (block.name === 'ask_user') {
           // ── ask_user：映射为 type:'ask_user' ContentItem（ADR-005 §1）──
           const askUserItem: AdaptedContentItem = {
@@ -234,8 +246,12 @@ export function adaptMessages(records: MessageRecord[]): AdaptedMessage[] {
             call_id: block.id,
             args: parseAskUserArgs(block.input),
           };
+          const askResult = resultById.get(block.id);
+          if (askResult) {
+            askUserItem.result = askResult.content;
+            askUserItem.is_error = askResult.is_error;
+          }
           currentBatch.items.push(askUserItem);
-          toolById.set(block.id, askUserItem);
         } else {
           // ── 普通工具调用：独立一条 type:'tool_call' ──
           const parsedArgs =
@@ -248,17 +264,15 @@ export function adaptMessages(records: MessageRecord[]): AdaptedMessage[] {
             name: block.name,
             args: parsedArgs ?? undefined,
           };
+          const toolResult = resultById.get(block.id);
+          if (toolResult) {
+            toolItem.result = toolResult.content;
+            toolItem.is_error = toolResult.is_error;
+          }
           currentBatch.items.push(toolItem);
-          toolById.set(block.id, toolItem);
         }
-      } else if (block.type === 'tool_result') {
-        // ── 跨 batch 匹配：查全会话索引，回填 result（对象引用同一，已渲染消息自动联动）──
-        const matched = toolById.get(block.tool_use_id);
-        if (matched) {
-          matched.result = block.content;
-          matched.is_error = block.is_error;
-        }
-        // 未匹配到 tool_use（历史缺失的孤儿 tool_result）：丢弃，不强造展示项
+        // tool_result 块不在此处理：已由上方 resultById 预扫描覆盖（顺序无关、跨 batch 皆可），
+        // 孤儿 tool_result（如 finish 的 result）不匹配任何项 → 天然丢弃，不强造展示项
       } else if (block.type === 'artifact') {
         // ── 产物块：同一 batch（= 同一条 Semi Message）内聚合为「一项」──
         // 与流式通道 withUpsertArtifact 粒度对齐（ADR-016 决策 3）：两条通道渲染出的产物卡片数一致，

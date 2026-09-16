@@ -26,41 +26,24 @@ vi.mock('@douyinfe/semi-ui', () => {
   return { Collapse, Tag, Space, Typography };
 });
 
-vi.mock('@douyinfe/semi-icons', () => ({
-  IconClose: () => <span data-testid="icon-close" />,
-  IconSpin: () => <span data-testid="icon-spin" />,
-  IconTick: () => <span data-testid="icon-tick" />,
-  IconWrench: () => <span data-testid="icon-wrench" />,
-}));
+vi.mock('@douyinfe/semi-icons', () => {
+  /** 未被断言具体 testid 的图标统一渲染为普通 span（组件 map 里的各工具图标无需逐一断言） */
+  const generic = (name: string) => () => <span data-testid={`icon-${name}`} />;
+  return Object.fromEntries(
+    [
+      'Bell', 'Bolt', 'Book', 'Close', 'Code', 'Edit', 'File', 'FolderOpen',
+      'Link', 'OrderedList', 'Puzzle', 'Search', 'Spin', 'Tick', 'Wrench',
+    ].map((name) => [`Icon${name}`, generic(name)]),
+  );
+});
 
-import ToolCallRenderer, { ToolCallStatus } from '@/components/f-ai-chat/renderers/tool-call-renderer';
+import ToolCallRenderer from '@/components/f-ai-chat/renderers/tool-call-renderer';
 import type { ToolCallMessage } from '@/schemas/chat';
 
 /** 构造工具调用夹具（默认 loading：无 result） */
 function makeToolCall(overrides: Partial<ToolCallMessage> = {}): ToolCallMessage {
   return { id: 't1', type: 'tool_call', name: 'search', ...overrides };
 }
-
-describe('ToolCallStatus', () => {
-  it('无 result → loading（light-blue + spin 图标）', () => {
-    const { container } = render(<ToolCallStatus toolCall={makeToolCall()} />);
-    expect(screen.getByText('search')).toBeDefined();
-    expect(screen.getByTestId('icon-spin')).toBeDefined();
-    expect(container.querySelector('[data-testid="tag"]')?.getAttribute('data-color')).toBe('light-blue');
-  });
-
-  it('有 result 且 is_error 非真 → 成功（green + tick 图标）', () => {
-    const { container } = render(<ToolCallStatus toolCall={makeToolCall({ result: 'ok' })} />);
-    expect(screen.getByTestId('icon-tick')).toBeDefined();
-    expect(container.querySelector('[data-testid="tag"]')?.getAttribute('data-color')).toBe('green');
-  });
-
-  it('有 result 且 is_error=true → 失败（red + close 图标）', () => {
-    const { container } = render(<ToolCallStatus toolCall={makeToolCall({ result: 'boom', is_error: true })} />);
-    expect(screen.getByTestId('icon-close')).toBeDefined();
-    expect(container.querySelector('[data-testid="tag"]')?.getAttribute('data-color')).toBe('red');
-  });
-});
 
 describe('ToolCallRenderer', () => {
   it('入参与结果同时展示：入参 JSON 美化，结果保持后端原文（不二次格式化）', () => {
@@ -94,9 +77,10 @@ describe('ToolCallRenderer', () => {
 
   it('既无入参也无结果时不渲染详情面板（流式中尚未收到 END 的极短窗口）', () => {
     const { container } = render(<ToolCallRenderer toolCall={makeToolCall()} />);
-    expect(screen.queryByTestId('collapse')).toBeNull();
-    // 状态标签仍在（loading）
-    expect(screen.getByText('search')).toBeDefined();
+    // 状态外壳（Collapse）始终渲染：状态标签并入 header
+    expect(screen.queryByTestId('collapse')).not.toBeNull();
+    // 状态标签仍在（loading）；工具名 search 与 extraInfo 混在同个文本节点，用非精配正则
+    expect(screen.queryByText(/search/)).not.toBeNull();
     expect(container.querySelectorAll('pre')).toHaveLength(0);
   });
 

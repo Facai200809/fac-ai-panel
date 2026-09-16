@@ -167,6 +167,20 @@ class ChatAgent implements ChatAgentSurface {
     this.ensureChannel();
   }
 
+  /**
+   * 续接**进行中** run（attach 到 running / waiting 会话时由组件调用）：
+   * 安装 subscriber 消费该会话后续事件流，**不** POST 新 run（不触发新任务）。
+   * 草稿态（无 threadId）为 no-op——通道在首次 runAgent 惰性打开。
+   * 修复「刷新 / 切换页面后仅拉到历史、未补 SSE 订阅导致消息断流、看不了进度」：
+   * 此前 attach 只开通道不挂 subscriber，进行中 run 的事件在 dispatch 处被 `subscriber 为 null` 静默丢弃。
+   */
+  catchUp(subscriber: AgentSubscriber): void {
+    if (!this.threadId) return;
+    this.subscriber = subscriber;
+    this.isRunning = true;
+    this.ensureChannel();
+  }
+
   /** 关闭通道 + 清订阅者（卸载清理；不 POST stop，run 继续后端执行，用户可刷新回来） */
   dispose(): void {
     this.disposed = true;

@@ -54,6 +54,7 @@ vi.mock('@douyinfe/semi-ui', () => {
   const Typography = { Title: (props: any) => <div>{props.children}</div> };
   const Space = (props: any) => <div>{props.children}</div>;
   const Tag = (props: any) => <span>{props.children}</span>;
+  const Divider = () => null;
   const Pagination = () => null;
   const Modal: any = (props: any) =>
     props.visible ? <div data-testid="user-modal">{props.children}</div> : null;
@@ -81,6 +82,7 @@ vi.mock('@douyinfe/semi-ui', () => {
     Typography,
     Space,
     Tag,
+    Divider,
     Pagination,
     Modal,
     Toast,

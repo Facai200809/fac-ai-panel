@@ -351,6 +351,36 @@ describe('ChatAgent 传输层', () => {
     expect(true).toBe(true);
   });
 
+  it('catchUp：挂 subscriber 续接进行中 run 的事件，不 POST 新 run（修复刷新后消息断流）', async () => {
+    const agent = new ChatAgent({ threadId: 'c1', token: 'tok' });
+    const sub = makeSubscriber();
+    frames.push(
+      'data: {"type":"RUN_STARTED","runId":"r1"}\n\n' +
+        'data: {"type":"TEXT_MESSAGE_START","messageId":"m1"}\n\n' +
+        'data: {"type":"TEXT_MESSAGE_CONTENT","messageId":"m1","delta":"你"}\n\n' +
+        'data: {"type":"RUN_FINISHED","runId":"r1"}\n\n',
+    );
+
+    agent.catchUp(sub); // 续接：只订阅、不 POST
+    await flush();
+
+    // 仅 GET 通道，无 POST（不触发新任务）；RUN_FINISHED 已把 isRunning 复位
+    expect(order).toEqual(['GET']);
+    expect(agent.isRunning).toBe(false);
+    expect(sub.onRunStartedEvent).toHaveBeenCalledWith({ runId: 'r1' });
+    expect(sub.onTextMessageStartedEvent).toHaveBeenCalledWith({ messageId: 'm1' });
+    expect(sub.onTextMessageContentEvent).toHaveBeenCalledWith({ messageId: 'm1', delta: '你' });
+    expect(sub.onRunFinishedEvent).toHaveBeenCalledWith({ runId: 'r1', outcome: { type: 'success' } });
+    agent.dispose();
+  });
+
+  it('catchUp 草稿态（threadId=null）为 no-op：零网络请求', () => {
+    const agent = new ChatAgent({ threadId: null, token: 'tok' });
+    const sub = makeSubscriber();
+    agent.catchUp(sub);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it('abortRun：POST /chat/stop + 清 subscriber（后续事件丢弃）', async () => {
     const agent = new ChatAgent({ threadId: 'c1', token: 'tok' });
     const sub = makeSubscriber();

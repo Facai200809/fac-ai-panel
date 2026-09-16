@@ -96,9 +96,9 @@
 
   - `TOOL_CALL_ARGS`（`delta`）：**仅累积进内存缓冲**（`toolCallId → 拼接后的 JSON 片段`），**不即时写入 chats**（半截 JSON 无法渲染）；**仅作** `TOOL_CALL_END` 未携带 args 时的兜底来源，非主路径（ADR-016 决策 2）。缺 `toolCallId` 或 `delta` → 忽略。
 
-  - `TOOL_CALL_END`：按 `toolCallId` **原位 upsert**（去重——重连 / 重复事件不重复追加；已有项时新 `name` / `args` 为空则保留旧值，防迟到 END 冲掉已建名称与入参）；`args` 取值 **MUST** 走优先级「END 携带的非空 `toolCallArgs` > `TOOL_CALL_ARGS` 累积缓冲 `JSON.parse` 成功 > `{}`」；缓冲**用后即清**（不跨 run 残留）；无活跃回合 → 静默丢弃（孤儿 TOOL\_CALL\_END）。
+  - `TOOL_CALL_END`：按 `toolCallId` **原位 upsert**（去重——重连 / 重复事件不重复追加；已有项时新 `name` / `args` 为空则保留旧值，防迟到 END 冲掉已建名称与入参）；`args` 取值 **MUST** 走优先级「END 携带的非空 `toolCallArgs` > `TOOL_CALL_ARGS` 累积缓冲 `JSON.parse` 成功 > `{}`」；缓冲**用后即清**（不跨 run 残留）。**无主**（无活跃回合，或 `chats` 中尚无对应 `tool_call` 项——END 先于 START 到达的乱序 / 重放场景）→ **挂起缓存**（`pendingToolCallEnds`，**不丢也不渲染**），待对应 `TOOL_CALL_START` 到达时在 START 处理中**配对合入** chats（name / args 一并采用）。
 
-  - `TOOL_CALL_RESULT`：按 `toolCallId` 查找顶层 `tool_call` / `ask_user` 内容项并回填（`tool_call` → `result` + `is_error`；`ask_user` → 仅 `result`）；无活跃回合或找不到 → 静默丢弃。
+  - `TOOL_CALL_RESULT`：按 `toolCallId` 查找顶层 `tool_call` / `ask_user` 内容项并回填（`tool_call` → `result` + `is_error`；`ask_user` → 仅 `result`）；找不到（RESULT 先于 START 到达）→ **挂起缓存**（`pendingToolCallResults`，**不丢也不渲染**），待对应 `TOOL_CALL_START` 到达时配对回填。挂起队列随 run 终态（`resetRunContext`）与真实切会话**一并清空**，不跨 run 残留、不误配下一轮。
 
 - **MUST** `RUN_STARTED` 触发 `generating=true` + 追加助手占位消息（`status=in_progress`）；`sendMessage` / `resumeRun` 时**乐观**提前插入占位消息 + 置 `generating=true` + `runState='running'`（不等 `RUN_STARTED`），`RUN_STARTED` 检测到已有占位则不重复插入；`RUN_FINISHED`（`outcome.type=success`） → `status=completed`、`generating=false`、`runState=idle`，并触发 `onRunFinished`；`RUN_FINISHED`（`outcome.type=interrupt`） → `status=completed`、`generating=false`、`runState=waiting`，并解析 `interrupts[]` 驱动 ask\_user 卡片（见「中断交互」），**不触发** `onRunFinished`；`RUN_ERROR` → `status=failed` 且 `generating=false` 并上抛 `onError` + 触发 `onRunFinished`。
 

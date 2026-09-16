@@ -475,6 +475,7 @@ describe('useAgUiChat', () => {
     act(() => subscriber.onReasoningMessageContentEvent?.({ messageId: 'rnd1', delta: '第一轮' }));
     act(() => subscriber.onReasoningMessageEndEvent?.({ messageId: 'rnd1', reasoningMessageBuffer: '第一轮' }));
     // 第二轮思考（多轮推理之间穿插工具调用）
+    act(() => subscriber.onToolCallStartedEvent?.({ toolCallId: 'tc1', toolCallName: 'search' }));
     act(() => subscriber.onToolCallEndEvent?.({ toolCallId: 'tc1', toolCallName: 'search', toolCallArgs: { q: 'a' } }));
     act(() => subscriber.onReasoningMessageStartedEvent?.({ messageId: 'rnd2' }));
     act(() => subscriber.onReasoningMessageContentEvent?.({ messageId: 'rnd2', delta: '第二轮' }));
@@ -490,13 +491,14 @@ describe('useAgUiChat', () => {
     expect(reasoningItems.map((c) => c.content[0].text)).toEqual(['第一轮', '第二轮']);
   });
 
-  it('TOOL_CALL_END + TOOL_CALL_RESULT 应追加工具调用并附加结果', async () => {
+  it('TOOL_CALL_START + END + RESULT 应追加工具调用并附加结果', async () => {
     const { result } = renderHook(() => useAgUiChat({ agent }));
     await act(async () => {
       await result.current.sendMessage('hi');
     });
     const subscriber = getCapturedSubscriber(agent);
     act(() => subscriber.onRunStartedEvent?.({ runId: 'r1' }));
+    act(() => subscriber.onToolCallStartedEvent?.({ toolCallId: 'tc1', toolCallName: 'search' }));
     act(() =>
       subscriber.onToolCallEndEvent?.({
         toolCallId: 'tc1',
@@ -511,6 +513,26 @@ describe('useAgUiChat', () => {
     const tc = content.find((c) => c.type === 'tool_call' && c.id === 'tc1');
     expect(tc).toBeDefined();
     expect(tc!.result).toBe('{"ok":true}');
+  });
+
+  it('finish 工具 → 直接丢弃不渲染（START 带名登记 id，END 无名的空串也被按 id 兜底丢弃，不建空名卡）', async () => {
+    const { result } = renderHook(() => useAgUiChat({ agent }));
+    await act(async () => {
+      await result.current.sendMessage('hi');
+    });
+    const subscriber = getCapturedSubscriber(agent);
+    act(() => subscriber.onRunStartedEvent?.({ runId: 'r1' }));
+    // 真实序列：START 带 name=finish；TOOL_CALL_END 往往不带 name（空串）；仍有 RESULT
+    act(() => subscriber.onToolCallStartedEvent?.({ toolCallId: 'finish_1', toolCallName: 'finish' }));
+    act(() => subscriber.onToolCallArgsEvent?.({ toolCallId: 'finish_1', delta: '{"summary":"已完成"}' }));
+    act(() => subscriber.onToolCallEndEvent?.({ toolCallId: 'finish_1', toolCallName: '', toolCallArgs: { summary: '已完成' } }));
+    act(() => subscriber.onToolCallResultEvent?.({ toolCallId: 'finish_1', content: 'ok' }));
+    const chats = result.current.chats as SemiMessage[];
+    const last = chats[chats.length - 1];
+    const content = (last.content ?? []) as Array<{ type: string; id?: string }>;
+    // finish 全程不建任何 tool_call 项：既无带 id 的，也无 END 空名误建的空名卡
+    expect(content.some((c) => c.type === 'tool_call' && c.id === 'finish_1')).toBe(false);
+    expect(content.some((c) => c.type === 'tool_call')).toBe(false);
   });
 
   it('TOOL_CALL_ARGS 增量累积成缓冲：END 不带 args 时回退解析（ADR-016 决策 2）', async () => {
@@ -597,18 +619,97 @@ describe('useAgUiChat', () => {
     expect(tc!.result).toBe('{"ok":true}');
   });
 
-  it('孤儿 TOOL_CALL_RESULT（未见对应 TOOL_CALL_END）应静默丢弃', async () => {
+  it('时序乱序：END/RESULT 先于 START 到达 → 先挂起不渲染，START 到达后配对合入（name/args/result）', async () => {
     const { result } = renderHook(() => useAgUiChat({ agent }));
     await act(async () => {
       await result.current.sendMessage('hi');
     });
     const subscriber = getCapturedSubscriber(agent);
     act(() => subscriber.onRunStartedEvent?.({ runId: 'r1' }));
-    act(() => subscriber.onToolCallResultEvent?.({ toolCallId: 'tc_none', content: 'x' }));
+    // END 先到：chats 中尚无对应 tool_call 项（无主）→ 挂起，不渲染
+    act(() =>
+      subscriber.onToolCallEndEvent?.({
+        toolCallId: 'tc_race',
+        toolCallName: 'search',
+        toolCallArgs: { q: 'x' },
+      }),
+    );
+    // RESULT 先到：无主 → 挂起，不渲染
+    act(() => subscriber.onToolCallResultEvent?.({ toolCallId: 'tc_race', content: '{"ok":true}' }));
+    let chats = result.current.chats as SemiMessage[];
+    let content = (chats.at(-1)!.content ?? []) as { type: string; id?: string }[];
+    // 先不丢也不渲染：无 tool_call 项出现（无 loading 卡、无空名卡）
+    expect(content.some((c) => c.type === 'tool_call' && c.id === 'tc_race')).toBe(false);
+    // START 迟到 → 直接配对：建项即带 name/args/result（跳过一次 loading 闪烁）
+    act(() => subscriber.onToolCallStartedEvent?.({ toolCallId: 'tc_race', toolCallName: 'search' }));
+    chats = result.current.chats as SemiMessage[];
+    const tc = (chats.at(-1)!.content as Array<{
+      type?: string;
+      id?: string;
+      name?: string;
+      args?: Record<string, unknown>;
+      result?: string;
+    }>).find((c) => c.type === 'tool_call' && c.id === 'tc_race');
+    expect(tc).toBeDefined();
+    expect(tc!.name).toBe('search');
+    expect(tc!.args).toEqual({ q: 'x' });
+    expect(tc!.result).toBe('{"ok":true}');
+  });
+
+  it('无主 TOOL_CALL_RESULT 挂起不渲染，迟到 START 配对时连同 is_error 一并回填', async () => {
+    const { result } = renderHook(() => useAgUiChat({ agent }));
+    await act(async () => {
+      await result.current.sendMessage('hi');
+    });
+    const subscriber = getCapturedSubscriber(agent);
+    act(() => subscriber.onRunStartedEvent?.({ runId: 'r1' }));
+    // 仅 RESULT 先到（无 START / 无 END）→ 挂起，不渲染
+    act(() => subscriber.onToolCallResultEvent?.({ toolCallId: 'tc_err', content: 'boom', isError: true }));
+    let chats = result.current.chats as SemiMessage[];
+    expect((chats.at(-1)!.content as { id?: string }[]).some((c) => c.id === 'tc_err')).toBe(false);
+    // START 迟到 → 配对建项并带 is_error=true
+    act(() => subscriber.onToolCallStartedEvent?.({ toolCallId: 'tc_err', toolCallName: 'search' }));
+    chats = result.current.chats as SemiMessage[];
+    const tc = (chats.at(-1)!.content as Array<{
+      id?: string;
+      is_error?: boolean;
+      result?: string;
+    }>).find((c) => c.id === 'tc_err');
+    expect(tc!.result).toBe('boom');
+    expect(tc!.is_error).toBe(true);
+  });
+
+  it('无主 END/RESULT 挂起后随 run 终态清空（不残留到下一 run，迟到 START 不再配对）', async () => {
+    const { result } = renderHook(() => useAgUiChat({ agent }));
+    await act(async () => {
+      await result.current.sendMessage('hi');
+    });
+    const subscriber = getCapturedSubscriber(agent);
+    act(() => subscriber.onRunStartedEvent?.({ runId: 'r1' }));
+    // 无主 END/RESULT：挂起（不渲染）
+    act(() => subscriber.onToolCallResultEvent?.({ toolCallId: 'tc_ghost', content: 'x' }));
+    act(() =>
+      subscriber.onToolCallEndEvent?.({
+        toolCallId: 'tc_ghost',
+        toolCallName: 'search',
+        toolCallArgs: {},
+      }),
+    );
+    // 终态（success）→ resetRunContext 清空挂起队列
+    act(() => subscriber.onRunFinishedEvent?.({ runId: 'r1', outcome: { type: 'success' } }));
+    // 下一 run：迟到 START 不应把上一 run 的挂起内容配对进来（已清空 → 无 result 残留）
+    act(() => subscriber.onRunStartedEvent?.({ runId: 'r2' }));
+    act(() => subscriber.onToolCallStartedEvent?.({ toolCallId: 'tc_ghost', toolCallName: 'search' }));
     const chats = result.current.chats as SemiMessage[];
-    const last = chats[chats.length - 1];
-    const content = last.content as { type: string; id?: string }[];
-    expect(content.some((c) => c.id === 'tc_none')).toBe(false);
+    const tc = (chats.at(-1)!.content as Array<{
+      type?: string;
+      id?: string;
+      name?: string;
+      result?: string;
+    }>).find((c) => c.type === 'tool_call' && c.id === 'tc_ghost');
+    expect(tc).toBeDefined();
+    expect(tc!.name).toBe('search');
+    expect(tc!.result).toBeUndefined(); // 无上一 run 的挂起 result 残留
   });
 
   it('runId 守卫：过期 run 的 RUN_FINISHED 不改变本轮状态', async () => {

@@ -164,6 +164,83 @@ describe('adaptMessages', () => {
     expect(items[1].result).toBe('HTTP 403');
   });
 
+  it('tool_result 先于 tool_use 返回（同毫秒落库、/message/list 乱序）→ 顺序无关配对，不卡 loading', () => {
+    // 复现线上 bug：/message/list 按 updated_at DESC 返回且无次级排序，同一毫秒落库的
+    // tool_use / tool_result 对可能 result 记录排在 use 之前；前端按 created_at 稳定排序后
+    // 仍保持该错序（created_at 相同 → 保留数组原相对顺序）。
+    const records = [
+      makeRecord(
+        't1',
+        'tool',
+        [{ type: 'tool_result', tool_use_id: 'call_00', content: '{"ok":true}', is_error: false }],
+        { batch: 1 },
+      ),
+      makeRecord(
+        'm1',
+        'assistant',
+        [
+          { type: 'tool_use', id: 'call_00', name: 'web_search', input: { q: 'wiki' } },
+          { type: 'text', text: '搜完了' },
+        ],
+        { batch: 1 },
+      ),
+    ];
+    const result = adaptMessages(records);
+    expect(result).toHaveLength(1);
+    const items = result[0].content as Array<{ type: string; id?: string; result?: string; is_error?: boolean }>;
+    const tc = items.find((i) => i.type === 'tool_call' && i.id === 'call_00');
+    // 预扫描 resultById 回填：result 即便先到也不漏配，tool_call 不卡 loading
+    expect(tc).toBeDefined();
+    expect(tc!.result).toBe('{"ok":true}');
+    expect(tc!.is_error).toBe(false);
+  });
+
+  it('tool_result 与 tool_use 跨 batch → 仍按 id 配对回填（resultById 预扫描索引跨 batch 生效）', () => {
+    const records = [
+      makeRecord(
+        't1',
+        'tool',
+        [{ type: 'tool_result', tool_use_id: 'call_x', content: '跨批结果', is_error: false }],
+        { batch: 9 },
+      ),
+      makeRecord(
+        'm1',
+        'assistant',
+        [{ type: 'tool_use', id: 'call_x', name: 'search', input: { q: '1' } }],
+        { batch: 1 },
+      ),
+    ];
+    const result = adaptMessages(records);
+    // 纯 tool_result 的 batch=9 记录无展示项，被空 batch 丢弃；tool_use 所在的 batch=1 合并为一条
+    expect(result).toHaveLength(1);
+    const items = result[0].content as Array<{ type: string; id?: string; result?: string }>;
+    const tc = items.find((i) => i.type === 'tool_call' && i.id === 'call_x');
+    expect(tc).toBeDefined();
+    expect(tc!.result).toBe('跨批结果');
+  });
+
+  it('ask_user 的 tool_result 先返回 → 预扫描回填 result（卡片直接已选态）', () => {
+    const records = [
+      makeRecord(
+        't1',
+        'tool',
+        [{ type: 'tool_result', tool_use_id: 'ask_00', content: '张三', is_error: false }],
+        { batch: 1 },
+      ),
+      makeRecord(
+        'm1',
+        'assistant',
+        [{ type: 'tool_use', id: 'ask_00', name: 'ask_user', input: { question: '你叫什么？', type: 'text' } }],
+        { batch: 1 },
+      ),
+    ];
+    const result = adaptMessages(records);
+    const items = result[0].content as Array<{ type: string; id?: string; result?: string }>;
+    const ask = items.find((i) => i.type === 'ask_user' && i.id === 'ask_00');
+    expect(ask).toBeDefined();
+    expect(ask!.result).toBe('张三');
+  });
+
   it('content 保留后端原始块顺序：message → tool_call → ask_user → message（不做排序）', () => {
     const records = [
       makeRecord(
@@ -276,7 +353,7 @@ describe('adaptMessages', () => {
         'assistant',
         [
           { type: 'reasoning', reasoning: '用户只是说你好，直接回复即可。' },
-          { type: 'tool_use', id: 'call_00', name: 'finish', input: { summary: '已向用户致以问候…' } },
+          { type: 'tool_use', id: 'call_00', name: 'search', input: { query: '你好' } },
         ],
         { batch: 1, created_at: 1787120500918 },
       ),
@@ -293,6 +370,31 @@ describe('adaptMessages', () => {
     // 第二条是散列的 assistant 消息，内容按 processed 顺序：reasoning → tool_call → message
     const items = result[1].content as Array<{ type: string; count?: number }>;
     expect(items.map((i) => i.type)).toEqual(['reasoning', 'tool_call', 'message']);
+  });
+
+  it('tool_use name=finish → 丢弃：不生成 tool_call，其 tool_result 按孤儿丢弃', () => {
+    const records = [
+      makeRecord(
+        'm1',
+        'assistant',
+        [
+          { type: 'tool_use', id: 'finish_1', name: 'finish', input: { summary: '已完成' } },
+          { type: 'text', text: '已回复' },
+        ],
+        { batch: 1 },
+      ),
+      makeRecord(
+        't1',
+        'tool',
+        [{ type: 'tool_result', tool_use_id: 'finish_1', content: 'ok', is_error: false }],
+        { batch: 1 },
+      ),
+    ];
+    const result = adaptMessages(records);
+    const items = result[0].content as Array<{ type: string; id?: string }>;
+    // finish 不渲染：不出现 finish 的 tool_call，对应的 tool_result 也不强造展示项
+    expect(items.map((i) => i.type)).toEqual(['message']);
+    expect(items.some((i) => i.id === 'finish_1')).toBe(false);
   });
 
   it('artifact 块 → 同一 batch 内聚合为一个 type=artifact ContentItem（ADR-016 决策 3）', () => {
