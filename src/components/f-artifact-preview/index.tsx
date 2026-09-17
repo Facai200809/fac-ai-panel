@@ -3,7 +3,8 @@
 // 纯展示组件：数据（blob/filename/loading/error）由 pages 注入，不依赖 stores / apis（coding-rule §1）。
 // 决策依据：ADR-012 决策 1/4。
 import { lazy, Suspense, type ComponentType } from 'react';
-import { Empty, Spin, Typography } from '@douyinfe/semi-ui';
+import { Empty, Typography } from '@douyinfe/semi-ui';
+import FSupermanLoader from '../f-loader/f-superman-loader';
 
 // 懒加载：chunk 在首次打开产物预览时才下载，从首屏剥离 three(≈700K)+jit-viewer 与 pptx-wasm(WASM)。
 const JitPreviewViewer = lazy(() => import('./JitPreviewViewer'));
@@ -23,15 +24,14 @@ interface ArtifactPreviewProps {
 // 就绪渲染器类型：blob 必填、filename 必填（ppt 用不到但由外层统一回传），统一由外层挂载时回传
 type Renderer = ComponentType<{ blob: Blob; filename: string }>;
 
+const Loader = () => <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', height: '100%' }}>
+  <FSupermanLoader />
+  <Typography.Text type="primary">奋力加载中，稍等...</Typography.Text>
+</div>
+
 const ArtifactPreview: React.FC<ArtifactPreviewProps> = ({ blob, filename, loading, error }) => {
   // 拉取中 → Spin
-  if (loading) {
-    return (
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%' }}>
-        <Spin size="large" tip="产物加载中..." />
-      </div>
-    );
-  }
+  if (loading) return <Loader />;
 
   // 出错 → 友好提示（不白屏，ADR-012 负面后果缓解）
   if (error) {
@@ -49,11 +49,7 @@ const ArtifactPreview: React.FC<ArtifactPreviewProps> = ({ blob, filename, loadi
   const R: Renderer = /\.pptx$/i.test(filename) ? PptxPreviewViewer : JitPreviewViewer;
   return (
     <Suspense
-      fallback={
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%' }}>
-          <Spin size="large" tip="正在加载预览器..." />
-        </div>
-      }
+      fallback={<Loader />}
     >
       <R blob={blob} filename={filename} />
     </Suspense>

@@ -17,7 +17,7 @@ const headerTextStyle: React.CSSProperties = {
   minWidth: 0,
   maxWidth: 'calc(100% - 50px)',
   margin: 0,
-  fontSize: 12,
+  fontSize: 'var(--tool-message-size)',
   whiteSpace: 'nowrap',
   overflow: 'hidden',
   textOverflow: 'ellipsis',
@@ -63,8 +63,8 @@ const ReasoningRenderer: React.FC<ReasoningRenderProps> = ({ content, isStreamin
       <Collapse style={{ width: '100%' }}>
         <Collapse.Panel
           className="reasoning-collapse"
-          header={<Space align='center' style={{ width: '100%', minWidth: 0 }}>
-            <IconAIStrokedLevel1 size='small' />
+          header={<Space align='center' style={{ width: '100%', minWidth: 0, height: 'var(--tool-message-size)', lineHeight: 'var(--tool-message-size)' }}>
+            <IconAIStrokedLevel1 size='small' style={{fontSize: 'var(--tool-message-size)'}} />
             <p style={headerTextStyle}>思考 · {headerText}</p>
           </Space>}
           itemKey="reasoning"

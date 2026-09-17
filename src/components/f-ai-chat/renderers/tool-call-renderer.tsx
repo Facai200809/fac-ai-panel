@@ -37,8 +37,6 @@ const detailTextStyle: React.CSSProperties = {
   padding: 'var(--spacing-base)',
   background: 'var(--semi-color-fill-0)',
   borderRadius: 'var(--semi-border-radius-small)',
-  fontSize: 12,
-  lineHeight: 1.6,
   whiteSpace: 'pre-wrap',
   wordBreak: 'break-word',
   maxHeight: '20vh',
@@ -55,7 +53,9 @@ const detailTextStyle: React.CSSProperties = {
 const headerTextStyle: React.CSSProperties = {
   minWidth: 0,
   margin: 0,
-  fontSize: 12,
+  fontSize: 'var(--tool-message-size)',
+  lineHeight: 'var(--tool-message-size)',
+  height: 'var(--tool-message-size)',
   whiteSpace: 'nowrap',
   overflow: 'hidden',
   textOverflow: 'ellipsis',
@@ -80,9 +80,9 @@ const toolCallStatus = (toolCall: ToolCallMessage): "success" | "failed" | "load
 
 
 const statusIconMap: { success: ReactNode, failed: ReactNode, loading: ReactNode } = {
-  success: <IconTick size='small' />,
-  failed: <IconClose size='small' />,
-  loading: <IconSpin size='small' spin />
+  success: <IconTick style={{ fontSize: 'var(--tool-message-size)' }} />,
+  failed: <IconClose style={{ fontSize: 'var(--tool-message-size)' }} />,
+  loading: <IconSpin style={{ fontSize: 'var(--tool-message-size)' }} spin />
 }
 
 /**
@@ -91,22 +91,22 @@ const statusIconMap: { success: ReactNode, failed: ReactNode, loading: ReactNode
  * 未收录的工具名回退为显示原始 name、不渲染图标。
  */
 const toolNameMap: { [key: string]: { icon: ReactNode; alias: string } } = {
-  run_script_by_deno: { icon: <IconCode size='small' />, alias: '跑脚本' },
-  run_script: { icon: <IconCode size='small' />, alias: '跑脚本' },
-  run_python_script: { icon: <IconCode size='small' />, alias: '跑脚本' },
-  read_file: { icon: <IconFile size='small' />, alias: '读文件' },
-  write_file: { icon: <IconEdit size='small' />, alias: '写文件' },
-  edit_file: { icon: <IconEdit size='small' />, alias: '改文件' },
-  ls_dir: { icon: <IconFolderOpen size='small' />, alias: '查目录' },
-  http_request: { icon: <IconLink size='small' />, alias: '上网' },
-  web_structure: { icon: <IconSearch size='small' />, alias: '查资料' },
-  web_fetch: { icon: <IconSearch size='small' />, alias: '查资料' },
-  web_search: { icon: <IconSearch size='small' />, alias: '查资料' },
-  memory_read: { icon: <IconBook size='small' />, alias: '回忆' },
-  memory_write: { icon: <IconOrderedList size='small' />, alias: '记事' },
-  ask_user: { icon: <IconBell size='small' />, alias: '提问题' },
-  activate_skill: { icon: <IconBolt size='small' />, alias: '激活技能' },
-  run_skill_script: { icon: <IconCode size='small' />, alias: '跑脚本' },
+  run_script_by_deno: { icon: <IconCode style={{ fontSize: 'var(--tool-message-size)' }} />, alias: '跑脚本' },
+  run_script: { icon: <IconCode style={{ fontSize: 'var(--tool-message-size)' }} />, alias: '跑脚本' },
+  run_python_script: { icon: <IconCode style={{ fontSize: 'var(--tool-message-size)' }} />, alias: '跑脚本' },
+  read_file: { icon: <IconFile style={{ fontSize: 'var(--tool-message-size)' }} />, alias: '读文件' },
+  write_file: { icon: <IconEdit style={{ fontSize: 'var(--tool-message-size)' }} />, alias: '写文件' },
+  edit_file: { icon: <IconEdit style={{ fontSize: 'var(--tool-message-size)' }} />, alias: '改文件' },
+  ls_dir: { icon: <IconFolderOpen style={{ fontSize: 'var(--tool-message-size)' }} />, alias: '查目录' },
+  http_request: { icon: <IconLink style={{ fontSize: 'var(--tool-message-size)' }} />, alias: '上网' },
+  web_structure: { icon: <IconSearch style={{ fontSize: 'var(--tool-message-size)' }} />, alias: '查资料' },
+  web_fetch: { icon: <IconSearch style={{ fontSize: 'var(--tool-message-size)' }} />, alias: '查资料' },
+  web_search: { icon: <IconSearch style={{ fontSize: 'var(--tool-message-size)' }} />, alias: '查资料' },
+  memory_read: { icon: <IconBook style={{ fontSize: 'var(--tool-message-size)' }} />, alias: '回忆' },
+  memory_write: { icon: <IconOrderedList style={{ fontSize: 'var(--tool-message-size)' }} />, alias: '记事' },
+  ask_user: { icon: <IconBell style={{ fontSize: 'var(--tool-message-size)' }} />, alias: '提问题' },
+  activate_skill: { icon: <IconBolt style={{ fontSize: 'var(--tool-message-size)' }} />, alias: '激活技能' },
+  run_skill_script: { icon: <IconCode style={{ fontSize: 'var(--tool-message-size)' }} />, alias: '跑脚本' },
 }
 
 /**
@@ -125,8 +125,8 @@ const ToolCallRenderer: React.FC<ToolCallRendererProps> = ({ toolCall }) => {
   const showResult = hasResult(toolCall);
   const status = toolCallStatus(toolCall)
 
-  const extraInfo = toolCall.args?.comment? ` | ${toolCall.args.comment}` : ' | AI 偷懒了，没有写调用说明 😛';
-  
+  const extraInfo = toolCall.args?.comment ? ` | ${toolCall.args.comment}` : ' | AI 偷懒了，没有写调用说明 😛';
+
 
   const getToolMeta = () => {
     // 优先用有映射的
@@ -135,10 +135,10 @@ const ToolCallRenderer: React.FC<ToolCallRendererProps> = ({ toolCall }) => {
     if (toolCall.name.startsWith('mcp__')) {
       // 只取第二段的命名空间
       const namespace = toolCall.name.split('__')[1];
-      return { icon: <IconPuzzle size='small' />, alias: `MCP · ${namespace}` }
+      return { icon: <IconPuzzle style={{ fontSize: 'var(--tool-message-size)' }} />, alias: `MCP · ${namespace}` }
     };
     // 其他情况，回退为显示原始 name、渲染默认图标
-    return { icon: <IconWrench size='small' />, alias: toolCall.name };
+    return { icon: <IconWrench style={{ fontSize: 'var(--tool-message-size)' }} />, alias: toolCall.name };
   }
 
   const toolMeta = getToolMeta();

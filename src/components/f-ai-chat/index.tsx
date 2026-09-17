@@ -5,7 +5,7 @@
 import React, { useMemo, useCallback, useEffect } from 'react';
 import { AIChatDialogue, AIChatInput, Empty } from '@douyinfe/semi-ui';
 import type { UploadProps } from '@douyinfe/semi-ui/lib/es/upload';
-import type { DialogueContentItemRendererMap } from '@douyinfe/semi-ui/lib/es/aiChatDialogue/interface';
+import type { DialogueContentItemRendererMap, RenderContentProps } from '@douyinfe/semi-ui/lib/es/aiChatDialogue/interface';
 import type { MessageContent } from '@douyinfe/semi-ui/lib/es/aiChatInput/interface';
 import type { FileItem } from '@douyinfe/semi-ui/lib/es/upload';
 import type { customRequestArgs } from '@douyinfe/semi-ui/lib/es/upload/interface';
@@ -23,6 +23,7 @@ import ArtifactRenderer from './renderers/artifact-renderer';
 import FileRenderer from './renderers/file-renderer';
 import AskUserCard from './renderers/ask-user-card';
 import InputConfigureArea from './input-configure-area';
+import FShapeLoader from '../f-loader/f-shape-loader';
 // ⚠️ 临时联调埋点（讨论完折叠方案后删除本 import 与下方 useEffect）
 import { dumpChats } from './debug-dump';
 
@@ -254,6 +255,27 @@ const FAiChat: React.FC<FAiChatProps> = (props) => {
     [mergedRenderers, conversationStatus, handleAskUserSubmit],
   );
 
+  const Loader = <div
+    style={{
+      display: 'flex',
+      alignItems: 'flex-start',
+      justifyContent: 'flex-start',
+      height: '100%',
+      marginTop: 12,
+      gap: 8,
+    }}>
+    <FShapeLoader />
+  </div>;
+
+  // ── 加载态消息内容渲染 ──
+  // in_progress + 空 content（尚无首字）→ FShapeLoader 替代 Semi 内置 loading 圆点；其余消息保持默认渲染。
+  const dialogueContentRenderer = useCallback(({ message, defaultContent }: RenderContentProps) => {
+    const content = message?.content;
+    const hasContent = Array.isArray(content) ? content.length > 0 : Boolean(content);
+    const isEmptyLoading = message?.status === 'in_progress' && !hasContent && !message?.output_text;
+    return isEmptyLoading ? Loader : defaultContent;
+  }, []);
+
   // ── 输入框锁定：waiting 态也禁用（ADR-005 §3）──
   const inputLocked = generating || runState === 'waiting';
 
@@ -325,6 +347,10 @@ const FAiChat: React.FC<FAiChatProps> = (props) => {
             roleConfig={roleConfig}
             onChatsChange={onChatsChange}
             renderDialogueContentItem={dialogueContentItemRenderer}
+            dialogueRenderConfig={{
+              ...dialogueProps?.dialogueRenderConfig,
+              renderDialogueContent: dialogueContentRenderer,
+            }}
           />
         ) : (
           // 空态由调用方经 emptyState 注入；未注入时保留中性 Semi Empty（组件层不耦合任何具体页面/业务空态）
