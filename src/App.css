@@ -110,11 +110,12 @@ body {
 
 
 
-    .semi-collapse-header-icon{
+    .semi-collapse-header-icon {
       line-height: var(--tool-message-size);
       height: var(--tool-message-size);
       width: var(--tool-message-size);
-      span{
+
+      span {
         font-size: var(--tool-message-size);
       }
     }
@@ -130,11 +131,12 @@ body {
     padding: 6px 8px;
     border-radius: 2px;
 
-    .semi-collapse-header-icon{
+    .semi-collapse-header-icon {
       line-height: var(--tool-message-size);
       height: var(--tool-message-size);
       width: var(--tool-message-size);
-      span{
+
+      span {
         font-size: var(--tool-message-size);
       }
     }
@@ -153,12 +155,13 @@ body {
     padding: 6px 8px;
     border-radius: 2px;
 
-    .semi-collapse-header-icon{
+    .semi-collapse-header-icon {
       line-height: var(--tool-message-size);
       height: var(--tool-message-size);
       width: var(--tool-message-size);
-      span{
-        font-size: var(--tool-message-size);    
+
+      span {
+        font-size: var(--tool-message-size);
       }
     }
   }
@@ -176,6 +179,14 @@ body {
   width: 100%;
 }
 
+.semi-ai-chat-dialogue-content {
+  .semi-markdownRender {
+    .semi-typography {
+      font-size: 15px;
+    }
+  }
+}
+
 
 .reasoning-collapse {
   .semi-collapse-header {
@@ -186,12 +197,13 @@ body {
     padding: 6px 8px;
     border-radius: 2px;
 
-    .semi-collapse-header-icon{
+    .semi-collapse-header-icon {
       line-height: var(--tool-message-size);
       height: var(--tool-message-size);
       width: var(--tool-message-size);
-      span{
-        font-size: var(--tool-message-size);    
+
+      span {
+        font-size: var(--tool-message-size);
       }
     }
 

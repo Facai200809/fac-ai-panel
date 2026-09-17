@@ -64,7 +64,6 @@ const NewConversationEmpty = ({setAgentId}: {setAgentId: (id: string) => void}) 
         [page, loadList],
     );
 
-
     const agentGrid = () => {
 
         const gridStyle = {
@@ -100,8 +99,8 @@ const NewConversationEmpty = ({setAgentId}: {setAgentId: (id: string) => void}) 
             }
 
             return <div style={agentCardStyle} onClick={()=>setAgentId(agent.id)}>
-                <Typography.Text style={{ color: `rgba(var(--semi-${color}-4), 1)` }} strong >{agent.name}</Typography.Text>
-                <Typography.Text style={{ color: `rgba(var(--semi-${color}-4), 1)` }} >{agent.description}</Typography.Text>
+                <Typography.Text style={{ color: `rgba(var(--semi-${color}-4), 1)`, textAlign: 'left' }} strong >{agent.name}</Typography.Text>
+                <Typography.Text style={{ color: `rgba(var(--semi-${color}-4), 1)`, textAlign: 'left' }} >{agent.description}</Typography.Text>
             </div>
         }
 
