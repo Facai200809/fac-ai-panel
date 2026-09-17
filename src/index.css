@@ -3,7 +3,7 @@
   --spacing-base: 8px;
   --spacing-medium: 16px;
   --spacing-large: 24px;
-  --tool-message-size: 10px;
+  --tool-message-size: 12px;
   --inset-shadow: inset 0px 0px 1px 0px rgba(0, 0, 0, 0.2), inset 0px 1px 4px 0px rgba(0, 0, 0, 0.10);
 
   /* Semi AI General 色阶（主题未内置，手动补全） */
