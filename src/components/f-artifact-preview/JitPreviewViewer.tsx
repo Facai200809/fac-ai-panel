@@ -2,9 +2,10 @@
 // jit-viewer 封装（重型：依赖 three/pdfjs-dist/dxf-viewer）。独立模块 + default export，
 // 供外层 React.lazy 动态导入，避免这些重库进入主包首屏。状态归口本文件。
 // 决策依据：ADR-012 决策 1。
-import React, { useEffect, useRef, useState } from 'react';
-import { Empty } from '@douyinfe/semi-ui';
-import { createViewer, detectFileType, type ViewerInstance } from 'jit-viewer';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Empty, Button } from '@douyinfe/semi-ui';
+import { IconDownload, IconDownloadStroked } from '@douyinfe/semi-icons';
+import { createViewer, detectFileType, type FileType, type ToolbarConfig, type ViewerInstance } from 'jit-viewer';
 import 'jit-viewer/style.css';
 
 interface JitPreviewViewerProps {
@@ -12,11 +13,44 @@ interface JitPreviewViewerProps {
   filename: string;
 }
 
+/**
+ * 构造 jit-viewer 工具栏配置：仅隐藏其内置「下载」按钮。
+ * 原因：jit-viewer 的 downloadFile 在 link.click() 后【同步】revokeObjectURL，
+ * Chrome 在 finalize 阶段读不到 blob，下载永远卡在「未确认 .crdownload」。
+ * 其余缩放/旋转/全屏/翻页等按钮按各类型的默认项保留。
+ */
+function buildToolbarConfig(type: FileType): ToolbarConfig {
+  // 各类型默认按钮见 jit-viewer 内部（video/model3d 有专属项），此处仅剔除 download
+  const defaults: Record<string, string[]> = {
+    video: ['zoom', 'fullscreen', 'video'],
+    model3d: ['fullscreen', 'model3d'],
+  };
+  const types = defaults[type] ?? ['zoom', 'rotate', 'fullscreen', 'pagination'];
+  // 工具栏只放顶部，底部让位给悬浮下载按钮，避免两者重叠把按钮挡住
+  return { items: types.map((t) => ({ type: t })), position: 'top' };
+}
+
 /** 非 PPTX 产物预览主体：blob 就绪后挂载 Viewer 实例；渲染期错误由组件内部兜底展示（不白屏） */
 const JitPreviewViewer: React.FC<JitPreviewViewerProps> = ({ blob, filename }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const viewerRef = useRef<ViewerInstance | null>(null);
   const [renderError, setRenderError] = useState<string | null>(null);
+
+  // 安全下载：替代 jit-viewer 内置 download（其 click 后同步 revokeObjectURL 会让 Chrome 卡在 curdownload）
+  const handleDownload = useCallback(() => {
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename || 'download';
+    link.style.display = 'none';
+    document.body.appendChild(link);
+    link.click();
+    // 延迟撤销：Chrome 在下载 finalize/重命名阶段才读取 blob，立即撤销会卡成「未确认 .crdownload」
+    setTimeout(() => {
+      link.remove();
+      URL.revokeObjectURL(url);
+    }, 2000);
+  }, [blob, filename]);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -35,7 +69,8 @@ const JitPreviewViewer: React.FC<JitPreviewViewerProps> = ({ blob, filename }) =
       type,
       filename,
       theme: 'light',
-      toolbar: true,
+      // 复用 preferred toolbar（含 download）→ 改用 buildToolbarConfig 剔除内置下载按钮，规避其 revoke bug
+      toolbar: buildToolbarConfig(type),
       width: rect.width > 0 ? rect.width : '100%',
       height: rect.height > 0 ? rect.height : 640,
       onError: (err: Error) => setRenderError(err?.message ?? '产物渲染失败'),
@@ -57,7 +92,20 @@ const JitPreviewViewer: React.FC<JitPreviewViewerProps> = ({ blob, filename }) =
     );
   }
 
-  return <div ref={containerRef} style={{ width: '100%', height: '100%' }} />;
+  return (
+    <div style={{ position: 'relative', width: '100%', height: '100%' }}>
+      <div ref={containerRef} style={{ width: '100%', height: '100%' }} />
+      {/* 悬浮安全下载按钮：jit-viewer 内置下载有 revoke bug，改用本组件自实现 */}
+      <Button
+        icon={<IconDownloadStroked  size='large'/>}
+        theme="solid"
+        size="large"
+        style={{ position: 'absolute', bottom: 16, right: 16, transform: 'translateX(-50%)', zIndex: 10, boxShadow: 'var(--semi-shadow-1)' }}
+        aria-label="下载文件"
+        onClick={handleDownload}
+      />
+    </div>
+  );
 };
 
 export default JitPreviewViewer;
