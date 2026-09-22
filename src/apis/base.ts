@@ -38,7 +38,19 @@ http.interceptors.response.use(
       }
       return Promise.reject(new Error('登录已失效，请重新登录'));
     }
-    const msg = error?.response?.data?.message ?? error?.message ?? '网络错误';
+    // 后端可能返回不同结构的错误文本：纯文本 / {message} / {error} / {detail}
+    // 逐级下沉，确保真正的后端报错透传，而不是 axios 的通用 "Request failed"。
+    const data: unknown = error?.response?.data;
+    let msg = '网络错误';
+    if (typeof data === 'string' && data.trim()) {
+      msg = data.trim();
+    } else if (data && typeof data === 'object') {
+      const body = data as Record<string, unknown>;
+      const backend = body.message ?? body.error ?? body.detail;
+      msg = backend != null ? String(backend) : (error?.message ?? msg);
+    } else if (error?.message) {
+      msg = error.message;
+    }
     return Promise.reject(new Error(msg));
   },
 );
