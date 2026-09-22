@@ -4,7 +4,7 @@
 // 决策依据：ADR-012 决策 1。
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Empty, Button } from '@douyinfe/semi-ui';
-import { IconDownload, IconDownloadStroked } from '@douyinfe/semi-icons';
+import { IconDownloadStroked } from '@douyinfe/semi-icons';
 import { createViewer, detectFileType, type FileType, type ToolbarConfig, type ViewerInstance } from 'jit-viewer';
 import 'jit-viewer/style.css';
 
