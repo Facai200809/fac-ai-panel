@@ -24,6 +24,7 @@
 | 016 | [内容项聚合与展示口径](./016-content-item-aggregation-and-display.md) | Accepted | 2026-09-11 | 不折叠全量平铺；工具 args 归一化聚合、artifact 粒度统一、工具卡展示入参与结果 |
 | 017 | [内容项展示顺序统一为执行叙事序](./017-content-item-natural-order.md) | Accepted | 2026-09-11 | 内容项顺序 = 自然序（流式按事件到达、历史按后端块序），删除按类型排序；解 016 遗留 |
 | 018 | [文件上传与 chat 携带 file 块](./018-file-upload-chat-file-block.md) | Accepted | 2026-09-16 | 首聊挂起/续聊即传的时序经 uploadProps.customRequest + sendMessage 统一上传，消息含 text+file 块 |
+| 019 | [Excel 预览 drawing 清洗](./019-xlsx-preview-drawing-sanitize.md) | Accepted | 2026-10-27 | 预览前把 ExcelJS 无法解析的 drawing 替换为空 drawing，规避 anchors 崩溃；错误映射为可下载提示 |
 
 ## 状态约定
 
