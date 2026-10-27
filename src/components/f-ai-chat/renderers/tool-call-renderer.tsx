@@ -13,6 +13,7 @@ import {
   IconBook,
   IconClose,
   IconCode,
+  IconDelete,
   IconEdit,
   IconFile,
   IconFolderOpen,
@@ -107,6 +108,7 @@ const toolNameMap: { [key: string]: { icon: ReactNode; alias: string } } = {
   ask_user: { icon: <IconBell style={{ fontSize: 'var(--tool-message-size)' }} />, alias: '提问题' },
   activate_skill: { icon: <IconBolt style={{ fontSize: 'var(--tool-message-size)' }} />, alias: '激活技能' },
   run_skill_script: { icon: <IconCode style={{ fontSize: 'var(--tool-message-size)' }} />, alias: '跑脚本' },
+  delete_file: { icon: <IconDelete style={{ fontSize: 'var(--tool-message-size)' }} />, alias: '清文件' },
 }
 
 /**
