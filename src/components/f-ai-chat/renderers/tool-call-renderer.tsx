@@ -107,7 +107,7 @@ const toolNameMap: { [key: string]: { icon: ReactNode; alias: string } } = {
   memory_write: { icon: <IconOrderedList style={{ fontSize: 'var(--tool-message-size)' }} />, alias: '记事' },
   ask_user: { icon: <IconBell style={{ fontSize: 'var(--tool-message-size)' }} />, alias: '提问题' },
   activate_skill: { icon: <IconBolt style={{ fontSize: 'var(--tool-message-size)' }} />, alias: '激活技能' },
-  run_skill_script: { icon: <IconCode style={{ fontSize: 'var(--tool-message-size)' }} />, alias: '跑脚本' },
+  run_skill_script: { icon: <IconPuzzle style={{ fontSize: 'var(--tool-message-size)' }} />, alias: '跑插件' },
   delete_file: { icon: <IconDelete style={{ fontSize: 'var(--tool-message-size)' }} />, alias: '清文件' },
 }
 
