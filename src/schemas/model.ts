@@ -12,6 +12,10 @@ export interface ModelApiDTO {
   provider_id: string;
   /** 全局默认兜底模型标记（POST /llm/models/{id}/default 设置，事务先清后置） */
   is_default: boolean;
+  /** 输入单价（元/M：每百万输入 token 的人民币单价；0 = 未定价，ADR-062） */
+  input_price: number;
+  /** 输出单价（元/M：每百万输出 token 的人民币单价；0 = 未定价，ADR-062） */
+  output_price: number;
 }
 
 /** 创建模型请求体（对齐 openapi CreateModelRequest：model_name/provider_id 必填） */
@@ -20,12 +24,20 @@ export interface CreateModelRequest {
   model_name: string;
   /** 所属提供方 ID（必填） */
   provider_id: string;
+  /** 输入单价（元/M，可选，不传 = 0 未定价，ADR-062） */
+  input_price?: number;
+  /** 输出单价（元/M，可选，不传 = 0 未定价，ADR-062） */
+  output_price?: number;
 }
 
 /** 更新模型请求体（对齐 openapi UpdateModelRequest：全字段可选） */
 export interface UpdateModelRequest {
   model_name?: string | null;
   provider_id?: string | null;
+  /** 输入单价（元/M，null = 不更新，ADR-062） */
+  input_price?: number | null;
+  /** 输出单价（元/M，null = 不更新，ADR-062） */
+  output_price?: number | null;
 }
 
 /**

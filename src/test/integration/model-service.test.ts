@@ -36,7 +36,7 @@ import type { CreateConversationRequest } from '@/schemas/chat';
 
 /** 构造符合 ModelApiDTO schema 的测试夹具 */
 function makeModelDto(id = '1'): ModelApiDTO {
-  return { id, model_name: 'gpt-4o', provider_id: 'p1', is_default: false };
+  return { id, model_name: 'gpt-4o', provider_id: 'p1', is_default: false, input_price: 2.5, output_price: 10 };
 }
 
 describe('modelService', () => {
