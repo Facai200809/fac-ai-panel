@@ -28,9 +28,31 @@ vi.mock('@douyinfe/semi-ui', () => {
   const Spin = () => <div>loading</div>;
   const Tag = (props: any) => <span>{props.children}</span>;
   const Modal: any = (props: any) =>
-    props.visible ? <div data-testid="model-modal">{props.children}</div> : null;
+    props.visible ? (
+      <div data-testid="model-modal">
+        {props.children}
+        <button type="button" data-testid="modal-ok" onClick={props.onOk}>
+          确定
+        </button>
+      </div>
+    ) : null;
   Modal.confirm = vi.fn();
-  const Form: any = (props: any) => <form data-testid="model-form">{props.children}</form>;
+  // Form 桩：注册 formApi.validate 从 DOM 收集 field-* 输入值（对齐 FModalForm onOk → validate → onSubmit 链路）
+  const Form: any = (props: any) => {
+    props.getFormApi?.({
+      validate: async () => {
+        const data: Record<string, unknown> = {};
+        document.querySelectorAll<HTMLElement>('[data-testid^="field-"]').forEach((el) => {
+          const field = (el as HTMLElement).dataset.testid!.slice('field-'.length);
+          const raw = (el as unknown as HTMLInputElement).value ?? '';
+          // 对齐 Semi 行为：空值视为 undefined（InputNumber 清空 → undefined）
+          data[field] = raw === '' ? undefined : raw;
+        });
+        return data;
+      },
+    });
+    return <form data-testid="model-form">{props.children}</form>;
+  };
   Form.Input = (props: any) => (
     <input
       data-testid={`field-${props.field}`}
@@ -41,12 +63,27 @@ vi.mock('@douyinfe/semi-ui', () => {
   );
   const Toast = { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() };
   const Row = (props: any) => <div>{props.children}</div>;
-  return { Button, Empty, Typography, Space, Spin, Tag, Modal, Form, Toast, Row };
+  const Divider = () => <hr />;
+
+  const InputNumber = (props: any) => <input data-testid={`field-${props.field}`} defaultValue={props.initValue ?? ''} placeholder={props.placeholder} />;
+  Form.InputNumber = InputNumber;
+  return { Button, Empty, Typography, Space, Spin, Tag, Modal, Form, Toast, Row, Divider };
 });
 
 vi.mock('@douyinfe/semi-icons', () => ({
   IconPlus: () => null,
 }));
+
+vi.mock('@/components/f-card', () => {
+  const FCard: any = (props: any) => (
+    <div data-testid="f-card">
+      {props.headerExtraContent}
+      <div>{props.title}</div>
+      {props.children}
+    </div>
+  );
+  return { default: FCard };
+});
 
 // 注意：页面 import 了 ./index.module.less —— vitest 经 vite less 处理为无用对象（对齐既有组件测试）
 import ModelManagePage from '@/pages/model';
@@ -65,8 +102,15 @@ function makeProvider(id = 'p1', name = 'OpenAI'): ProviderApiDTO {
   };
 }
 
-function makeModel(id = 'm1', provider_id = 'p1', is_default = false, name = 'gpt-4o'): ModelApiDTO {
-  return { id, model_name: name, provider_id, is_default };
+function makeModel(
+  id = 'm1',
+  provider_id = 'p1',
+  is_default = false,
+  name = 'gpt-4o',
+  input_price = 2.5,
+  output_price = 10,
+): ModelApiDTO {
+  return { id, model_name: name, provider_id, is_default, input_price, output_price };
 }
 
 /** providerService.list 返回两个提供方，modelService.list 返回分属两者的模型（页面客户端过滤联动） */
@@ -101,12 +145,12 @@ describe('ModelManagePage', () => {
     render(<ModelManagePage />);
 
     await waitFor(() => expect(providerService.list).toHaveBeenCalled());
-    expect(screen.getByText('模型管理')).toBeTruthy();
+    expect(screen.getByText('模型提供方')).toBeTruthy();
     // 左右栏提供方名称
     expect(screen.getByText('OpenAI')).toBeTruthy();
     expect(screen.getByText('DeepSeek')).toBeTruthy();
     // 默认选中 p1（OpenAI）→ 展示其下模型，含默认标记
-    expect(screen.getByText('模型（OpenAI）')).toBeTruthy();
+    expect(screen.getByText('OpenAI - 模型列表')).toBeTruthy();
     await waitFor(() => expect(screen.getByText('gpt-4o')).toBeTruthy());
     expect(screen.getByText('gpt-4o-mini')).toBeTruthy();
     expect(screen.getByText('默认')).toBeTruthy();
@@ -119,7 +163,7 @@ describe('ModelManagePage', () => {
 
     fireEvent.click(screen.getByText('DeepSeek'));
 
-    await waitFor(() => expect(screen.getByText('模型（DeepSeek）')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText('DeepSeek - 模型列表')).toBeTruthy());
     await waitFor(() => expect(screen.getByText('deepseek-chat')).toBeTruthy());
     // 原 provider 的模型不再显示
     expect(screen.queryByText('gpt-4o')).toBeNull();
@@ -168,3 +212,30 @@ describe('ModelManagePage', () => {
     await waitFor(() => expect(providerService.list).toHaveBeenCalled());
   });
 });
+  it('新增模型提交携带单价（元/M），未填按 0', async () => {
+    mockLists();
+    vi.mocked(modelService.create).mockResolvedValue(makeModel('m9', 'p1', false, 'new-model'));
+    render(<ModelManagePage />);
+    await waitFor(() => expect(screen.getByText('OpenAI')).toBeTruthy());
+
+    fireEvent.click(screen.getAllByText('新增模型')[0]);
+    await waitFor(() => expect(screen.getByTestId('model-modal')).toBeTruthy());
+
+    const nameInput = screen.getByTestId('field-model_name') as HTMLInputElement;
+    fireEvent.change(nameInput, { target: { value: 'new-model' } });
+    // FModalForm：Modal onOk → formApi.validate → formProps.onSubmit
+    fireEvent.click(screen.getByTestId('modal-ok'));
+
+    await waitFor(() => expect(modelService.create).toHaveBeenCalled());
+    const payload = vi.mocked(modelService.create).mock.calls[0][0];
+    expect(payload.model_name).toBe('new-model');
+    expect(payload.input_price).toBe(0);
+    expect(payload.output_price).toBe(0);
+  });
+
+  it('模型卡片展示单价（元/M），未定价标注', async () => {
+    mockLists();
+    render(<ModelManagePage />);
+    // m1/m2 有价 2.5/10；卡片显示价格文案（两个模型同价 → getAllByText）
+    await waitFor(() => expect(screen.getAllByText('输入 ¥2.5/M · 输出 ¥10/M').length).toBeGreaterThan(0));
+  });

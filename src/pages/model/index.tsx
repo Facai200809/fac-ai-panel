@@ -37,6 +37,10 @@ interface ProviderFormValues {
 
 interface ModelFormValues {
   model_name: string;
+  /** 输入单价（元/M；0/空 = 未定价） */
+  input_price?: number;
+  /** 输出单价（元/M；0/空 = 未定价） */
+  output_price?: number;
 }
 
 const ModelManagePage: React.FC = () => {
@@ -193,6 +197,9 @@ const ModelManagePage: React.FC = () => {
           model_name: values.model_name.trim(),
           // 编辑保留原 provider_id（一个模型只属一个提供方，不在编辑弹窗改归属，避免浏览误移）
           provider_id: null,
+          // 单价（元/M）：表单留空按 0（未定价）提交，避免误保留旧价
+          input_price: values.input_price ?? 0,
+          output_price: values.output_price ?? 0,
         };
         await modelService.update(modelEditor.record.id, payload);
         Toast.success('模型更新成功');
@@ -200,6 +207,9 @@ const ModelManagePage: React.FC = () => {
         const payload: CreateModelRequest = {
           model_name: values.model_name.trim(),
           provider_id: selectedProviderId!,
+          // 单价（元/M，ADR-062）：不填 = 0 未定价
+          input_price: values.input_price ?? 0,
+          output_price: values.output_price ?? 0,
         };
         await modelService.create(payload);
         Toast.success('模型创建成功');
@@ -349,8 +359,10 @@ const ModelManagePage: React.FC = () => {
                 title={m.model_name}
                 bodyStyle={{ padding: 8 }}
                 headerExtraContent={m.is_default && <Tag color="blue">默认</Tag>}
-
               >
+                <Typography.Text type='tertiary' style={{ display: 'block', fontSize: 12 }}>
+                  {`输入 ¥${(m.input_price ?? 0).toString()}/M · 输出 ¥${(m.output_price ?? 0).toString()}/M${(m.input_price ?? 0) <= 0 && (m.output_price ?? 0) <= 0 ? '（未定价）' : ''}`}
+                </Typography.Text>
                 <Space style={{ width: '100%' }}>
                   {
                     !m.is_default && <Button block size="small" theme="solid" type='tertiary' onClick={() => void handleSetDefault(m)}>
@@ -418,7 +430,13 @@ const ModelManagePage: React.FC = () => {
         }}
         formProps={{
           onSubmit: (v) => void handleModelSubmit(v),
-          initValues: modelEditor.record ? { model_name: modelEditor.record.model_name } : undefined,
+          initValues: modelEditor.record
+            ? {
+                model_name: modelEditor.record.model_name,
+                input_price: modelEditor.record.input_price ?? 0,
+                output_price: modelEditor.record.output_price ?? 0,
+              }
+            : { model_name: '', input_price: 0, output_price: 0 },
           children: (
             <>
               {!modelEditor.record && (
@@ -435,6 +453,24 @@ const ModelManagePage: React.FC = () => {
                 rules={[{ required: true, message: '请输入模型名' }]}
                 showClear
                 placeholder="如 gpt-4o"
+              />
+              <Form.InputNumber
+                field="input_price"
+                label="输入单价（元/M）"
+                min={0}
+                precision={4}
+                showClear
+                placeholder="每百万输入 token 的人民币单价，0 = 未定价"
+                style={{ width: '100%' }}
+              />
+              <Form.InputNumber
+                field="output_price"
+                label="输出单价（元/M）"
+                min={0}
+                precision={4}
+                showClear
+                placeholder="每百万输出 token 的人民币单价，0 = 未定价"
+                style={{ width: '100%' }}
               />
             </>
           ),
