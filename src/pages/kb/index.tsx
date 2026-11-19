@@ -31,9 +31,11 @@ import type {
   KbBindingDTO,
   KbDocumentDTO,
   KbDocumentStatus,
+  KbEmbeddingModelOption,
 } from '@/schemas/kb';
 import { kbService } from '@/services/kb';
 import { agentService } from '@/services/agent';
+import { useNavigate } from 'react-router-dom';
 import { FEmpty } from '@/components/f-empty';
 import FCard from '@/components/f-card';
 import FMdIcon from '@/components/f-icon/FMdIcon';
@@ -73,6 +75,7 @@ function formatTime(ts: number): string {
 }
 
 const KbPage: React.FC = () => {
+  const navigate = useNavigate();
   // ── 知识库列表 ──
   const [kbs, setKbs] = useState<KbApiDTO[]>([]);
   const [total, setTotal] = useState(0);
@@ -88,6 +91,8 @@ const KbPage: React.FC = () => {
   const [docsLoading, setDocsLoading] = useState(false);
   const [bindings, setBindings] = useState<KbBindingDTO[]>([]);
   const [agentOptions, setAgentOptions] = useState<Array<{ value: string; label: string }>>([]);
+  const [embeddingModels, setEmbeddingModels] = useState<KbEmbeddingModelOption[]>([]);
+  const [selectedModelId, setSelectedModelId] = useState<string>('');
   const [selectedAgentId, setSelectedAgentId] = useState<string>('');
   const [uploading, setUploading] = useState(false);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -157,6 +162,10 @@ const KbPage: React.FC = () => {
         .listOptions()
         .then(setAgentOptions)
         .catch(() => setAgentOptions([]));
+    kbService
+      .listEmbeddingModels()
+      .then(setEmbeddingModels)
+      .catch(() => setEmbeddingModels([]));
     }, 0);
     return () => {
       window.clearTimeout(timer);
@@ -169,6 +178,7 @@ const KbPage: React.FC = () => {
       setActiveKb(kb);
       setManageVisible(true);
       setSelectedAgentId('');
+      setSelectedModelId(kb.embedding_model_id ?? '');
       void loadDocs(kb.id);
       void loadBindings(kb.id);
     },
@@ -182,7 +192,9 @@ const KbPage: React.FC = () => {
         await kbService.create({
           name: values.name.trim(),
           description: values.description?.trim() || undefined,
+          embedding_model_id: selectedModelId || null,
         });
+        setSelectedModelId('');
         Toast.success('知识库已创建');
         setCreateVisible(false);
         await loadKbs(1);
@@ -194,6 +206,23 @@ const KbPage: React.FC = () => {
     },
     [loadKbs],
   );
+
+  const handleModelChange = useCallback(async () => {
+    if (!activeKb) return;
+    try {
+      await kbService.update(activeKb.id, {
+        embedding_model_id: selectedModelId || null,
+      });
+      Toast.success(
+        selectedModelId
+          ? '已绑定 embedding 模型；换模型后请对存量文档执行「重建向量」'
+          : '已清除绑定（回退 [kb] 配置 provider）',
+      );
+      await loadKbs(page);
+    } catch (e) {
+      Toast.error(`更新失败：${e instanceof Error ? e.message : String(e)}`);
+    }
+  }, [activeKb, selectedModelId, loadKbs, page]);
 
   const handleDeleteKb = useCallback(
     async (kb: KbApiDTO) => {
@@ -473,6 +502,26 @@ const KbPage: React.FC = () => {
             maxLength={500}
             showClear
           />
+          <Form.Select
+            field="embedding_model"
+            label="embedding 模型"
+            placeholder="从模型库选择（可空 = 用服务端 [kb] 配置）"
+            optionList={embeddingModels.map((m) => ({
+              value: m.id,
+              label: `${m.model_name}（${m.provider_name} · ${m.embedding_dim ?? '?'} 维）`,
+            }))}
+            onChange={(v) => setSelectedModelId((Array.isArray(v) ? v[0] : v) ?? '')}
+            showClear
+            filter
+          />
+          <Space style={{ marginBottom: 12 }}>
+            <Typography.Text type="tertiary" size="small">
+              一期须为 1024 维 embedding 模型
+            </Typography.Text>
+            <Button size="small" theme="light" onClick={() => navigate('/model')}>
+              去模型管理添加
+            </Button>
+          </Space>
           <Space style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 12 }}>
             <Button onClick={() => setCreateVisible(false)}>取消</Button>
             <Button theme="solid" htmlType="submit" loading={submitting}>
@@ -521,6 +570,36 @@ const KbPage: React.FC = () => {
             size="small"
           />
         )}
+
+        <Divider style={{ margin: '20px 0 12px' }}>
+          embedding 模型
+        </Divider>
+        <div className={styles.bindRow}>
+          <Select
+            placeholder="从模型库选择 embedding 模型"
+            optionList={embeddingModels.map((m) => ({
+              value: m.id,
+              label: `${m.model_name}（${m.provider_name} · ${m.embedding_dim ?? '?'} 维）`,
+            }))}
+            value={selectedModelId || undefined}
+            onChange={(v) => setSelectedModelId((Array.isArray(v) ? v[0] : v) ?? '')}
+            filter
+            style={{ width: 320 }}
+            showClear
+          />
+          <Button theme="solid" onClick={() => void handleModelChange()}>
+            保存绑定
+          </Button>
+          <Button theme="light" onClick={() => navigate('/model')}>
+            去模型管理添加
+          </Button>
+        </div>
+        <Banner
+          type="info"
+          closeIcon={null}
+          description="换绑模型后，存量文档需执行「重建向量」才会用新模型重新向量化；一期仅支持 1024 维 embedding 模型。"
+          className={styles.bindBanner}
+        />
 
         <Divider style={{ margin: '20px 0 12px' }}>
           Agent 关联

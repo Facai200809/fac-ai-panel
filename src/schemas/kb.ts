@@ -17,6 +17,8 @@ export interface KbApiDTO {
   tenant_id: string;
   name: string;
   description: string | null;
+  /** 绑定的 embedding 模型（模型库 llm_models.id；null = 用 [kb] 配置内联 provider） */
+  embedding_model_id: string | null;
   created_at: number;
   updated_at: number;
 }
@@ -50,6 +52,24 @@ export interface KbBindingDTO {
 export interface KbCreateRequest {
   name: string;
   description?: string;
+  /** embedding 模型（模型库 llm_models.id，可空 = 用 [kb] 配置内联 provider） */
+  embedding_model_id?: string | null;
+}
+
+/** 更新知识库请求体（全字段可选，openapi KbUpdateRequest） */
+export interface KbUpdateRequest {
+  name?: string;
+  description?: string;
+  embedding_model_id?: string | null;
+}
+
+/** 模型库候选 embedding 模型项（openapi KbEmbeddingModelOption，GET /kb/embedding-models） */
+export interface KbEmbeddingModelOption {
+  id: string;
+  model_name: string;
+  provider_name: string;
+  /** 向量维度（一期要求 = 1024） */
+  embedding_dim: number | null;
 }
 
 /** 上传 markdown 文档请求（openapi KbDocumentCreateRequest） */

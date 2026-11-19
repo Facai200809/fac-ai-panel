@@ -7,6 +7,8 @@ import type {
   KbCreateRequest,
   KbDocumentCreateRequest,
   KbDocumentDTO,
+  KbEmbeddingModelOption,
+  KbUpdateRequest,
 } from '@/schemas/kb';
 import type { PaginatedResult } from '@/schemas/common';
 import { http } from './base';
@@ -15,6 +17,7 @@ const KB_PATHS = {
   list: '/kb/list',
   create: '/kb/create',
   one: (id: string) => `/kb/${id}`,
+  embeddingModels: '/kb/embedding-models',
   documents: (kbId: string) => `/kb/${kbId}/documents`,
   document: (kbId: string, docId: string) => `/kb/${kbId}/documents/${docId}`,
   retry: (kbId: string, docId: string) => `/kb/${kbId}/documents/${docId}/retry`,
@@ -46,6 +49,18 @@ const kbApi = {
   /** 创建知识库（openapi POST /kb/create） */
   create(body: KbCreateRequest): Promise<KbApiDTO> {
     return http.post<KbApiDTO>(KB_PATHS.create, body).then((r) => r.data);
+  },
+
+  /** 更新知识库（openapi PUT /kb/{id}：name/description/embedding_model_id 缺省不更新） */
+  update(id: string, body: KbUpdateRequest): Promise<KbApiDTO> {
+    return http.put<KbApiDTO>(KB_PATHS.one(id), body).then((r) => r.data);
+  },
+
+  /** 模型库候选 embedding 模型列表（openapi GET /kb/embedding-models） */
+  embeddingModels(): Promise<KbEmbeddingModelOption[]> {
+    return http.get<KbEmbeddingModelOption[]>(KB_PATHS.embeddingModels).then((r) =>
+      Array.isArray(r.data) ? r.data : [],
+    );
   },
 
   /** 删除知识库（openapi DELETE /kb/{id}：软删并级联软删文档/chunk/绑定） */

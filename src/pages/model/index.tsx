@@ -41,6 +41,8 @@ interface ModelFormValues {
   input_price?: number;
   /** 输出单价（元/M；0/空 = 未定价） */
   output_price?: number;
+  /** embedding 向量维度（空 = chat 模型不标注；一期 embedding 须 1024） */
+  embedding_dim?: number;
 }
 
 const ModelManagePage: React.FC = () => {
@@ -200,6 +202,7 @@ const ModelManagePage: React.FC = () => {
           // 单价（元/M）：表单留空按 0（未定价）提交，避免误保留旧价
           input_price: values.input_price ?? 0,
           output_price: values.output_price ?? 0,
+          embedding_dim: values.embedding_dim ?? null,
         };
         await modelService.update(modelEditor.record.id, payload);
         Toast.success('模型更新成功');
@@ -210,6 +213,7 @@ const ModelManagePage: React.FC = () => {
           // 单价（元/M，ADR-062）：不填 = 0 未定价
           input_price: values.input_price ?? 0,
           output_price: values.output_price ?? 0,
+          embedding_dim: values.embedding_dim ?? null,
         };
         await modelService.create(payload);
         Toast.success('模型创建成功');
@@ -435,6 +439,7 @@ const ModelManagePage: React.FC = () => {
                 model_name: modelEditor.record.model_name,
                 input_price: modelEditor.record.input_price ?? 0,
                 output_price: modelEditor.record.output_price ?? 0,
+                embedding_dim: modelEditor.record.embedding_dim ?? undefined,
               }
             : { model_name: '', input_price: 0, output_price: 0 },
           children: (
@@ -461,6 +466,15 @@ const ModelManagePage: React.FC = () => {
                 precision={4}
                 showClear
                 placeholder="每百万输入 token 的人民币单价，0 = 未定价"
+                style={{ width: '100%' }}
+              />
+              <Form.InputNumber
+                field="embedding_dim"
+                label="embedding 维度"
+                min={1}
+                precision={0}
+                showClear
+                placeholder="仅知识库 embedding 模型需要（一期须为 1024）；chat 模型留空"
                 style={{ width: '100%' }}
               />
               <Form.InputNumber

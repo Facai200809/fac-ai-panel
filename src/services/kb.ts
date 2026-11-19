@@ -7,6 +7,8 @@ import type {
   KbCreateRequest,
   KbDocumentCreateRequest,
   KbDocumentDTO,
+  KbEmbeddingModelOption,
+  KbUpdateRequest,
 } from '@/schemas/kb';
 import type { PaginatedResult } from '@/schemas/common';
 import { kbApi } from '@/apis/kb';
@@ -21,6 +23,16 @@ const kbService = {
   /** 创建知识库 */
   create(body: KbCreateRequest): Promise<KbApiDTO> {
     return kbApi.create(body);
+  },
+
+  /** 更新知识库（name/description/embedding_model_id 缺省不更新） */
+  update(id: string, body: KbUpdateRequest): Promise<KbApiDTO> {
+    return kbApi.update(id, body);
+  },
+
+  /** 模型库候选 embedding 模型列表 */
+  listEmbeddingModels(): Promise<KbEmbeddingModelOption[]> {
+    return kbApi.embeddingModels();
   },
 
   /** 删除知识库（软删，级联文档/chunk/绑定） */
