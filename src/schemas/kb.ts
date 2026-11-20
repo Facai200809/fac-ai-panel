@@ -68,7 +68,7 @@ export interface KbEmbeddingModelOption {
   id: string;
   model_name: string;
   provider_name: string;
-  /** 向量维度（一期要求 = 1024） */
+  /** 向量维度（一期支持 1024 / 2048） */
   embedding_dim: number | null;
 }
 

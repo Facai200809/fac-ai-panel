@@ -516,7 +516,7 @@ const KbPage: React.FC = () => {
           />
           <Space style={{ marginBottom: 12 }}>
             <Typography.Text type="tertiary" size="small">
-              一期须为 1024 维 embedding 模型
+              支持 1024 / 2048 维 embedding 模型（智谱 Embedding-3 等）
             </Typography.Text>
             <Button size="small" theme="light" onClick={() => navigate('/model')}>
               去模型管理添加
@@ -597,7 +597,7 @@ const KbPage: React.FC = () => {
         <Banner
           type="info"
           closeIcon={null}
-          description="换绑模型后，存量文档需执行「重建向量」才会用新模型重新向量化；一期仅支持 1024 维 embedding 模型。"
+          description="换绑模型后，存量文档需执行「重建向量」才会用新模型重新向量化；一期支持 1024 / 2048 维。"
           className={styles.bindBanner}
         />
 

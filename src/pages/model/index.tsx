@@ -41,7 +41,7 @@ interface ModelFormValues {
   input_price?: number;
   /** 输出单价（元/M；0/空 = 未定价） */
   output_price?: number;
-  /** embedding 向量维度（空 = chat 模型不标注；一期 embedding 须 1024） */
+  /** embedding 向量维度（空 = chat 模型不标注；一期 embedding 支持 1024 / 2048） */
   embedding_dim?: number;
 }
 
@@ -474,7 +474,7 @@ const ModelManagePage: React.FC = () => {
                 min={1}
                 precision={0}
                 showClear
-                placeholder="仅知识库 embedding 模型需要（一期须为 1024）；chat 模型留空"
+                placeholder="仅知识库 embedding 模型需要（支持 1024 / 2048）；chat 模型留空"
                 style={{ width: '100%' }}
               />
               <Form.InputNumber
