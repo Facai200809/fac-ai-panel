@@ -5,6 +5,7 @@ import type { UserRole } from '@/schemas/user';
 import FChatIcon from '@/components/f-icon/FChatIcon';
 import FAgentIcon from '@/components/f-icon/FAgentIcon';
 import { FMcpIcon, FSkillIcon } from '@/components/f-icon';
+import FMdIcon from '@/components/f-icon/FMdIcon';
 import FLlmManageIcon from '@/components/f-icon/FLlmManageIcon copy';
 
 export interface MenuItem {
@@ -22,6 +23,7 @@ export const PAGE_ITEMS: MenuItem[] = [
   { itemKey: '/chat', text: 'Chat-对话', icon: <FChatIcon bold={0.3} size='large' /> },
   { itemKey: '/agent', text: 'Agent-智能体', icon: <FAgentIcon bold={0.3} size='large' /> },
   { itemKey: '/skill', text: 'Skill-技能', icon: <FSkillIcon bold={0.1} size='large' /> },
+  { itemKey: '/kb', text: '知识库', icon: <FMdIcon size='large' /> },
   { itemKey: '/mcp', text: 'MCP-拓展工具', icon: <FMcpIcon bold={0.2} size='large' /> },
   {
     itemKey: '/tenant',

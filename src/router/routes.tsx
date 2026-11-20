@@ -6,6 +6,7 @@ import LayoutPage from '@/pages/layout';
 import ChatPage from '@/pages/chat';
 import AgentPage from '@/pages/agent';
 import SkillPage from '@/pages/skill';
+import KbPage from '@/pages/kb';
 import McpPage from '@/pages/mcp';
 import TenantPage from '@/pages/tenant';
 import UserPage from '@/pages/user';
@@ -33,6 +34,7 @@ const routes: RouteObject[] = [
       { path: 'chat', element: <ChatPage /> },
       { path: 'agent', element: <AgentPage /> },
       { path: 'skill', element: <SkillPage /> },
+      { path: 'kb', element: <KbPage /> },
       { path: 'mcp', element: <McpPage /> },
       {
         path: 'tenant',

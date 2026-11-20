@@ -110,7 +110,7 @@ function makeModel(
   input_price = 2.5,
   output_price = 10,
 ): ModelApiDTO {
-  return { id, model_name: name, provider_id, is_default, input_price, output_price };
+  return { id, model_name: name, provider_id, is_default, input_price, output_price, embedding_dim: null };
 }
 
 /** providerService.list 返回两个提供方，modelService.list 返回分属两者的模型（页面客户端过滤联动） */

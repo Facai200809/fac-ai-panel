@@ -16,6 +16,8 @@ export interface ModelApiDTO {
   input_price: number;
   /** 输出单价（元/M：每百万输出 token 的人民币单价；0 = 未定价，ADR-062） */
   output_price: number;
+  /** embedding 向量维度标注（仅 embedding 用途模型；一期支持 1024 / 2048，ADR-064 修订） */
+  embedding_dim: number | null;
 }
 
 /** 创建模型请求体（对齐 openapi CreateModelRequest：model_name/provider_id 必填） */
@@ -28,6 +30,8 @@ export interface CreateModelRequest {
   input_price?: number;
   /** 输出单价（元/M，可选，不传 = 0 未定价，ADR-062） */
   output_price?: number;
+  /** embedding 向量维度（仅 embedding 用途模型；一期支持 1024 / 2048，ADR-064 修订） */
+  embedding_dim?: number | null;
 }
 
 /** 更新模型请求体（对齐 openapi UpdateModelRequest：全字段可选） */
@@ -38,6 +42,8 @@ export interface UpdateModelRequest {
   input_price?: number | null;
   /** 输出单价（元/M，null = 不更新，ADR-062） */
   output_price?: number | null;
+  /** embedding 向量维度（null = 不更新，ADR-064 修订） */
+  embedding_dim?: number | null;
 }
 
 /**
